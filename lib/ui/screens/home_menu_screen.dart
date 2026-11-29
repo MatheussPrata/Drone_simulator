@@ -3,8 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:drone_simulator/main.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/models/flight_map.dart';
+import 'package:drone_simulator/models/workshop.dart';
 import 'package:drone_simulator/services/records_repository.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
+import 'package:drone_simulator/ui/screens/workshop_screen.dart';
 import 'package:drone_simulator/widgets/game_hud_overlay.dart';
 
 /// Página inicial em paisagem para selecionar Modo de Jogo, Mapa, Drone e Iluminação.
@@ -22,6 +24,8 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
 
   SimulatorMode _selectedMode = SimulatorMode.gateRace;
   FlightMap _selectedMap = FlightMap.dronePark;
+  DroneModel _selectedModel = WorkshopCatalog.byId('fpv_racer') ??
+      WorkshopCatalog.defaultForProfile(DroneProfileType.fpvRacer);
   DroneProfile _selectedProfile = DroneProfile.fpvRacer;
   FlightControlMode _selectedFlightMode = FlightControlMode.stabilized;
   TimeOfDayPreset _selectedTimeOfDay = TimeOfDayPreset.day;
@@ -40,6 +44,8 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
   void initState() {
     super.initState();
     _records = widget.recordsRepository ?? RecordsRepository();
+    _selectedModel = _records.selectedDroneModel;
+    _selectedProfile = _selectedModel.profile;
     if (_records.hasSavedAcroSettings) {
       _acroSettings = _records.acroSettings;
     }
@@ -50,19 +56,53 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
       _controlSettings = _records.controlSettings;
     }
     _selectedMissionId = AerialMission.forMap(_selectedMap).first.id;
-    _records.loadAll().then((_) {
-      if (mounted) {
-        setState(() {
-          if (_records.hasSavedAcroSettings) {
-            _acroSettings = _records.acroSettings;
-          }
-          if (_records.hasSavedDroneTuning) {
-            _droneTuning = _records.droneTuning;
-          }
-          if (_records.hasSavedControlSettings) {
-            _controlSettings = _records.controlSettings;
-          }
-        });
+    _loadRecords();
+  }
+
+  Future<void> _loadRecords() async {
+    await _records.loadAll();
+    if (!mounted) return;
+    setState(() {
+      _selectedModel = _records.selectedDroneModel;
+      _selectedProfile = _selectedModel.profile;
+      if (_records.hasSavedAcroSettings) {
+        _acroSettings = _records.acroSettings;
+      }
+      if (_records.hasSavedDroneTuning) {
+        _droneTuning = _records.droneTuning;
+      }
+      if (_records.hasSavedControlSettings) {
+        _controlSettings = _records.controlSettings;
+      }
+    });
+  }
+
+  Future<void> _openWorkshop() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => WorkshopScreen(
+          records: _records,
+          initialTuning: _droneTuning,
+          onModelSelected: (model) {
+            if (!mounted) return;
+            setState(() {
+              _selectedModel = model;
+              _selectedProfile = model.profile;
+            });
+          },
+          onTuningChanged: (tuning) {
+            if (!mounted) return;
+            setState(() => _droneTuning = tuning);
+          },
+        ),
+      ),
+    );
+    if (!mounted) return;
+    setState(() {
+      _selectedModel = _records.selectedDroneModel;
+      _selectedProfile = _selectedModel.profile;
+      if (_records.hasSavedDroneTuning) {
+        _droneTuning = _records.droneTuning;
       }
     });
   }
@@ -92,12 +132,27 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
   }
 
   Future<void> _startFlight() async {
+    if (!_records.workshopState.isUnlocked(_selectedModel)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${_selectedModel.name} precisa ser comprado na Oficina antes de voar.',
+          ),
+          backgroundColor: Colors.amber.shade800,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+      await _openWorkshop();
+      return;
+    }
+
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => FlightSimulatorScreen(
           initialMode: _selectedMode,
           initialMap: _selectedMap,
-          initialProfile: _selectedProfile,
+          initialProfile: _selectedModel.profile,
+          initialDroneModel: _selectedModel,
           initialFlightMode: _selectedFlightMode,
           initialTimeOfDay: _selectedTimeOfDay,
           initialAcroSettings: _acroSettings,
@@ -113,20 +168,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
         ),
       ),
     );
-    await _records.loadAll();
-    if (mounted) {
-      setState(() {
-        if (_records.hasSavedAcroSettings) {
-          _acroSettings = _records.acroSettings;
-        }
-        if (_records.hasSavedDroneTuning) {
-          _droneTuning = _records.droneTuning;
-        }
-        if (_records.hasSavedControlSettings) {
-          _controlSettings = _records.controlSettings;
-        }
-      });
-    }
+    await _loadRecords();
   }
 
   void _openGarageSheet() {
@@ -443,6 +485,8 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
               await _records.importBackupJson(rawJson);
               if (mounted) {
                 setState(() {
+                  _selectedModel = _records.selectedDroneModel;
+                  _selectedProfile = _selectedModel.profile;
                   if (_records.hasSavedAcroSettings) {
                     _acroSettings = _records.acroSettings;
                   }
@@ -1250,15 +1294,77 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                 ),
               ],
             ),
-            const SizedBox(width: 24),
+            const SizedBox(width: 12),
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                InkWell(
+                  onTap: _openWorkshop,
+                  borderRadius: BorderRadius.circular(18),
+                  child: Container(
+                    key: const Key('home_coins_badge'),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: Colors.amberAccent.withOpacity(0.14),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: Colors.amberAccent.withOpacity(0.55),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.monetization_on_rounded,
+                          color: Colors.amberAccent,
+                          size: 14,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '🪙 ${_records.coins}',
+                          style: const TextStyle(
+                            color: Colors.amberAccent,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                OutlinedButton.icon(
+                  key: const Key('btn_workshop'),
+                  onPressed: _openWorkshop,
+                  icon: const Icon(
+                    Icons.precision_manufacturing_rounded,
+                    size: 15,
+                    color: Colors.amberAccent,
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: Colors.amberAccent.withOpacity(0.65)),
+                    backgroundColor: Colors.amberAccent.withOpacity(0.10),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                  ),
+                  label: const Text(
+                    'Oficina',
+                    style: TextStyle(
+                      color: Colors.amberAccent,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
                 _buildTimeOfDayChips(),
-                const SizedBox(width: 8),
+                const SizedBox(width: 4),
                 IconButton(
                   key: const Key('btn_home_audio'),
                   tooltip: _audioEnabled ? 'Áudio ligado' : 'Áudio desligado',
+                  constraints: const BoxConstraints(),
+                  padding: const EdgeInsets.all(6),
                   onPressed: () => setState(() {
                     _audioEnabled = !_audioEnabled;
                     _hapticsEnabled = _audioEnabled;
@@ -1266,9 +1372,10 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                   icon: Icon(
                     _audioEnabled ? Icons.volume_up : Icons.volume_off,
                     color: _audioEnabled ? Colors.cyanAccent : Colors.white38,
-                    size: 20,
+                    size: 19,
                   ),
                 ),
+                const SizedBox(width: 4),
                 OutlinedButton.icon(
                   key: const Key('btn_home_garage'),
                   onPressed: _openGarageSheet,
@@ -1277,7 +1384,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                   style: OutlinedButton.styleFrom(
                     side: BorderSide(color: Colors.cyanAccent.withOpacity(0.55)),
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                   ),
                   label: const Text(
                     'Garagem',
@@ -1288,7 +1395,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 5),
                 OutlinedButton.icon(
                   key: const Key('btn_home_controls_sheet'),
                   onPressed: _openControlsAndBackupSheet,
@@ -1298,7 +1405,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                     side: BorderSide(
                         color: Colors.lightBlueAccent.withOpacity(0.55)),
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                   ),
                   label: const Text(
                     'Controles',
@@ -1309,14 +1416,15 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 5),
                 OutlinedButton.icon(
                   key: const Key('btn_home_acro_config'),
                   onPressed: _openAcroSheet,
                   icon: const Icon(Icons.tune, size: 15, color: Colors.amberAccent),
                   style: OutlinedButton.styleFrom(
                     side: BorderSide(color: Colors.amberAccent.withOpacity(0.55)),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                   ),
                   label: const Text(
                     'Acro',
@@ -1568,6 +1676,56 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                       fontSize: 10.5,
                       fontWeight: FontWeight.bold,
                       letterSpacing: 1.0,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  InkWell(
+                    key: const Key('btn_setup_workshop_shortcut'),
+                    onTap: _openWorkshop,
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.amberAccent.withOpacity(0.10),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: Colors.amberAccent.withOpacity(0.45),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.precision_manufacturing_rounded,
+                            size: 13,
+                            color: Colors.amberAccent,
+                          ),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              _selectedModel.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Oficina (${WorkshopCatalog.all.length} modelos)',
+                            style: const TextStyle(
+                              color: Colors.amberAccent,
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                   const SizedBox(height: 5),
@@ -1848,7 +2006,19 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
   Widget _buildProfileChip(DroneProfile profile, bool selected) {
     return InkWell(
       key: Key('profile_${profile.type.name}'),
-      onTap: () => setState(() => _selectedProfile = profile),
+      onTap: () {
+        final candidate = WorkshopCatalog.defaultForProfile(profile.type);
+        final unlocked = _records.workshopState.isUnlocked(candidate);
+        setState(() {
+          _selectedProfile = profile;
+          if (unlocked) {
+            _selectedModel = candidate;
+          }
+        });
+        if (unlocked) {
+          _records.selectDroneModel(candidate.id);
+        }
+      },
       borderRadius: BorderRadius.circular(9),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),

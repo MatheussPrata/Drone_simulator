@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:drone_simulator/models/control_settings.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/models/race_course.dart';
+import 'package:drone_simulator/models/workshop.dart';
 import 'package:drone_simulator/services/backup_service.dart';
 import 'package:drone_simulator/simulation/quadrotor_physics_6dof.dart';
 
@@ -334,8 +335,7 @@ class MapRecord {
       bestRaceTimeSec: (json['bestRaceTimeSec'] as num?)?.toDouble(),
       bestRaceScore: (json['bestRaceScore'] as num?)?.toDouble() ?? 0.0,
       bestCombo: (json['bestCombo'] as num?)?.toInt() ?? 1,
-      bestTimeAttackGates:
-          (json['bestTimeAttackGates'] as num?)?.toInt() ?? 0,
+      bestTimeAttackGates: (json['bestTimeAttackGates'] as num?)?.toInt() ?? 0,
       bestTimeAttackScore:
           (json['bestTimeAttackScore'] as num?)?.toDouble() ?? 0.0,
       bestFreestyleScore:
@@ -404,6 +404,7 @@ class RecordsRepository {
   static const String droneTuningStorageKey = 'drone_simulator_tuning_v1';
   static const String controlSettingsStorageKey =
       'drone_simulator_control_settings_v1';
+  static const String workshopStorageKey = 'drone_simulator_workshop_v1';
 
   final KeyValueStore _store;
   final Map<String, MapRecord> _records = {};
@@ -413,6 +414,7 @@ class RecordsRepository {
   bool _hasSavedDroneTuning = false;
   ControlSettings _controlSettings = const ControlSettings();
   bool _hasSavedControlSettings = false;
+  WorkshopState _workshopState = WorkshopState.initial();
   bool _loaded = false;
 
   RecordsRepository({KeyValueStore? store})
@@ -426,6 +428,10 @@ class RecordsRepository {
   bool get hasSavedDroneTuning => _hasSavedDroneTuning;
   ControlSettings get controlSettings => _controlSettings;
   bool get hasSavedControlSettings => _hasSavedControlSettings;
+  WorkshopState get workshopState => _workshopState;
+  int get coins => _workshopState.coins;
+  bool get allDronesUnlocked => _workshopState.allDronesUnlocked;
+  DroneModel get selectedDroneModel => _workshopState.selectedModel;
 
   MapRecord recordFor(String mapId) =>
       _records[mapId] ?? MapRecord(mapId: mapId);
@@ -482,6 +488,18 @@ class RecordsRepository {
         // JSON corrompido não impede o app de iniciar.
       }
     }
+    _workshopState = WorkshopState.initial();
+    final rawWorkshop = await _store.getString(workshopStorageKey);
+    if (rawWorkshop != null && rawWorkshop.isNotEmpty) {
+      try {
+        final decodedWorkshop = jsonDecode(rawWorkshop);
+        if (decodedWorkshop is Map<String, dynamic>) {
+          _workshopState = WorkshopState.fromJson(decodedWorkshop);
+        }
+      } catch (_) {
+        // JSON corrompido não impede o app de iniciar.
+      }
+    }
     _loaded = true;
   }
 
@@ -512,6 +530,64 @@ class RecordsRepository {
     );
   }
 
+  Future<void> _persistWorkshop() async {
+    await _store.setString(
+      workshopStorageKey,
+      jsonEncode(_workshopState.toJson()),
+    );
+  }
+
+  /// Adiciona [amount] moedas (nunca deixando o saldo negativo).
+  Future<int> addCoins(int amount) async {
+    final next = math.max(0, _workshopState.coins + amount);
+    _workshopState = _workshopState.copyWith(coins: next);
+    await _persistWorkshop();
+    return _workshopState.coins;
+  }
+
+  /// Seleciona um drone somente se ele estiver liberado.
+  Future<bool> selectDroneModel(String modelId) async {
+    final model = WorkshopCatalog.byId(modelId);
+    if (model == null || !_workshopState.isUnlocked(model)) return false;
+    _workshopState = _workshopState.copyWith(selectedDroneModelId: model.id);
+    await _persistWorkshop();
+    return true;
+  }
+
+  /// Compra um drone, desconta moedas e o seleciona imediatamente.
+  Future<bool> purchaseDroneModel(String modelId) async {
+    final model = WorkshopCatalog.byId(modelId);
+    if (model == null) return false;
+    if (_workshopState.isOwned(model.id)) return false;
+    if (_workshopState.coins < model.priceCoins) return false;
+
+    final owned = Set<String>.from(_workshopState.ownedDroneIds)..add(model.id);
+    _workshopState = _workshopState.copyWith(
+      coins: _workshopState.coins - model.priceCoins,
+      ownedDroneIds: owned,
+      selectedDroneModelId: model.id,
+    );
+    await _persistWorkshop();
+    return true;
+  }
+
+  /// Alterna entre o modo preview (tudo liberado) e o modo loja.
+  Future<void> setAllDronesUnlocked(bool enabled) async {
+    _workshopState = _workshopState.copyWith(allDronesUnlocked: enabled);
+    await _persistWorkshop();
+  }
+
+  /// Registra a recompensa de treino; retorna true apenas na primeira vez.
+  Future<bool> markTrainingRewarded(String exerciseId) async {
+    if (exerciseId.isEmpty) return false;
+    if (_workshopState.rewardedTrainingIds.contains(exerciseId)) return false;
+    final rewarded = Set<String>.from(_workshopState.rewardedTrainingIds)
+      ..add(exerciseId);
+    _workshopState = _workshopState.copyWith(rewardedTrainingIds: rewarded);
+    await _persistWorkshop();
+    return true;
+  }
+
   /// Exporta recordes, ghosts e configurações atuais em JSON validado.
   String exportBackupJson() {
     final payload = BackupPayload(
@@ -523,6 +599,7 @@ class RecordsRepository {
       acroSettings: _acroSettings.toJson(),
       droneTuning: _droneTuning.toJson(),
       controlSettings: _controlSettings.toJson(),
+      workshop: _workshopState.toJson(),
     );
     return BackupService.encode(payload);
   }
@@ -560,6 +637,10 @@ class RecordsRepository {
         ControlSettings.fromJson(payload.controlSettings!),
       );
     }
+    if (payload.workshop != null) {
+      _workshopState = WorkshopState.fromJson(payload.workshop!);
+      await _persistWorkshop();
+    }
   }
 
   Future<void> _persist() async {
@@ -592,7 +673,8 @@ class RecordsRepository {
     final isDefaultVariant = difficulty == CourseDifficulty.medium &&
         direction == CourseDirection.standard;
 
-    final updatedByProfile = Map<String, double>.from(current.bestTimesByProfile);
+    final updatedByProfile =
+        Map<String, double>.from(current.bestTimesByProfile);
     final prevVariantBest = current.bestTimeForProfile(
       profileId,
       difficulty: difficulty,
@@ -677,6 +759,9 @@ class RecordsRepository {
     await _persist();
     return (isNewRecord: isNewBest, record: updated);
   }
+
+  bool hasCompletedMission(String mapId, String missionId) =>
+      recordFor(mapId).completedMissions.contains(missionId);
 
   Future<MapRecord> saveMissionCompleted({
     required String mapId,

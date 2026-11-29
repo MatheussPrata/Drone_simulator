@@ -1,0 +1,447 @@
+import 'package:drone_simulator/models/drone_profile.dart';
+import 'package:drone_simulator/models/race_course.dart';
+
+/// Tipo de chassi/estrutura do drone disponível na Oficina.
+enum DroneFrameType {
+  mini,
+  cinewhoop,
+  cinema,
+  racer,
+  freestyle,
+  longrange,
+  hexacopter,
+  xclass,
+}
+
+/// Medalha conquistada em corridas e desafios cronometrados.
+enum RaceMedal { none, bronze, silver, gold }
+
+/// Modelo de drone vendido/liberado na Oficina.
+class DroneModel {
+  final String id;
+  final String name;
+  final String category;
+  final String description;
+  final DroneProfile profile;
+  final DroneFrameType frameType;
+  final int priceCoins;
+  final bool unlockedByDefault;
+  final String defaultLedHex;
+  final String defaultArmHex;
+  final double massMultiplier;
+  final double thrustMultiplier;
+  final double batteryMultiplier;
+  final double speedRating;
+  final double agilityRating;
+  final double batteryRating;
+  final double stabilityRating;
+
+  const DroneModel({
+    required this.id,
+    required this.name,
+    required this.category,
+    required this.description,
+    required this.profile,
+    required this.frameType,
+    required this.priceCoins,
+    this.unlockedByDefault = false,
+    required this.defaultLedHex,
+    required this.defaultArmHex,
+    this.massMultiplier = 1.0,
+    this.thrustMultiplier = 1.0,
+    this.batteryMultiplier = 1.0,
+    required this.speedRating,
+    required this.agilityRating,
+    required this.batteryRating,
+    required this.stabilityRating,
+  });
+}
+
+/// Catálogo determinístico de drones da Oficina.
+class WorkshopCatalog {
+  static const bool kDefaultAllUnlocked = true;
+
+  static const List<DroneModel> all = [
+    DroneModel(
+      id: 'mini_scout',
+      name: 'Mini Scout 249g',
+      category: 'Compacto',
+      description:
+          'Drone leve e ágil, ideal para voos próximos e ambientes fechados.',
+      profile: DroneProfile.mini249g,
+      frameType: DroneFrameType.mini,
+      priceCoins: 0,
+      unlockedByDefault: true,
+      defaultLedHex: '#00d4ff',
+      defaultArmHex: '#181a1c',
+      speedRating: 0.35,
+      agilityRating: 0.45,
+      batteryRating: 0.55,
+      stabilityRating: 0.75,
+    ),
+    DroneModel(
+      id: 'cine_whoop',
+      name: 'CineWhoop 3.5"',
+      category: 'Cine Indoor',
+      description:
+          'Hélices protegidas e voo suave para gravações internas com segurança.',
+      profile: DroneProfile.mini249g,
+      frameType: DroneFrameType.cinewhoop,
+      priceCoins: 250,
+      defaultLedHex: '#ff7a00',
+      defaultArmHex: '#5c6773',
+      massMultiplier: 1.15,
+      batteryMultiplier: 0.92,
+      speedRating: 0.28,
+      agilityRating: 0.40,
+      batteryRating: 0.45,
+      stabilityRating: 0.85,
+    ),
+    DroneModel(
+      id: 'pro_cine',
+      name: 'Pro Cine 900g',
+      category: 'Cinematográfico',
+      description:
+          'Plataforma estável para câmera profissional e tomadas cinematográficas.',
+      profile: DroneProfile.proCine900g,
+      frameType: DroneFrameType.cinema,
+      priceCoins: 450,
+      defaultLedHex: '#c04dff',
+      defaultArmHex: '#d8e2ec',
+      speedRating: 0.55,
+      agilityRating: 0.55,
+      batteryRating: 0.65,
+      stabilityRating: 0.90,
+    ),
+    DroneModel(
+      id: 'fpv_racer',
+      name: 'Vortex 5" Racer',
+      category: 'Corrida FPV',
+      description:
+          'Chassi de corrida responsivo, feito para circuitos e tempos baixos.',
+      profile: DroneProfile.fpvRacer,
+      frameType: DroneFrameType.racer,
+      priceCoins: 600,
+      defaultLedHex: '#ff2e4c',
+      defaultArmHex: '#8b1e24',
+      speedRating: 0.92,
+      agilityRating: 0.90,
+      batteryRating: 0.35,
+      stabilityRating: 0.55,
+    ),
+    DroneModel(
+      id: 'freestyle_apex',
+      name: 'Apex 5" Freestyle',
+      category: 'Freestyle',
+      description:
+          'Acrobacias e manobras com empuxo extra e resposta rápida nos comandos.',
+      profile: DroneProfile.fpvRacer,
+      frameType: DroneFrameType.freestyle,
+      priceCoins: 850,
+      defaultLedHex: '#00ff66',
+      defaultArmHex: '#3b5239',
+      massMultiplier: 1.08,
+      thrustMultiplier: 1.06,
+      speedRating: 0.88,
+      agilityRating: 0.95,
+      batteryRating: 0.45,
+      stabilityRating: 0.65,
+    ),
+    DroneModel(
+      id: 'long_range_7',
+      name: 'Nomad 7" LR',
+      category: 'Long Range',
+      description:
+          'Autonomia estendida para travessias longas e missões de exploração.',
+      profile: DroneProfile.proCine900g,
+      frameType: DroneFrameType.longrange,
+      priceCoins: 1100,
+      defaultLedHex: '#ffd166',
+      defaultArmHex: '#5c6773',
+      thrustMultiplier: 1.18,
+      batteryMultiplier: 1.35,
+      speedRating: 0.72,
+      agilityRating: 0.62,
+      batteryRating: 0.92,
+      stabilityRating: 0.80,
+    ),
+    DroneModel(
+      id: 'heavy_hex',
+      name: 'Titan Hexa-6',
+      category: 'Carga Pesada',
+      description:
+          'Hexacóptero robusto com grande capacidade de carga e estabilidade.',
+      profile: DroneProfile.proCine900g,
+      frameType: DroneFrameType.hexacopter,
+      priceCoins: 1500,
+      defaultLedHex: '#ff7a00',
+      defaultArmHex: '#181a1c',
+      massMultiplier: 1.35,
+      thrustMultiplier: 1.28,
+      batteryMultiplier: 1.2,
+      speedRating: 0.60,
+      agilityRating: 0.45,
+      batteryRating: 0.80,
+      stabilityRating: 0.95,
+    ),
+    DroneModel(
+      id: 'xclass_hyper',
+      name: 'Hyperion X-Class',
+      category: 'Protótipo Extremo',
+      description:
+          'Protótipo de alto desempenho com velocidade e potência extremas.',
+      profile: DroneProfile.fpvRacer,
+      frameType: DroneFrameType.xclass,
+      priceCoins: 2200,
+      defaultLedHex: '#ff2e4c',
+      defaultArmHex: '#d8e2ec',
+      massMultiplier: 1.25,
+      thrustMultiplier: 1.22,
+      batteryMultiplier: 1.1,
+      speedRating: 0.98,
+      agilityRating: 0.78,
+      batteryRating: 0.55,
+      stabilityRating: 0.60,
+    ),
+  ];
+
+  static final Set<String> defaultOwnedIds = Set<String>.unmodifiable({
+    for (final model in all)
+      if (model.unlockedByDefault) model.id,
+  });
+
+  static DroneModel? byId(String id) {
+    for (final model in all) {
+      if (model.id == id) return model;
+    }
+    return null;
+  }
+
+  static DroneModel defaultForProfile(DroneProfileType type) {
+    for (final model in all) {
+      if (model.profile.type == type) return model;
+    }
+    return all.first;
+  }
+}
+
+/// Estado imutável da Oficina: moedas, drones possuídos e seleção.
+class WorkshopState {
+  final int coins;
+  final Set<String> ownedDroneIds;
+  final String selectedDroneModelId;
+  final bool allDronesUnlocked;
+  final Set<String> rewardedTrainingIds;
+
+  WorkshopState({
+    int coins = 0,
+    Set<String> ownedDroneIds = const {},
+    String selectedDroneModelId = 'fpv_racer',
+    this.allDronesUnlocked = WorkshopCatalog.kDefaultAllUnlocked,
+    Set<String> rewardedTrainingIds = const {},
+  })  : coins = coins < 0 ? 0 : coins,
+        ownedDroneIds = _normalizeOwned(ownedDroneIds),
+        selectedDroneModelId = _normalizeSelection(
+          selectedDroneModelId,
+          allDronesUnlocked,
+          _normalizeOwned(ownedDroneIds),
+        ),
+        rewardedTrainingIds = Set<String>.unmodifiable({
+          for (final id in rewardedTrainingIds)
+            if (id.isNotEmpty) id,
+        });
+
+  factory WorkshopState.initial() => WorkshopState(
+        selectedDroneModelId: 'fpv_racer',
+        allDronesUnlocked: WorkshopCatalog.kDefaultAllUnlocked,
+      );
+
+  static Set<String> _normalizeOwned(Set<String> ids) {
+    return Set<String>.unmodifiable({
+      ...WorkshopCatalog.defaultOwnedIds,
+      for (final id in ids)
+        if (id.isNotEmpty) id,
+    });
+  }
+
+  static String _firstOwnedId(Set<String> owned) {
+    for (final model in WorkshopCatalog.all) {
+      if (owned.contains(model.id)) return model.id;
+    }
+    return WorkshopCatalog.all.first.id;
+  }
+
+  static String _normalizeSelection(
+    String selectedId,
+    bool allUnlocked,
+    Set<String> owned,
+  ) {
+    final selected = WorkshopCatalog.byId(selectedId);
+    if (selected == null) {
+      return allUnlocked
+          ? WorkshopCatalog.defaultForProfile(DroneProfileType.fpvRacer).id
+          : _firstOwnedId(owned);
+    }
+    if (!allUnlocked &&
+        !selected.unlockedByDefault &&
+        !owned.contains(selected.id)) {
+      return _firstOwnedId(owned);
+    }
+    return selected.id;
+  }
+
+  bool isUnlocked(DroneModel model) =>
+      allDronesUnlocked || model.unlockedByDefault || isOwned(model.id);
+
+  bool isOwned(String modelId) =>
+      ownedDroneIds.contains(modelId) ||
+      (WorkshopCatalog.byId(modelId)?.unlockedByDefault ?? false);
+
+  bool canPurchase(DroneModel model) =>
+      !isOwned(model.id) && coins >= model.priceCoins;
+
+  DroneModel get selectedModel =>
+      WorkshopCatalog.byId(selectedDroneModelId) ??
+      WorkshopCatalog.defaultForProfile(DroneProfileType.fpvRacer);
+
+  WorkshopState copyWith({
+    int? coins,
+    Set<String>? ownedDroneIds,
+    String? selectedDroneModelId,
+    bool? allDronesUnlocked,
+    Set<String>? rewardedTrainingIds,
+  }) {
+    return WorkshopState(
+      coins: coins ?? this.coins,
+      ownedDroneIds: ownedDroneIds ?? this.ownedDroneIds,
+      selectedDroneModelId: selectedDroneModelId ?? this.selectedDroneModelId,
+      allDronesUnlocked: allDronesUnlocked ?? this.allDronesUnlocked,
+      rewardedTrainingIds: rewardedTrainingIds ?? this.rewardedTrainingIds,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'coins': coins,
+        'ownedDroneIds': ownedDroneIds.toList()..sort(),
+        'selectedDroneModelId': selectedDroneModelId,
+        'allDronesUnlocked': allDronesUnlocked,
+        'rewardedTrainingIds': rewardedTrainingIds.toList()..sort(),
+      };
+
+  factory WorkshopState.fromJson(Map<String, dynamic> json) {
+    final rawCoins = json['coins'];
+    final rawOwned = json['ownedDroneIds'];
+    final rawSelected = json['selectedDroneModelId'];
+    final rawUnlocked = json['allDronesUnlocked'];
+    final rawTraining = json['rewardedTrainingIds'];
+
+    return WorkshopState(
+      coins: rawCoins is num ? rawCoins.toInt() : 0,
+      ownedDroneIds: <String>{
+        if (rawOwned is List)
+          for (final id in rawOwned)
+            if (id is String && id.isNotEmpty) id,
+      },
+      selectedDroneModelId: rawSelected is String && rawSelected.isNotEmpty
+          ? rawSelected
+          : 'fpv_racer',
+      allDronesUnlocked: rawUnlocked is bool
+          ? rawUnlocked
+          : WorkshopCatalog.kDefaultAllUnlocked,
+      rewardedTrainingIds: <String>{
+        if (rawTraining is List)
+          for (final id in rawTraining)
+            if (id is String && id.isNotEmpty) id,
+      },
+    );
+  }
+
+  static bool _setEquals(Set<String> a, Set<String> b) {
+    if (a.length != b.length) return false;
+    for (final value in a) {
+      if (!b.contains(value)) return false;
+    }
+    return true;
+  }
+
+  int _setHash(Set<String> values) {
+    final sorted = values.toList()..sort();
+    return Object.hashAll(sorted);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WorkshopState &&
+          runtimeType == other.runtimeType &&
+          coins == other.coins &&
+          selectedDroneModelId == other.selectedDroneModelId &&
+          allDronesUnlocked == other.allDronesUnlocked &&
+          _setEquals(ownedDroneIds, other.ownedDroneIds) &&
+          _setEquals(rewardedTrainingIds, other.rewardedTrainingIds);
+
+  @override
+  int get hashCode => Object.hash(
+        coins,
+        selectedDroneModelId,
+        allDronesUnlocked,
+        _setHash(ownedDroneIds),
+        _setHash(rewardedTrainingIds),
+      );
+}
+
+/// Calculadora pura de moedas concedidas por cada tipo de atividade.
+class CoinRewardCalculator {
+  const CoinRewardCalculator._();
+
+  static int _difficultyBase(CourseDifficulty difficulty) {
+    return switch (difficulty) {
+      CourseDifficulty.easy => 40,
+      CourseDifficulty.medium => 70,
+      CourseDifficulty.pro => 110,
+    };
+  }
+
+  static int _medalBonus(RaceMedal medal) {
+    return switch (medal) {
+      RaceMedal.none => 0,
+      RaceMedal.bronze => 15,
+      RaceMedal.silver => 30,
+      RaceMedal.gold => 50,
+    };
+  }
+
+  static int forRace({
+    required CourseDifficulty difficulty,
+    required RaceMedal medal,
+    required bool isNewRecord,
+  }) {
+    return _difficultyBase(difficulty) +
+        _medalBonus(medal) +
+        (isNewRecord ? 25 : 0);
+  }
+
+  static int forTimeAttack({
+    required CourseDifficulty difficulty,
+    required RaceMedal medal,
+    required bool isNewRecord,
+  }) {
+    return _difficultyBase(difficulty) +
+        _medalBonus(medal) +
+        (isNewRecord ? 20 : 0);
+  }
+
+  static int forFreestyle({
+    required int score,
+    required bool challengeNewlyCompleted,
+  }) {
+    final safeScore = score < 0 ? 0 : score;
+    return (safeScore ~/ 100) + (challengeNewlyCompleted ? 80 : 0);
+  }
+
+  static int forMission({required bool isFirstCompletion}) =>
+      isFirstCompletion ? 120 : 20;
+
+  static int forTraining({required bool isFirstCompletion}) =>
+      isFirstCompletion ? 30 : 0;
+}

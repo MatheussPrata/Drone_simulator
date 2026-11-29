@@ -10,6 +10,7 @@ class BackupPayload {
   final Map<String, dynamic>? acroSettings;
   final Map<String, dynamic>? droneTuning;
   final Map<String, dynamic>? controlSettings;
+  final Map<String, dynamic>? workshop;
 
   const BackupPayload({
     this.schemaVersion = currentSchemaVersion,
@@ -18,6 +19,7 @@ class BackupPayload {
     this.acroSettings,
     this.droneTuning,
     this.controlSettings,
+    this.workshop,
   });
 
   Map<String, dynamic> toJson() => {
@@ -27,6 +29,7 @@ class BackupPayload {
         if (acroSettings != null) 'acroSettings': acroSettings,
         if (droneTuning != null) 'droneTuning': droneTuning,
         if (controlSettings != null) 'controlSettings': controlSettings,
+        if (workshop != null) 'workshop': workshop,
       };
 }
 
@@ -130,6 +133,7 @@ class BackupService {
       acroSettings: parseOptionalMap('acroSettings'),
       droneTuning: parseOptionalMap('droneTuning'),
       controlSettings: parseOptionalMap('controlSettings'),
+      workshop: parseOptionalMap('workshop'),
     );
   }
 }

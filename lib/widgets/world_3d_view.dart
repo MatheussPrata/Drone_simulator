@@ -55,6 +55,7 @@ class _World3dViewState extends State<World3dView> {
   int _lastMissionIndex = -1;
   bool _missionPushed = false;
   DroneTuning? _lastDroneTuning;
+  String? _lastDroneFrameType;
   TimeOfDayPreset? _lastLightingPreset;
   WeatherProfile? _lastWeatherProfile;
   AudioMixerSettings? _lastAudioMixer;
@@ -86,6 +87,7 @@ class _World3dViewState extends State<World3dView> {
     _lastMissionIndex = -1;
     _missionPushed = false;
     _lastDroneTuning = null;
+    _lastDroneFrameType = null;
     _lastLightingPreset = null;
     _lastWeatherProfile = null;
     _lastAudioMixer = null;
@@ -320,16 +322,19 @@ class _World3dViewState extends State<World3dView> {
     }
   }
 
-  /// Envia aparência da garagem (LEDs, braços e FOV base) quando mudar.
+  /// Envia aparência da garagem (LEDs, braços, FOV base e chassi/frameType) quando mudar.
   void _pushDroneAppearance() {
     if (_webViewController == null) return;
     final tuning = widget.controller.droneTuning;
-    if (_lastDroneTuning == tuning) return;
+    final frameType = widget.controller.selectedDroneModel.frameType.name;
+    if (_lastDroneTuning == tuning && _lastDroneFrameType == frameType) return;
     _lastDroneTuning = tuning;
+    _lastDroneFrameType = frameType;
 
     final payload =
         '{"ledColor":"${tuning.ledColorHex}","armColor":"${tuning.armColorHex}",'
-        '"baseFov":${tuning.cameraFovDeg.toStringAsFixed(1)}}';
+        '"baseFov":${tuning.cameraFovDeg.toStringAsFixed(1)},'
+        '"frameType":"$frameType"}';
     _webViewController!
         .runJavaScript("window.setDroneAppearance('$payload');")
         .catchError((Object error) {

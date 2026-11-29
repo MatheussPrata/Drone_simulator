@@ -1097,6 +1097,50 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
               ),
             ],
           ],
+          if (controller.lastEarnedCoins > 0) ...[
+            const SizedBox(height: 8),
+            Container(
+              key: const Key('hud_coins_earned_badge'),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFC107).withOpacity(0.18),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: Colors.amberAccent.withOpacity(0.85),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '+${controller.lastEarnedCoins} 🪙',
+                    style: const TextStyle(
+                      color: Colors.amberAccent,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                  if (controller.lastCoinRewardReason != null &&
+                      controller.lastCoinRewardReason!.isNotEmpty) ...[
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        '· ${controller.lastCoinRewardReason!}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           if (controller.blackboxRecorder.samples.isNotEmpty) ...[
             SizedBox(

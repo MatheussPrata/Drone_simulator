@@ -1687,8 +1687,52 @@
       var droneAccentMat = null;
       var droneArmMat = null;
       var droneLedMats = [];
+      var currentFrameType = 'racer';
+      var currentLedColor = '#00d4ff';
+      var currentArmColor = '#181a1c';
 
-      function buildDroneMesh(targetGroup, propsOut, isGhost) {
+      var VALID_FRAME_TYPES = {
+        mini: true,
+        cinewhoop: true,
+        cinema: true,
+        racer: true,
+        freestyle: true,
+        longrange: true,
+        hexacopter: true,
+        xclass: true
+      };
+
+      function normalizeFrameType(frameType) {
+        if (typeof frameType === 'string' && VALID_FRAME_TYPES[frameType]) {
+          return frameType;
+        }
+        return 'racer';
+      }
+
+      function clearDroneGroup(group, preserveObj) {
+        for (var i = group.children.length - 1; i >= 0; i--) {
+          var child = group.children[i];
+          if (preserveObj && child === preserveObj) continue;
+          group.remove(child);
+          child.traverse(function (node) {
+            if (node.isMesh) {
+              if (node.geometry && node.geometry.dispose) node.geometry.dispose();
+              if (node.material) {
+                if (Array.isArray(node.material)) {
+                  for (var m = 0; m < node.material.length; m++) {
+                    if (node.material[m] && node.material[m].dispose) node.material[m].dispose();
+                  }
+                } else if (node.material.dispose) {
+                  node.material.dispose();
+                }
+              }
+            }
+          });
+        }
+      }
+
+      function buildDroneMesh(targetGroup, propsOut, isGhost, frameType) {
+        var fType = normalizeFrameType(frameType);
         var opacityVal = isGhost ? 0.42 : 1.0;
         var bodyMat = isGhost
           ? new THREE.MeshBasicMaterial({ color: 0x00f0ff, transparent: true, opacity: opacityVal })
@@ -1705,6 +1749,15 @@
         var propMat = isGhost
           ? new THREE.MeshBasicMaterial({ color: 0x80f8ff, transparent: true, opacity: 0.35 })
           : new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.3, metalness: 0.2, transparent: true, opacity: 0.85 });
+        var darkMat = isGhost
+          ? bodyMat
+          : new THREE.MeshStandardMaterial({ color: 0x111316, roughness: 0.75, metalness: 0.25 });
+        var lensMat = isGhost
+          ? bodyMat
+          : new THREE.MeshBasicMaterial({ color: 0x00ffcc });
+        var ductMat = isGhost
+          ? new THREE.MeshBasicMaterial({ color: 0x00f0ff, transparent: true, opacity: 0.32, side: THREE.DoubleSide })
+          : new THREE.MeshStandardMaterial({ color: 0x2c323a, roughness: 0.45, metalness: 0.35, side: THREE.DoubleSide });
 
         if (!isGhost) {
           droneAccentMat = accentMat;
@@ -1712,83 +1765,373 @@
           droneLedMats = [];
         }
 
-        var bodyTop = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.36), bodyMat);
-        bodyTop.position.y = 0.04;
-        targetGroup.add(bodyTop);
-
-        var stripe = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.02, 0.32), accentMat);
-        stripe.position.set(0, 0.085, 0);
-        targetGroup.add(stripe);
-
-        if (!isGhost) {
-          var gimbalBase = new THREE.Mesh(
-            new THREE.SphereGeometry(0.045, 12, 12),
-            new THREE.MeshStandardMaterial({ color: 0x111111, metalness: 0.9 })
-          );
-          gimbalBase.position.set(0, -0.01, -0.19);
-          targetGroup.add(gimbalBase);
-
-          var lensMesh = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.02, 0.02, 0.025, 12),
-            new THREE.MeshBasicMaterial({ color: 0x00ffcc })
-          );
-          lensMesh.rotation.x = Math.PI / 2;
-          lensMesh.position.set(0, -0.01, -0.22);
-          targetGroup.add(lensMesh);
+        function addBox(w, h, d, mat, x, y, z, rx, ry, rz) {
+          var mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+          mesh.position.set(x, y, z);
+          if (rx) mesh.rotation.x = rx;
+          if (ry) mesh.rotation.y = ry;
+          if (rz) mesh.rotation.z = rz;
+          targetGroup.add(mesh);
+          return mesh;
         }
 
-        var motorOffsets = [
-          { x: 0.22, z: -0.20, isFront: true, isRight: true, spinDir: 1 },
-          { x: -0.22, z: -0.20, isFront: true, isRight: false, spinDir: -1 },
-          { x: 0.22, z: 0.20, isFront: false, isRight: true, spinDir: -1 },
-          { x: -0.22, z: 0.20, isFront: false, isRight: false, spinDir: 1 }
-        ];
+        function addSkids(spreadX, skidY, skidLen, strutHeight, strutZ) {
+          if (isGhost) return;
+          var skidGeo = new THREE.BoxGeometry(0.018, 0.012, skidLen);
+          var strutGeo = new THREE.BoxGeometry(0.014, strutHeight, 0.014);
+          [-spreadX, spreadX].forEach(function (sx) {
+            var skid = new THREE.Mesh(skidGeo, darkMat);
+            skid.position.set(sx, skidY, 0);
+            targetGroup.add(skid);
+            [-strutZ, strutZ].forEach(function (sz) {
+              var strut = new THREE.Mesh(strutGeo, darkMat);
+              strut.position.set(sx, skidY + strutHeight * 0.5, sz);
+              targetGroup.add(strut);
+            });
+          });
+        }
+
+        var motorOffsets = [];
+        var armW = 0.034;
+        var armH = 0.022;
+        var armY = 0.03;
+        var motorR = 0.032;
+        var motorH = 0.044;
+        var propLen = 0.26;
+        var propW = 0.022;
+        var ledR = 0.018;
+        var doubleArms = false;
+        var ductRadius = 0;
+
+        if (fType === 'mini') {
+          // Quadricóptero compacto (escala ~0.78), braços finos, corpo minimalista sem skids pesados
+          armW = 0.022;
+          armH = 0.016;
+          armY = 0.024;
+          motorR = 0.023;
+          motorH = 0.032;
+          propLen = 0.19;
+          propW = 0.017;
+          ledR = 0.014;
+          motorOffsets = [
+            { x: 0.165, z: -0.15, isFront: true, isRight: true, spinDir: 1 },
+            { x: -0.165, z: -0.15, isFront: true, isRight: false, spinDir: -1 },
+            { x: 0.165, z: 0.15, isFront: false, isRight: true, spinDir: -1 },
+            { x: -0.165, z: 0.15, isFront: false, isRight: false, spinDir: 1 }
+          ];
+          addBox(0.14, 0.052, 0.24, bodyMat, 0, 0.032, 0);
+          addBox(0.042, 0.014, 0.20, accentMat, 0, 0.062, 0);
+          if (!isGhost) {
+            var miniCam = new THREE.Mesh(new THREE.SphereGeometry(0.028, 10, 10), darkMat);
+            miniCam.position.set(0, 0.018, -0.125);
+            targetGroup.add(miniCam);
+            var miniLens = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.016, 10), lensMat);
+            miniLens.rotation.x = Math.PI / 2;
+            miniLens.position.set(0, 0.018, -0.146);
+            targetGroup.add(miniLens);
+          }
+        } else if (fType === 'cinewhoop') {
+          // Quadricóptero compacto com 4 anéis/dutos protetores + câmera frontal cine
+          armW = 0.026;
+          armH = 0.018;
+          armY = 0.028;
+          motorR = 0.025;
+          motorH = 0.034;
+          propLen = 0.185;
+          propW = 0.02;
+          ledR = 0.016;
+          ductRadius = 0.112;
+          motorOffsets = [
+            { x: 0.175, z: -0.16, isFront: true, isRight: true, spinDir: 1 },
+            { x: -0.175, z: -0.16, isFront: true, isRight: false, spinDir: -1 },
+            { x: 0.175, z: 0.16, isFront: false, isRight: true, spinDir: -1 },
+            { x: -0.175, z: 0.16, isFront: false, isRight: false, spinDir: 1 }
+          ];
+          addBox(0.16, 0.056, 0.27, bodyMat, 0, 0.034, 0);
+          addBox(0.09, 0.016, 0.22, accentMat, 0, 0.066, 0);
+          if (!isGhost) {
+            // Câmera cine frontal com para-sol
+            addBox(0.075, 0.052, 0.06, darkMat, 0, 0.072, -0.115, -0.22, 0, 0);
+            var cineLens = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.021, 0.022, 12), lensMat);
+            cineLens.rotation.x = Math.PI / 2 - 0.22;
+            cineLens.position.set(0, 0.074, -0.152);
+            targetGroup.add(cineLens);
+          }
+        } else if (fType === 'cinema') {
+          // Corpo central robusto, gimbal frontal detalhado com lente grande e skids largos
+          armW = 0.038;
+          armH = 0.026;
+          armY = 0.036;
+          motorR = 0.036;
+          motorH = 0.048;
+          propLen = 0.30;
+          propW = 0.024;
+          ledR = 0.020;
+          motorOffsets = [
+            { x: 0.255, z: -0.225, isFront: true, isRight: true, spinDir: 1 },
+            { x: -0.255, z: -0.225, isFront: true, isRight: false, spinDir: -1 },
+            { x: 0.255, z: 0.225, isFront: false, isRight: true, spinDir: -1 },
+            { x: -0.255, z: 0.225, isFront: false, isRight: false, spinDir: 1 }
+          ];
+          addBox(0.25, 0.095, 0.37, bodyMat, 0, 0.048, 0);
+          addBox(0.18, 0.028, 0.30, accentMat, 0, 0.104, 0.01);
+          if (!isGhost) {
+            // Gimbal frontal robusto com lente grande
+            addBox(0.09, 0.018, 0.07, darkMat, 0, -0.008, -0.17);
+            addBox(0.018, 0.068, 0.024, darkMat, -0.044, -0.038, -0.19);
+            addBox(0.018, 0.068, 0.024, darkMat, 0.044, -0.038, -0.19);
+            addBox(0.076, 0.064, 0.082, darkMat, 0, -0.048, -0.195);
+            var bigBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.034, 0.042, 16), motorMat);
+            bigBarrel.rotation.x = Math.PI / 2;
+            bigBarrel.position.set(0, -0.048, -0.246);
+            targetGroup.add(bigBarrel);
+            var bigLens = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.012, 16), lensMat);
+            bigLens.rotation.x = Math.PI / 2;
+            bigLens.position.set(0, -0.048, -0.268);
+            targetGroup.add(bigLens);
+          }
+          addSkids(0.155, -0.085, 0.39, 0.105, 0.125);
+        } else if (fType === 'freestyle') {
+          // Chassis alongado tipo "bus", bateria LiPo no topo com cinta e câmera de ação frontal inclinada
+          armW = 0.034;
+          armH = 0.022;
+          armY = 0.028;
+          motorR = 0.032;
+          motorH = 0.044;
+          propLen = 0.26;
+          propW = 0.022;
+          ledR = 0.018;
+          motorOffsets = [
+            { x: 0.225, z: -0.215, isFront: true, isRight: true, spinDir: 1 },
+            { x: -0.225, z: -0.215, isFront: true, isRight: false, spinDir: -1 },
+            { x: 0.225, z: 0.215, isFront: false, isRight: true, spinDir: -1 },
+            { x: -0.225, z: 0.215, isFront: false, isRight: false, spinDir: 1 }
+          ];
+          // Chassis alongado "bus"
+          addBox(0.145, 0.052, 0.37, bodyMat, 0, 0.032, 0);
+          addBox(0.135, 0.012, 0.35, armMat, 0, 0.062, 0);
+          // Bateria LiPo montada no topo + cinta colorida
+          addBox(0.098, 0.062, 0.165, darkMat, 0, 0.098, 0.045);
+          addBox(0.106, 0.068, 0.032, accentMat, 0, 0.098, 0.045);
+          if (!isGhost) {
+            // Câmera de ação inclinada na frente
+            addBox(0.078, 0.056, 0.046, darkMat, 0, 0.094, -0.128, -0.45, 0, 0);
+            var actionLens = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.016, 12), lensMat);
+            actionLens.rotation.x = Math.PI / 2 - 0.45;
+            actionLens.position.set(0.016, 0.098, -0.155);
+            targetGroup.add(actionLens);
+            // Antena traseira curta
+            var fsAnt = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.085, 8), darkMat);
+            fsAnt.rotation.x = 0.5;
+            fsAnt.position.set(0, 0.085, 0.20);
+            targetGroup.add(fsAnt);
+          }
+        } else if (fType === 'longrange') {
+          // Braços longos 7", hélices maiores, mastro GPS/bússola elevado na traseira
+          armW = 0.034;
+          armH = 0.022;
+          armY = 0.032;
+          motorR = 0.036;
+          motorH = 0.046;
+          propLen = 0.36;
+          propW = 0.024;
+          ledR = 0.019;
+          motorOffsets = [
+            { x: 0.305, z: -0.265, isFront: true, isRight: true, spinDir: 1 },
+            { x: -0.305, z: -0.265, isFront: true, isRight: false, spinDir: -1 },
+            { x: 0.305, z: 0.265, isFront: false, isRight: true, spinDir: -1 },
+            { x: -0.305, z: 0.265, isFront: false, isRight: false, spinDir: 1 }
+          ];
+          addBox(0.175, 0.064, 0.39, bodyMat, 0, 0.038, 0);
+          addBox(0.075, 0.016, 0.34, accentMat, 0, 0.076, -0.01);
+          // Mastro GPS elevado na traseira
+          var gpsMast = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.008, 0.145, 8), motorMat);
+          gpsMast.position.set(0, 0.135, 0.155);
+          targetGroup.add(gpsMast);
+          var gpsPuck = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.048, 0.022, 16), bodyMat);
+          gpsPuck.position.set(0, 0.212, 0.155);
+          targetGroup.add(gpsPuck);
+          var gpsRing = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.008, 12), accentMat);
+          gpsRing.position.set(0, 0.226, 0.155);
+          targetGroup.add(gpsRing);
+          if (!isGhost) {
+            var lrCam = new THREE.Mesh(new THREE.SphereGeometry(0.036, 12, 12), darkMat);
+            lrCam.position.set(0, 0.022, -0.205);
+            targetGroup.add(lrCam);
+            var lrLens = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.018, 12), lensMat);
+            lrLens.rotation.x = Math.PI / 2;
+            lrLens.position.set(0, 0.022, -0.232);
+            targetGroup.add(lrLens);
+          }
+          addSkids(0.115, -0.055, 0.34, 0.078, 0.11);
+        } else if (fType === 'hexacopter') {
+          // 6 braços, 6 motores, 6 hélices e 6 LEDs em hexágono (60°), corpo hexagonal robusto e skids
+          armW = 0.036;
+          armH = 0.024;
+          armY = 0.036;
+          motorR = 0.034;
+          motorH = 0.046;
+          propLen = 0.25;
+          propW = 0.022;
+          ledR = 0.020;
+          var hexRadius = 0.325;
+          for (var hIdx = 0; hIdx < 6; hIdx++) {
+            var angle = (hIdx * Math.PI) / 3 + Math.PI / 6;
+            var mx = Math.cos(angle) * hexRadius;
+            var mz = -Math.sin(angle) * hexRadius;
+            motorOffsets.push({
+              x: mx,
+              z: mz,
+              isFront: mz < -0.02,
+              isRight: mx >= 0,
+              spinDir: hIdx % 2 === 0 ? 1 : -1
+            });
+          }
+          var hexCore = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.185, 0.088, 6), bodyMat);
+          hexCore.position.set(0, 0.046, 0);
+          targetGroup.add(hexCore);
+          var hexCap = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.13, 0.022, 6), accentMat);
+          hexCap.position.set(0, 0.098, 0);
+          targetGroup.add(hexCap);
+          if (!isGhost) {
+            // Pod de carga / câmera sob o hexacóptero
+            addBox(0.11, 0.062, 0.12, darkMat, 0, -0.034, -0.04);
+            var hexLens = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.022, 12), lensMat);
+            hexLens.rotation.x = Math.PI / 2;
+            hexLens.position.set(0, -0.034, -0.108);
+            targetGroup.add(hexLens);
+          }
+          addSkids(0.165, -0.088, 0.42, 0.11, 0.135);
+        } else if (fType === 'xclass') {
+          // Quadricóptero gigante (escala ~1.35) com braços reforçados duplos, hélices largas e LEDs de destaque
+          armW = 0.030;
+          armH = 0.028;
+          armY = 0.044;
+          motorR = 0.048;
+          motorH = 0.062;
+          propLen = 0.42;
+          propW = 0.032;
+          ledR = 0.028;
+          doubleArms = true;
+          motorOffsets = [
+            { x: 0.345, z: -0.315, isFront: true, isRight: true, spinDir: 1 },
+            { x: -0.345, z: -0.315, isFront: true, isRight: false, spinDir: -1 },
+            { x: 0.345, z: 0.315, isFront: false, isRight: true, spinDir: -1 },
+            { x: -0.345, z: 0.315, isFront: false, isRight: false, spinDir: 1 }
+          ];
+          addBox(0.26, 0.092, 0.44, bodyMat, 0, 0.052, 0);
+          addBox(0.095, 0.026, 0.40, accentMat, 0, 0.106, 0);
+          addBox(0.275, 0.018, 0.36, accentMat, 0, 0.052, 0);
+          if (!isGhost) {
+            // Canopy agressivo X-Class + câmera frontal larga
+            addBox(0.15, 0.052, 0.22, darkMat, 0, 0.115, -0.04, 0.16, 0, 0);
+            var xcLens = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.026, 14), lensMat);
+            xcLens.rotation.x = Math.PI / 2;
+            xcLens.position.set(0, 0.06, -0.232);
+            targetGroup.add(xcLens);
+          }
+          addSkids(0.165, -0.072, 0.44, 0.098, 0.145);
+        } else {
+          // 'racer' (padrão): X-frame agressivo de perfil baixo, canopy aerodinâmico inclinado e antena VTX traseira
+          armW = 0.035;
+          armH = 0.020;
+          armY = 0.026;
+          motorR = 0.032;
+          motorH = 0.044;
+          propLen = 0.26;
+          propW = 0.022;
+          ledR = 0.018;
+          motorOffsets = [
+            { x: 0.22, z: -0.20, isFront: true, isRight: true, spinDir: 1 },
+            { x: -0.22, z: -0.20, isFront: true, isRight: false, spinDir: -1 },
+            { x: 0.22, z: 0.20, isFront: false, isRight: true, spinDir: -1 },
+            { x: -0.22, z: 0.20, isFront: false, isRight: false, spinDir: 1 }
+          ];
+          // Placa inferior baixa
+          addBox(0.16, 0.036, 0.30, bodyMat, 0, 0.024, 0);
+          // Canopy aerodinâmico inclinado
+          addBox(0.125, 0.058, 0.22, bodyMat, 0, 0.068, -0.01, 0.24, 0, 0);
+          addBox(0.048, 0.016, 0.21, accentMat, 0, 0.098, -0.01, 0.24, 0, 0);
+          if (!isGhost) {
+            // Micro câmera FPV inclinada no bico do canopy
+            var racerLens = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.022, 12), lensMat);
+            racerLens.rotation.x = Math.PI / 2 - 0.35;
+            racerLens.position.set(0, 0.068, -0.132);
+            targetGroup.add(racerLens);
+            // Antena VTX traseira com ponteira lollipop
+            var vtxStem = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.11, 8), darkMat);
+            vtxStem.rotation.x = 0.48;
+            vtxStem.position.set(0, 0.092, 0.175);
+            targetGroup.add(vtxStem);
+            var vtxCap = new THREE.Mesh(new THREE.SphereGeometry(0.018, 10, 10), accentMat);
+            vtxCap.position.set(0, 0.142, 0.202);
+            targetGroup.add(vtxCap);
+          }
+        }
+
+        var tipY = armY + motorH * 0.55;
+        var builtTips = [];
 
         motorOffsets.forEach(function (m) {
           var armLen = Math.hypot(m.x, m.z);
-          var armMesh = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.025, armLen), armMat);
-          armMesh.rotation.y = Math.atan2(m.x, m.z);
-          armMesh.position.set(m.x / 2, 0.03, m.z / 2);
-          targetGroup.add(armMesh);
+          var armAngle = Math.atan2(m.x, m.z);
 
-          var motorMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.045, 14), motorMat);
-          motorMesh.position.set(m.x, 0.045, m.z);
+          if (doubleArms) {
+            var perpX = -m.z / armLen;
+            var perpZ = m.x / armLen;
+            var sep = 0.026;
+            [-sep, sep].forEach(function (off) {
+              var beam = new THREE.Mesh(new THREE.BoxGeometry(armW, armH, armLen), armMat);
+              beam.rotation.y = armAngle;
+              beam.position.set(m.x / 2 + perpX * off, armY, m.z / 2 + perpZ * off);
+              targetGroup.add(beam);
+            });
+          } else {
+            var armMesh = new THREE.Mesh(new THREE.BoxGeometry(armW, armH, armLen), armMat);
+            armMesh.rotation.y = armAngle;
+            armMesh.position.set(m.x / 2, armY, m.z / 2);
+            targetGroup.add(armMesh);
+          }
+
+          var motorY = armY + motorH * 0.35;
+          var motorMesh = new THREE.Mesh(new THREE.CylinderGeometry(motorR, motorR, motorH, 14), motorMat);
+          motorMesh.position.set(m.x, motorY, m.z);
           targetGroup.add(motorMesh);
 
           var propHub = new THREE.Group();
-          propHub.position.set(m.x, 0.072, m.z);
-          propHub.add(new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.004, 0.26), propMat));
-          propHub.add(new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.015, 8), motorMat));
+          propHub.position.set(m.x, motorY + motorH * 0.5 + 0.008, m.z);
+          propHub.add(new THREE.Mesh(new THREE.BoxGeometry(propW, 0.004, propLen), propMat));
+          propHub.add(new THREE.Mesh(new THREE.CylinderGeometry(motorR * 0.38, motorR * 0.38, 0.015, 8), motorMat));
           targetGroup.add(propHub);
           propsOut.push({ hub: propHub, dir: m.spinDir });
+
+          if (ductRadius > 0) {
+            var ductRing = new THREE.Mesh(new THREE.TorusGeometry(ductRadius, 0.012, 10, 22), ductMat);
+            ductRing.rotation.x = Math.PI / 2;
+            ductRing.position.set(m.x, motorY + 0.012, m.z);
+            targetGroup.add(ductRing);
+
+            var ductShroud = new THREE.Mesh(
+              new THREE.CylinderGeometry(ductRadius + 0.008, ductRadius + 0.008, 0.042, 22, 1, true),
+              ductMat
+            );
+            ductShroud.position.set(m.x, motorY + 0.012, m.z);
+            targetGroup.add(ductShroud);
+          }
 
           if (!isGhost) {
             var ledColor = m.isFront ? 0xffffff : (m.isRight ? 0x00ff44 : 0xff2222);
             var ledMat = new THREE.MeshBasicMaterial({ color: ledColor });
-            var ledMesh = new THREE.Mesh(
-              new THREE.SphereGeometry(0.018, 8, 8),
-              ledMat
-            );
-            ledMesh.position.set(m.x * 0.9, 0.015, m.z * 0.9);
+            var ledMesh = new THREE.Mesh(new THREE.SphereGeometry(ledR, 8, 8), ledMat);
+            ledMesh.position.set(m.x * 0.92, armY - 0.012, m.z * 0.92);
             targetGroup.add(ledMesh);
             droneLedMats.push({ mat: ledMat, isFront: m.isFront, isRight: m.isRight });
           }
+
+          builtTips.push(new THREE.Vector3(m.x, tipY, m.z));
         });
 
         if (!isGhost) {
-          var skidMat = new THREE.MeshStandardMaterial({ color: 0x141618, roughness: 0.8 });
-          var skidGeo = new THREE.BoxGeometry(0.018, 0.012, 0.32);
-          var strutGeo = new THREE.BoxGeometry(0.014, 0.075, 0.014);
-          [-0.09, 0.09].forEach(function (sx) {
-            var skid = new THREE.Mesh(skidGeo, skidMat);
-            skid.position.set(sx, -0.05, 0);
-            targetGroup.add(skid);
-            [-0.10, 0.10].forEach(function (sz) {
-              var strut = new THREE.Mesh(strutGeo, skidMat);
-              strut.position.set(sx, -0.015, sz);
-              targetGroup.add(strut);
-            });
-          });
           targetGroup.traverse(function (child) {
             if (child.isMesh) {
               child.castShadow = true;
@@ -1796,65 +2139,32 @@
             }
           });
         }
+
+        return builtTips;
       }
-
-      buildDroneMesh(droneGroup, dronePropellers, false);
-      droneGroup.position.set(0, 0.11, 0);
-      droneGroup.visible = false;
-      scene.add(droneGroup);
-
-      window.setDroneAppearance = function (payload) {
-        var data = payload;
-        if (typeof data === 'string') {
-          try {
-            data = JSON.parse(data);
-          } catch (e) {
-            return;
-          }
-        }
-        if (!data || typeof data !== 'object') return;
-        if (typeof data.ledColor === 'string') {
-          if (droneAccentMat) droneAccentMat.color.set(data.ledColor);
-          if (droneLedGlowLight) droneLedGlowLight.color.set(data.ledColor);
-          for (var i = 0; i < droneLedMats.length; i++) {
-            droneLedMats[i].mat.color.set(data.ledColor);
-          }
-          if (typeof droneArmTrails !== 'undefined') {
-            for (var ti = 0; ti < droneArmTrails.length; ti++) {
-              droneArmTrails[ti].mat.color.set(data.ledColor);
-            }
-          }
-        }
-        if (typeof data.armColor === 'string' && droneArmMat) {
-          droneArmMat.color.set(data.armColor);
-        }
-        if (typeof data.baseFov === 'number') {
-          droneState.baseFovDeg = Math.max(55, Math.min(105, data.baseFov));
-        }
-      };
 
       // LED traseiro que pisca em vermelho durante o crash.
       var crashLedMat = new THREE.MeshBasicMaterial({ color: 0xff2222 });
       var crashLed = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), crashLedMat);
       crashLed.position.set(0, 0.10, 0.18);
+
+      var initialTips = buildDroneMesh(droneGroup, dronePropellers, false, currentFrameType);
       droneGroup.add(crashLed);
+      droneGroup.position.set(0, 0.11, 0);
+      droneGroup.visible = false;
+      scene.add(droneGroup);
 
       // Modelo Ghost translúcido para correr contra o próprio recorde.
       var ghostGroup = new THREE.Group();
       var ghostPropellers = [];
-      buildDroneMesh(ghostGroup, ghostPropellers, true);
+      buildDroneMesh(ghostGroup, ghostPropellers, true, currentFrameType);
       ghostGroup.visible = false;
       scene.add(ghostGroup);
 
       // ── Rastros Coloridos (pontas dos braços do drone + Ghost) ──
       var TRAIL_POINTS = 28;
       var GHOST_TRAIL_POINTS = 40;
-      var trailArmTips = [
-        new THREE.Vector3(0.22, 0.06, -0.20),
-        new THREE.Vector3(-0.22, 0.06, -0.20),
-        new THREE.Vector3(0.22, 0.06, 0.20),
-        new THREE.Vector3(-0.22, 0.06, 0.20)
-      ];
+      var trailArmTips = initialTips;
       var droneArmTrails = [];
       var trailTmpVec = new THREE.Vector3();
 
@@ -1885,10 +2195,96 @@
         };
       }
 
-      for (var tIdx = 0; tIdx < trailArmTips.length; tIdx++) {
-        droneArmTrails.push(createTrailLine(TRAIL_POINTS, 0x00d4ff, 0.55));
+      function rebuildDroneArmTrails(tips) {
+        for (var i = 0; i < droneArmTrails.length; i++) {
+          scene.remove(droneArmTrails[i].line);
+          if (droneArmTrails[i].geo && droneArmTrails[i].geo.dispose) {
+            droneArmTrails[i].geo.dispose();
+          }
+          if (droneArmTrails[i].mat && droneArmTrails[i].mat.dispose) {
+            droneArmTrails[i].mat.dispose();
+          }
+        }
+        droneArmTrails = [];
+        trailArmTips = tips || [];
+        for (var tIdx = 0; tIdx < trailArmTips.length; tIdx++) {
+          droneArmTrails.push(createTrailLine(TRAIL_POINTS, currentLedColor, 0.55));
+        }
       }
+
+      rebuildDroneArmTrails(trailArmTips);
       var ghostTrail = createTrailLine(GHOST_TRAIL_POINTS, 0x00f0ff, 0.36);
+
+      function applyCurrentColorsToDrone() {
+        if (typeof currentLedColor === 'string') {
+          if (droneAccentMat) droneAccentMat.color.set(currentLedColor);
+          if (droneLedGlowLight) droneLedGlowLight.color.set(currentLedColor);
+          for (var i = 0; i < droneLedMats.length; i++) {
+            droneLedMats[i].mat.color.set(currentLedColor);
+          }
+          for (var ti = 0; ti < droneArmTrails.length; ti++) {
+            droneArmTrails[ti].mat.color.set(currentLedColor);
+          }
+        }
+        if (typeof currentArmColor === 'string' && droneArmMat) {
+          droneArmMat.color.set(currentArmColor);
+        }
+      }
+
+      function rebuildDroneModels(frameType) {
+        var nextType = normalizeFrameType(frameType);
+        currentFrameType = nextType;
+
+        clearDroneGroup(droneGroup, crashLed);
+        dronePropellers.length = 0;
+        var nextTips = buildDroneMesh(droneGroup, dronePropellers, false, nextType);
+        if (crashLed.parent !== droneGroup) {
+          droneGroup.add(crashLed);
+        }
+        crashLed.position.set(0, nextType === 'xclass' ? 0.13 : 0.10, nextType === 'xclass' ? 0.24 : 0.18);
+
+        clearDroneGroup(ghostGroup, null);
+        ghostPropellers.length = 0;
+        buildDroneMesh(ghostGroup, ghostPropellers, true, nextType);
+
+        rebuildDroneArmTrails(nextTips);
+        applyCurrentColorsToDrone();
+      }
+
+      window.setDroneModel = function (frameType) {
+        var nextType = normalizeFrameType(frameType);
+        if (nextType !== currentFrameType) {
+          rebuildDroneModels(nextType);
+        }
+      };
+
+      window.setDroneAppearance = function (payload) {
+        var data = payload;
+        if (typeof data === 'string') {
+          try {
+            data = JSON.parse(data);
+          } catch (e) {
+            return;
+          }
+        }
+        if (!data || typeof data !== 'object') return;
+        if (typeof data.frameType === 'string' && data.frameType.length > 0) {
+          var nextType = normalizeFrameType(data.frameType);
+          if (nextType !== currentFrameType) {
+            rebuildDroneModels(nextType);
+          }
+        }
+        if (typeof data.ledColor === 'string') {
+          currentLedColor = data.ledColor;
+        }
+        if (typeof data.armColor === 'string') {
+          currentArmColor = data.armColor;
+        }
+        applyCurrentColorsToDrone();
+        if (typeof data.baseFov === 'number') {
+          droneState.baseFovDeg = Math.max(55, Math.min(105, data.baseFov));
+        }
+      };
 
       function resetTrail(tr) {
         tr.count = 0;

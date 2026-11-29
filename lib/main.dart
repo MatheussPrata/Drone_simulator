@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:drone_simulator/models/control_settings.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/models/flight_map.dart';
+import 'package:drone_simulator/models/workshop.dart';
 import 'package:drone_simulator/services/gamepad_service.dart';
 import 'package:drone_simulator/services/records_repository.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
@@ -64,6 +65,7 @@ class FlightSimulatorScreen extends StatefulWidget {
   final SimulatorMode initialMode;
   final FlightMap? initialMap;
   final DroneProfile? initialProfile;
+  final DroneModel? initialDroneModel;
   final FlightControlMode initialFlightMode;
   final TimeOfDayPreset initialTimeOfDay;
   final AcroSettings? initialAcroSettings;
@@ -83,6 +85,7 @@ class FlightSimulatorScreen extends StatefulWidget {
     this.initialMode = SimulatorMode.freeFlight,
     this.initialMap,
     this.initialProfile,
+    this.initialDroneModel,
     this.initialFlightMode = FlightControlMode.stabilized,
     this.initialTimeOfDay = TimeOfDayPreset.day,
     this.initialAcroSettings,
@@ -147,6 +150,7 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen>
 
     if (widget.initialMap != null ||
         widget.initialProfile != null ||
+        widget.initialDroneModel != null ||
         widget.initialMode != SimulatorMode.freeFlight ||
         widget.initialFlightMode != FlightControlMode.stabilized ||
         widget.initialTimeOfDay != TimeOfDayPreset.day ||
@@ -156,7 +160,9 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen>
       _controller.configureSession(
         mode: widget.initialMode,
         map: widget.initialMap ?? FlightMap.dronePark,
-        profile: widget.initialProfile ?? DroneProfile.mini249g,
+        profile: widget.initialDroneModel?.profile ??
+            widget.initialProfile ??
+            DroneProfile.mini249g,
         flightMode: widget.initialFlightMode,
         timeOfDay: widget.initialTimeOfDay,
         courseDifficulty: widget.initialCourseDifficulty,
@@ -164,6 +170,7 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen>
         missionId: widget.initialMissionId,
         startMissionAutopilot: widget.initialMissionAutopilot,
         droneTuning: widget.initialDroneTuning,
+        droneModel: widget.initialDroneModel,
       );
     }
     _lastIsMapPrimaryView = _controller.isMapPrimaryView;

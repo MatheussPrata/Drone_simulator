@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/models/race_course.dart';
+import '../models/workshop.dart';
 import 'package:drone_simulator/services/feedback_service.dart';
 import 'package:drone_simulator/services/records_repository.dart';
 import 'package:drone_simulator/simulation/flight_physics.dart';
@@ -152,6 +153,10 @@ class SimulatorController extends ChangeNotifier {
   CourseDirection _courseDirection = CourseDirection.standard;
   DroneTuning _droneTuning = const DroneTuning();
   bool _hasExplicitTuningOverride = false;
+  late DroneModel _selectedDroneModel;
+  bool _hasExplicitDroneModelOverride = false;
+  int _lastEarnedCoins = 0;
+  String? _lastCoinRewardReason;
   ControlSettings _controlSettings = const ControlSettings();
   bool _hasExplicitControlOverride = false;
   WeatherProfile _weatherProfile = const WeatherProfile();
@@ -229,14 +234,25 @@ class SimulatorController extends ChangeNotifier {
     if (this.records.hasSavedControlSettings) {
       _controlSettings = this.records.controlSettings;
     }
+    _selectedDroneModel = this.records.isLoaded
+        ? this.records.selectedDroneModel
+        : WorkshopCatalog.defaultForProfile(activeProfile.type);
     _applyPhysicsParams();
     this.records.loadAll().then((_) {
       if (_disposed) return;
       if (!_hasExplicitAcroOverride && this.records.hasSavedAcroSettings) {
         this.sixDof.acroSettings = this.records.acroSettings;
       }
+      var shouldReapplyPhysics = false;
       if (!_hasExplicitTuningOverride && this.records.hasSavedDroneTuning) {
         _droneTuning = this.records.droneTuning;
+        shouldReapplyPhysics = true;
+      }
+      if (!_hasExplicitDroneModelOverride) {
+        _selectedDroneModel = this.records.selectedDroneModel;
+        shouldReapplyPhysics = true;
+      }
+      if (shouldReapplyPhysics) {
         _applyPhysicsParams();
       }
       if (!_hasExplicitControlOverride &&
@@ -253,6 +269,7 @@ class SimulatorController extends ChangeNotifier {
       QuadrotorPhysicsEngine.paramsForProfile(
         activeProfile,
         tuning: _droneTuning,
+        model: _selectedDroneModel,
       ),
     );
   }
@@ -333,6 +350,11 @@ class SimulatorController extends ChangeNotifier {
   CourseDifficulty get courseDifficulty => _courseDifficulty;
   CourseDirection get courseDirection => _courseDirection;
   DroneTuning get droneTuning => _droneTuning;
+  DroneModel get selectedDroneModel => _selectedDroneModel;
+  WorkshopState get workshopState => records.workshopState;
+  int get coins => records.coins;
+  int get lastEarnedCoins => _lastEarnedCoins;
+  String? get lastCoinRewardReason => _lastCoinRewardReason;
   ControlSettings get controlSettings => _controlSettings;
   WeatherProfile get weatherProfile => _weatherProfile;
   List<WaterZone> get waterZones => List.unmodifiable(_waterZones);
@@ -556,10 +578,22 @@ class SimulatorController extends ChangeNotifier {
     String? missionId,
     bool startMissionAutopilot = false,
     DroneTuning? droneTuning,
+    DroneModel? droneModel,
   }) {
+    _hasExplicitDroneModelOverride = true;
+    _lastEarnedCoins = 0;
+    _lastCoinRewardReason = null;
     physics.selectMap(map);
     _waterZones = WorldGenerator.waterZonesFor(map);
-    physics.selectProfile(profile);
+    if (droneModel != null) {
+      _selectedDroneModel = droneModel;
+      physics.selectProfile(droneModel.profile);
+    } else {
+      physics.selectProfile(profile);
+      if (_selectedDroneModel.profile.type != profile.type) {
+        _selectedDroneModel = WorkshopCatalog.defaultForProfile(profile.type);
+      }
+    }
     if (droneTuning != null) {
       _droneTuning = droneTuning;
       _hasExplicitTuningOverride = true;
@@ -599,6 +633,8 @@ class SimulatorController extends ChangeNotifier {
   void setSimulatorMode(SimulatorMode mode) {
     _simulatorMode = mode;
     _lastRunWasNewRecord = false;
+    _lastEarnedCoins = 0;
+    _lastCoinRewardReason = null;
     _recordedGhostFrames.clear();
     _replayMarkers.clear();
     _sessionRecordingTimeSec = 0.0;
@@ -666,6 +702,8 @@ class SimulatorController extends ChangeNotifier {
   void startRace({bool withCountdown = true}) {
     if (!isRaceMode) return;
     _lastRunWasNewRecord = false;
+    _lastEarnedCoins = 0;
+    _lastCoinRewardReason = null;
     _recordedGhostFrames.clear();
     _replayMarkers.clear();
     _sessionRecordingTimeSec = 0.0;
@@ -874,16 +912,47 @@ class SimulatorController extends ChangeNotifier {
     return framesCopy;
   }
 
+  RaceMedal _toRaceMedal(MedalTier tier) {
+    return switch (tier) {
+      MedalTier.none => RaceMedal.none,
+      MedalTier.bronze => RaceMedal.bronze,
+      MedalTier.silver => RaceMedal.silver,
+      MedalTier.gold => RaceMedal.gold,
+    };
+  }
+
+  RaceMedal _timeAttackMedal(int gatesCleared) {
+    if (gatesCleared >= 15) return RaceMedal.gold;
+    if (gatesCleared >= 10) return RaceMedal.silver;
+    if (gatesCleared >= 5) return RaceMedal.bronze;
+    return RaceMedal.none;
+  }
+
   void _handleMissionFinished(MissionManager manager) {
     feedback.triggerFinish();
     _finalizeReplayFrames(_sessionRecordingTimeSec);
+    final isFirstCompletion = !records.hasCompletedMission(
+      manager.mission.mapId,
+      manager.mission.id,
+    );
     records
         .saveMissionCompleted(
       mapId: manager.mission.mapId,
       missionId: manager.mission.id,
     )
-        .then((_) {
+        .then((_) async {
       if (_disposed) return;
+      final reward = CoinRewardCalculator.forMission(
+        isFirstCompletion: isFirstCompletion,
+      );
+      if (reward > 0) {
+        await records.addCoins(reward);
+        if (_disposed) return;
+        _lastEarnedCoins = reward;
+        _lastCoinRewardReason = isFirstCompletion
+            ? 'Missão concluída (1ª vez!)'
+            : 'Missão concluída';
+      }
       _safeNotify();
     });
   }
@@ -1040,9 +1109,22 @@ class SimulatorController extends ChangeNotifier {
         score: manager.score,
         bestCombo: manager.bestCombo,
       )
-          .then((res) {
+          .then((res) async {
         if (_disposed) return;
         _lastRunWasNewRecord = res.isNewRecord;
+        final reward = CoinRewardCalculator.forTimeAttack(
+          difficulty: _courseDifficulty,
+          medal: _timeAttackMedal(manager.gatesCleared),
+          isNewRecord: res.isNewRecord,
+        );
+        if (reward > 0) {
+          await records.addCoins(reward);
+          if (_disposed) return;
+          _lastEarnedCoins = reward;
+          _lastCoinRewardReason = res.isNewRecord
+              ? 'Time Attack concluído (Novo recorde!)'
+              : 'Time Attack concluído';
+        }
         _safeNotify();
       });
     } else {
@@ -1057,7 +1139,7 @@ class SimulatorController extends ChangeNotifier {
         difficulty: _courseDifficulty,
         direction: _courseDirection,
       )
-          .then((res) {
+          .then((res) async {
         if (_disposed) return;
         _lastRunWasNewRecord = res.isNewRecord;
         final profileBest = res.record.bestTimeForProfile(
@@ -1068,6 +1150,19 @@ class SimulatorController extends ChangeNotifier {
         if (profileBest != null) {
           manager.bestTimes[manager.course.mapId] = profileBest;
         }
+        final reward = CoinRewardCalculator.forRace(
+          difficulty: _courseDifficulty,
+          medal: _toRaceMedal(medalForRaceTime(manager.elapsedSeconds)),
+          isNewRecord: res.isNewRecord,
+        );
+        if (reward > 0) {
+          await records.addCoins(reward);
+          if (_disposed) return;
+          _lastEarnedCoins = reward;
+          _lastCoinRewardReason = res.isNewRecord
+              ? 'Corrida concluída (Novo recorde!)'
+              : 'Corrida concluída';
+        }
         _safeNotify();
       });
     }
@@ -1076,6 +1171,10 @@ class SimulatorController extends ChangeNotifier {
   void _handleFreestyleFinished(FreestyleManager manager) {
     feedback.triggerFinish();
     _finalizeReplayFrames(_sessionRecordingTimeSec);
+    final prevCompleted =
+        records.recordFor(activeMap.id).freestyleChallengeCompleted;
+    final challengeNewlyCompleted =
+        !prevCompleted && manager.challengeCompleted;
     records
         .saveFreestyleResult(
       mapId: activeMap.id,
@@ -1083,9 +1182,21 @@ class SimulatorController extends ChangeNotifier {
       bestCombo: manager.bestCombo,
       challengeCompleted: manager.challengeCompleted,
     )
-        .then((res) {
+        .then((res) async {
       if (_disposed) return;
       _lastRunWasNewRecord = res.isNewRecord;
+      final reward = CoinRewardCalculator.forFreestyle(
+        score: manager.score.round(),
+        challengeNewlyCompleted: challengeNewlyCompleted,
+      );
+      if (reward > 0) {
+        await records.addCoins(reward);
+        if (_disposed) return;
+        _lastEarnedCoins = reward;
+        _lastCoinRewardReason = challengeNewlyCompleted
+            ? 'Freestyle + Desafio concluído!'
+            : 'Sessão Freestyle concluída';
+      }
       _safeNotify();
     });
   }
@@ -1105,6 +1216,8 @@ class SimulatorController extends ChangeNotifier {
   /// Reinicia a corrida ou sessão atual no mesmo circuito.
   void restartRace() {
     _lastRunWasNewRecord = false;
+    _lastEarnedCoins = 0;
+    _lastCoinRewardReason = null;
     _recordedGhostFrames.clear();
     _ghostSampleAccum = 0.0;
     if (_simulatorMode == SimulatorMode.freestyle) {
@@ -1194,9 +1307,53 @@ class SimulatorController extends ChangeNotifier {
   /// Seleciona o perfil físico do drone (Mini 249g, Pro Cine 900g, FPV Racer).
   void selectDroneProfile(DroneProfile profile) {
     physics.selectProfile(profile);
+    if (_selectedDroneModel.profile.type != profile.type) {
+      final candidate = WorkshopCatalog.defaultForProfile(profile.type);
+      if (records.workshopState.isUnlocked(candidate)) {
+        _selectedDroneModel = candidate;
+        _hasExplicitDroneModelOverride = true;
+      }
+    }
     _applyPhysicsParams();
     _syncSavedBestTimeToRaceManager();
     notifyListeners();
+  }
+
+  /// Seleciona um modelo da Oficina se estiver liberado.
+  Future<bool> selectDroneModel(String modelId) async {
+    final ok = await records.selectDroneModel(modelId);
+    if (!ok) return false;
+    _hasExplicitDroneModelOverride = true;
+    _selectedDroneModel = records.selectedDroneModel;
+    physics.selectProfile(_selectedDroneModel.profile);
+    _applyPhysicsParams();
+    _syncSavedBestTimeToRaceManager();
+    _safeNotify();
+    return true;
+  }
+
+  /// Compra um modelo da Oficina, atualiza saldo e aplica física/perfil.
+  Future<bool> purchaseDroneModel(String modelId) async {
+    final ok = await records.purchaseDroneModel(modelId);
+    if (!ok) return false;
+    _hasExplicitDroneModelOverride = true;
+    _selectedDroneModel = records.selectedDroneModel;
+    physics.selectProfile(_selectedDroneModel.profile);
+    _applyPhysicsParams();
+    _syncSavedBestTimeToRaceManager();
+    _safeNotify();
+    return true;
+  }
+
+  /// Alterna entre o modo preview (todos liberados) e o modo loja na Oficina.
+  Future<void> setAllDronesUnlocked(bool enabled) async {
+    await records.setAllDronesUnlocked(enabled);
+    _hasExplicitDroneModelOverride = true;
+    _selectedDroneModel = records.selectedDroneModel;
+    physics.selectProfile(_selectedDroneModel.profile);
+    _applyPhysicsParams();
+    _syncSavedBestTimeToRaceManager();
+    _safeNotify();
   }
 
   /// Configura dificuldade e direção (padrão ou reversa) do circuito.
@@ -1538,6 +1695,8 @@ class SimulatorController extends ChangeNotifier {
   /// Reseta o simulador, a física 6-DOF e a bateria.
   void reset({bool preserveFlightMode = false}) {
     _clearReplayState(clearFrames: true);
+    _lastEarnedCoins = 0;
+    _lastCoinRewardReason = null;
     _status = SimulatorStatus.landed;
     _x = 0.0;
     _y = 0.0;
@@ -2062,6 +2221,20 @@ class SimulatorController extends ChangeNotifier {
       );
       if (completedNow) {
         feedback.triggerFinish();
+        final exerciseId = ex.id.name;
+        records.markTrainingRewarded(exerciseId).then((isFirst) async {
+          if (_disposed || !isFirst) return;
+          final reward = CoinRewardCalculator.forTraining(
+            isFirstCompletion: true,
+          );
+          if (reward > 0) {
+            await records.addCoins(reward);
+            if (_disposed) return;
+            _lastEarnedCoins = reward;
+            _lastCoinRewardReason = 'Treino concluído: ${ex.title}';
+            _safeNotify();
+          }
+        });
       }
     }
 

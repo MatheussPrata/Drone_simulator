@@ -85,5 +85,18 @@
 - Integrada a logo no cabeçalho de `HomeMenuScreen` ([home_menu_screen.dart](lib/ui/screens/home_menu_screen.dart)).
 - Validação: `flutter analyze --no-fatal-infos --no-fatal-warnings` (`No issues found!`) e `flutter test` (**187 testes passando**).
 
+### Concluído (Oficina de Drones & Sistema de Moedas)
+- **Catálogo de 8 modelos e economia (`lib/models/workshop.dart`):**
+  - Criados `DroneFrameType` (`mini`, `cinewhoop`, `cinema`, `racer`, `freestyle`, `longrange`, `hexacopter`, `xclass`), `DroneModel`, `WorkshopCatalog` (8 modelos com preços de `0` a `2200` moedas e multiplicadores físicos), `WorkshopState` e `CoinRewardCalculator`.
+  - Flag `WorkshopCatalog.kDefaultAllUnlocked = true` mantém **todos os drones liberados no momento** (modo preview), com toda a lógica de compra (`purchaseDroneModel`), saldo e bloqueio no **Modo Loja** (`allDronesUnlocked: false`) pronta e alternável pela própria Oficina ou código.
+- **Persistência, Backup e Recompensas (`records_repository.dart`, `backup_service.dart`, `simulator_controller.dart`, `quadrotor_physics_6dof.dart`):**
+  - Persistência em `drone_simulator_workshop_v1` e suporte retrocompatível no `BackupService`.
+  - Recompensas em moedas integradas em `Gate Race`, `Time Attack`, `Freestyle` (com bônus de desafio), `Missões` (1ª conclusão vs repetição) e `Escola de Voo` (1ª conclusão por exercício).
+  - Multiplicadores de massa, empuxo e bateria de cada modelo aplicados no motor 6-DoF (`paramsForProfile`).
+- **3D distinto e UI da Oficina (`assets/scene3d/index.html`, `world_3d_view.dart`, `workshop_screen.dart`, `home_menu_screen.dart`, `map_settings_modal.dart`, `game_hud_overlay.dart`):**
+  - 8 geometrias 3D distintas no Three.js (incluindo `cinewhoop` com dutos protetores, `freestyle` com LiPo/action cam, `longrange` com mastro GPS e `hexacopter` com 6 braços/motores/hélices/LEDs) e trilhas sincronizadas dinamicamente.
+  - Nova tela `WorkshopScreen` (responsiva em `640x360`) com catálogo, barras de atributos, abas `MODELO`/`TUNING`, saldo de moedas e alternância `TODOS LIBERADOS` ↔ `MODO LOJA`, integrada na Home (`home_coins_badge`, `btn_workshop`), no modal em voo e no card final do HUD (`hud_coins_earned_badge`).
+- **Validação:** `flutter analyze --no-fatal-infos --no-fatal-warnings`: `No issues found!`; `flutter test`: **252 testes passando** (incluindo [workshop_and_coins_test.dart](test/workshop_and_coins_test.dart)).
+
 ### Próximo Passo Pendente
-- Roadmap de melhorias (Blocos 1–6) concluído. Próximos passos dependem de novas solicitações (ex.: gerar APK sob demanda).
+- Quando quiser ativar a obrigatoriedade de compra por padrão, basta alterar `WorkshopCatalog.kDefaultAllUnlocked = false` em `lib/models/workshop.dart` (ou alternar para `MODO LOJA` na Oficina). Próximos passos dependem de novas solicitações (ex.: gerar APK sob demanda).

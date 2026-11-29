@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:drone_simulator/models/drone_profile.dart';
+import 'package:drone_simulator/models/workshop.dart';
 
 /// Modos de voo reais suportados pelo controlador em cascata.
 enum FlightControlMode {
@@ -504,6 +505,7 @@ class QuadrotorPhysicsEngine {
   static DronePhysicsParams paramsForProfile(
     DroneProfile profile, {
     DroneTuning? tuning,
+    DroneModel? model,
   }) {
     final DronePhysicsParams base;
     switch (profile.type) {
@@ -532,25 +534,32 @@ class QuadrotorPhysicsEngine {
         break;
     }
 
-    if (tuning == null) return base;
-    final w = tuning.weightMultiplier.clamp(0.80, 1.30);
-    final b = tuning.batteryCapacityMultiplier.clamp(0.75, 1.50);
+    if (tuning == null && model == null) return base;
+    final tuningW = tuning?.weightMultiplier.clamp(0.80, 1.30) ?? 1.0;
+    final tuningB = tuning?.batteryCapacityMultiplier.clamp(0.75, 1.50) ?? 1.0;
+    final modelMass = model?.massMultiplier.clamp(0.60, 2.00) ?? 1.0;
+    final modelThrust = model?.thrustMultiplier.clamp(0.60, 2.00) ?? 1.0;
+    final modelBattery = model?.batteryMultiplier.clamp(0.50, 2.00) ?? 1.0;
+
+    final massScale = tuningW * modelMass;
+    final batteryScale = tuningB * modelBattery;
+
     return DronePhysicsParams(
-      massKg: base.massKg * w,
+      massKg: base.massKg * massScale,
       gravity: base.gravity,
       armLengthM: base.armLengthM,
       rotorRadiusM: base.rotorRadiusM,
-      inertia: base.inertia * w,
+      inertia: base.inertia * massScale,
       rotorInertia: base.rotorInertia,
       maxMotorRadPerSec: base.maxMotorRadPerSec,
-      maxTotalThrustN: base.maxTotalThrustN,
+      maxTotalThrustN: base.maxTotalThrustN * modelThrust,
       torqueToThrustRatio: base.torqueToThrustRatio,
       motorTimeConstantSec: base.motorTimeConstantSec,
       dragAreaCdA: base.dragAreaCdA,
       bladeFlappingDrag: base.bladeFlappingDrag,
       angularDamping: base.angularDamping,
       airDensitySeaLevel: base.airDensitySeaLevel,
-      batteryCapacityWh: base.batteryCapacityWh * b,
+      batteryCapacityWh: base.batteryCapacityWh * batteryScale,
     );
   }
 

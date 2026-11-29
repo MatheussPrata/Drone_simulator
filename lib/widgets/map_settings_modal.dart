@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/models/flight_map.dart';
+import 'package:drone_simulator/models/workshop.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
 
 /// Modal para configuração de camadas de mapa (Satélite / Ruas)
@@ -151,14 +152,41 @@ class MapSettingsModal extends StatelessWidget {
                   const SizedBox(height: 14),
 
                   // ── Seção 3: Modo de Jogo & Perfil de Drone ──
-                  const Text(
-                    'MODO DE JOGO & DRONE',
-                    style: TextStyle(
-                      color: Colors.cyanAccent,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 1.0,
-                    ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'MODO DE JOGO & DRONE',
+                        style: TextStyle(
+                          color: Colors.cyanAccent,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 1.0,
+                        ),
+                      ),
+                      Container(
+                        key: const Key('modal_coins_badge'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.amberAccent.withOpacity(0.16),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: Colors.amberAccent.withOpacity(0.75),
+                          ),
+                        ),
+                        child: Text(
+                          '🪙 ${controller.coins}',
+                          style: const TextStyle(
+                            color: Colors.amberAccent,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 8),
                   Wrap(
@@ -280,6 +308,65 @@ class MapSettingsModal extends StatelessWidget {
                         selected: selected,
                         selectedColor: Colors.orangeAccent.withOpacity(0.28),
                         onSelected: (_) => controller.selectDroneProfile(p),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'MODELOS DA OFICINA',
+                    style: TextStyle(
+                      color: Colors.white60,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.9,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: WorkshopCatalog.all.map((model) {
+                      final unlocked =
+                          controller.workshopState.isUnlocked(model);
+                      final selected =
+                          controller.selectedDroneModel.id == model.id;
+                      return ChoiceChip(
+                        key: Key('modal_workshop_model_${model.id}'),
+                        avatar: unlocked
+                            ? null
+                            : const Icon(
+                                Icons.lock_outline,
+                                size: 13,
+                                color: Colors.amberAccent,
+                              ),
+                        label: Text(
+                          unlocked
+                              ? model.name
+                              : '${model.name} · 🔒 ${model.priceCoins} 🪙',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: unlocked ? Colors.white : Colors.white60,
+                          ),
+                        ),
+                        selected: selected,
+                        selectedColor: Colors.cyanAccent.withOpacity(0.28),
+                        onSelected: (_) {
+                          if (unlocked) {
+                            controller.selectDroneModel(model.id);
+                          } else {
+                            final messenger =
+                                ScaffoldMessenger.maybeOf(context);
+                            messenger?.hideCurrentSnackBar();
+                            messenger?.showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  '${model.name} bloqueado (${model.priceCoins} 🪙). Compre na Oficina no menu inicial.',
+                                ),
+                                duration: const Duration(seconds: 2),
+                              ),
+                            );
+                          }
+                        },
                       );
                     }).toList(),
                   ),
