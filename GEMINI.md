@@ -69,6 +69,16 @@
 - Removida a dependência `flutter_riverpod` do [pubspec.yaml](pubspec.yaml) (usada apenas pela árvore legada).
 - Mantido `lib/engine/flight_physics_engine.dart` (ainda usado por `lib/simulation/flight_physics.dart`, `SimulatorController` e testes).
 
+### Concluído (Bloco 6 — Implementação completa de IDEIAS_MUDANCAS.md)
+- **Fundação:** loop de física migrado para acumulador de `dt` real via `Stopwatch` (imune à oscilação de FPS do `Timer.periodic`), com pausa real de física/cronômetro.
+- **Física:** CCD (*swept collision*) contra obstáculos estáticos/móveis, interação real com água (splash/afundamento/corte de motores), turbulência por altitude/corredor entre prédios e bateria não linear (*voltage sag* + aquecimento).
+- **Gameplay:** semáforo `3-2-1-GO!`, respawn no último portal com penalidade, replay universal (Freestyle/Missões) com marcadores de manobras, ghost isolado por dificuldade/sentido, Escola de Voo (5 exercícios guiados), clima dinâmico + falhas realistas (GPS/RTH) e obstáculos móveis.
+- **Gráficos 3D:** `THREE.InstancedMesh` para geometria repetida, ciclo Dia/Pôr do Sol/Noite com LEDs do drone e portais neon, Lente FPV (vinheta/interferência), rastros de hélices, loading e fallback de recarga do WebView.
+- **Controles:** Modos 1/2/3, tamanho/opacidade/deadzone/inversão dos sticks, gamepad com calibração, remapeamento e indicador de conexão, Menu de Pausa e Caixa Preta (Blackbox) com gráfico pós-voo.
+- **Áudio:** mixer de 3 canais (Motores/Efeitos/Ambiente), ciclo de vida com silenciamento em segundo plano, áudio contínuo ao trocar para o mapa e novos SFX (ESC, bateria, contagem, portal, crash).
+- **Limpeza:** removidos `lib/widgets/map_canvas.dart` e `FlightMap.all`, adicionado backup/export-import JSON (`BackupService`) e `README.md` reescrito para o estado atual.
+- **Validação:** `flutter analyze --no-fatal-infos --no-fatal-warnings`: `No issues found!`; `flutter test`: **238 testes passando**.
+
 ### Concluído (Logo e Ícones do App)
 - Adicionados `assets/images/app_logo.png` e `assets/images/app_banner.png` e registrados em [pubspec.yaml](pubspec.yaml).
 - Gerados os ícones `ic_launcher.png` em todas as densidades Android (`mipmap-mdpi` a `mipmap-xxxhdpi`).
@@ -76,4 +86,4 @@
 - Validação: `flutter analyze --no-fatal-infos --no-fatal-warnings` (`No issues found!`) e `flutter test` (**187 testes passando**).
 
 ### Próximo Passo Pendente
-- Roadmap de melhorias (Blocos 1–5) concluído. Próximos passos dependem de novas solicitações (ex.: gerar APK sob demanda).
+- Roadmap de melhorias (Blocos 1–6) concluído. Próximos passos dependem de novas solicitações (ex.: gerar APK sob demanda).

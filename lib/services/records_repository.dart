@@ -2,7 +2,10 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
+import 'package:drone_simulator/models/control_settings.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
+import 'package:drone_simulator/models/race_course.dart';
+import 'package:drone_simulator/services/backup_service.dart';
 import 'package:drone_simulator/simulation/quadrotor_physics_6dof.dart';
 
 /// Medalhas de desempenho para corridas cronometradas.
@@ -160,22 +163,77 @@ class MapRecord {
   MedalTier get medal => medalForRaceTime(bestRaceTimeSec);
   GhostTrajectory get ghostTrajectory => GhostTrajectory(ghostFrames);
 
-  double? bestTimeForProfile(String profileId) =>
-      bestTimesByProfile[profileId];
+  /// Chave composta que isola recordes/ghosts por perfil, dificuldade e sentido.
+  static String variantKeyFor(
+    String profileId, {
+    CourseDifficulty difficulty = CourseDifficulty.medium,
+    CourseDirection direction = CourseDirection.standard,
+  }) =>
+      '$profileId|${difficulty.name}|${direction.name}';
 
-  MedalTier medalForProfile(String profileId) =>
-      medalForRaceTime(bestTimesByProfile[profileId]);
+  static bool _isDefaultVariant(
+    CourseDifficulty difficulty,
+    CourseDirection direction,
+  ) =>
+      difficulty == CourseDifficulty.medium &&
+      direction == CourseDirection.standard;
 
-  GhostTrajectory ghostTrajectoryForProfile(String profileId) {
-    final profileFrames = ghostFramesByProfile[profileId];
-    if (profileFrames != null && profileFrames.isNotEmpty) {
-      return GhostTrajectory(profileFrames);
+  double? bestTimeForProfile(
+    String profileId, {
+    CourseDifficulty difficulty = CourseDifficulty.medium,
+    CourseDirection direction = CourseDirection.standard,
+  }) {
+    final compositeKey = variantKeyFor(
+      profileId,
+      difficulty: difficulty,
+      direction: direction,
+    );
+    final byVariant = bestTimesByProfile[compositeKey];
+    if (byVariant != null) return byVariant;
+    if (_isDefaultVariant(difficulty, direction)) {
+      return bestTimesByProfile[profileId];
     }
-    if (ghostFramesByProfile.isEmpty &&
-        ghostFrames.isNotEmpty &&
-        (bestTimesByProfile.isEmpty ||
-            bestTimesByProfile.containsKey(profileId))) {
-      return GhostTrajectory(ghostFrames);
+    return null;
+  }
+
+  MedalTier medalForProfile(
+    String profileId, {
+    CourseDifficulty difficulty = CourseDifficulty.medium,
+    CourseDirection direction = CourseDirection.standard,
+  }) =>
+      medalForRaceTime(
+        bestTimeForProfile(
+          profileId,
+          difficulty: difficulty,
+          direction: direction,
+        ),
+      );
+
+  GhostTrajectory ghostTrajectoryForProfile(
+    String profileId, {
+    CourseDifficulty difficulty = CourseDifficulty.medium,
+    CourseDirection direction = CourseDirection.standard,
+  }) {
+    final compositeKey = variantKeyFor(
+      profileId,
+      difficulty: difficulty,
+      direction: direction,
+    );
+    final variantFrames = ghostFramesByProfile[compositeKey];
+    if (variantFrames != null && variantFrames.isNotEmpty) {
+      return GhostTrajectory(variantFrames);
+    }
+    if (_isDefaultVariant(difficulty, direction)) {
+      final profileFrames = ghostFramesByProfile[profileId];
+      if (profileFrames != null && profileFrames.isNotEmpty) {
+        return GhostTrajectory(profileFrames);
+      }
+      if (ghostFramesByProfile.isEmpty &&
+          ghostFrames.isNotEmpty &&
+          (bestTimesByProfile.isEmpty ||
+              bestTimesByProfile.containsKey(profileId))) {
+        return GhostTrajectory(ghostFrames);
+      }
     }
     return const GhostTrajectory([]);
   }
@@ -344,6 +402,8 @@ class RecordsRepository {
   static const String acroSettingsStorageKey =
       'drone_simulator_acro_settings_v1';
   static const String droneTuningStorageKey = 'drone_simulator_tuning_v1';
+  static const String controlSettingsStorageKey =
+      'drone_simulator_control_settings_v1';
 
   final KeyValueStore _store;
   final Map<String, MapRecord> _records = {};
@@ -351,6 +411,8 @@ class RecordsRepository {
   bool _hasSavedAcroSettings = false;
   DroneTuning _droneTuning = const DroneTuning();
   bool _hasSavedDroneTuning = false;
+  ControlSettings _controlSettings = const ControlSettings();
+  bool _hasSavedControlSettings = false;
   bool _loaded = false;
 
   RecordsRepository({KeyValueStore? store})
@@ -362,6 +424,8 @@ class RecordsRepository {
   bool get hasSavedAcroSettings => _hasSavedAcroSettings;
   DroneTuning get droneTuning => _droneTuning;
   bool get hasSavedDroneTuning => _hasSavedDroneTuning;
+  ControlSettings get controlSettings => _controlSettings;
+  bool get hasSavedControlSettings => _hasSavedControlSettings;
 
   MapRecord recordFor(String mapId) =>
       _records[mapId] ?? MapRecord(mapId: mapId);
@@ -406,6 +470,18 @@ class RecordsRepository {
         // JSON corrompido não impede o app de iniciar.
       }
     }
+    final rawControl = await _store.getString(controlSettingsStorageKey);
+    if (rawControl != null && rawControl.isNotEmpty) {
+      try {
+        final decodedControl = jsonDecode(rawControl);
+        if (decodedControl is Map<String, dynamic>) {
+          _controlSettings = ControlSettings.fromJson(decodedControl);
+          _hasSavedControlSettings = true;
+        }
+      } catch (_) {
+        // JSON corrompido não impede o app de iniciar.
+      }
+    }
     _loaded = true;
   }
 
@@ -427,6 +503,65 @@ class RecordsRepository {
     );
   }
 
+  Future<void> saveControlSettings(ControlSettings settings) async {
+    _controlSettings = settings;
+    _hasSavedControlSettings = true;
+    await _store.setString(
+      controlSettingsStorageKey,
+      jsonEncode(settings.toJson()),
+    );
+  }
+
+  /// Exporta recordes, ghosts e configurações atuais em JSON validado.
+  String exportBackupJson() {
+    final payload = BackupPayload(
+      schemaVersion: BackupPayload.currentSchemaVersion,
+      exportedAt: DateTime.now().toUtc().toIso8601String(),
+      records: <String, dynamic>{
+        for (final entry in _records.entries) entry.key: entry.value.toJson(),
+      },
+      acroSettings: _acroSettings.toJson(),
+      droneTuning: _droneTuning.toJson(),
+      controlSettings: _controlSettings.toJson(),
+    );
+    return BackupService.encode(payload);
+  }
+
+  /// Valida, restaura e persiste um backup JSON exportado por [exportBackupJson].
+  Future<void> importBackupJson(String rawJson) async {
+    final payload = BackupService.decode(rawJson);
+
+    final parsedRecords = <String, MapRecord>{};
+    for (final entry in payload.records.entries) {
+      final rawRecord = entry.value;
+      if (rawRecord is! Map) {
+        throw FormatException(
+          'Registro inválido para mapa "${entry.key}": esperado objeto JSON.',
+        );
+      }
+      final recordMap = Map<String, dynamic>.from(rawRecord);
+      recordMap.putIfAbsent('mapId', () => entry.key);
+      parsedRecords[entry.key] = MapRecord.fromJson(recordMap);
+    }
+
+    _records
+      ..clear()
+      ..addAll(parsedRecords);
+    await _persist();
+
+    if (payload.acroSettings != null) {
+      await saveAcroSettings(AcroSettings.fromJson(payload.acroSettings!));
+    }
+    if (payload.droneTuning != null) {
+      await saveDroneTuning(DroneTuning.fromJson(payload.droneTuning!));
+    }
+    if (payload.controlSettings != null) {
+      await saveControlSettings(
+        ControlSettings.fromJson(payload.controlSettings!),
+      );
+    }
+  }
+
   Future<void> _persist() async {
     final payload = <String, dynamic>{
       for (final entry in _records.entries) entry.key: entry.value.toJson(),
@@ -434,7 +569,7 @@ class RecordsRepository {
     await _store.setString(storageKey, jsonEncode(payload));
   }
 
-  /// Salva resultado da corrida de 10 portais e atualiza o Ghost do perfil ao bater o recorde.
+  /// Salva resultado da corrida de 10 portais e atualiza o Ghost da variação ao bater o recorde.
   Future<({bool isNewRecord, MapRecord record})> saveRaceResult({
     required String mapId,
     required String profileId,
@@ -442,26 +577,46 @@ class RecordsRepository {
     required double score,
     required int bestCombo,
     List<GhostFrame>? ghostFrames,
+    CourseDifficulty difficulty = CourseDifficulty.medium,
+    CourseDirection direction = CourseDirection.standard,
   }) async {
     final current = recordFor(mapId);
     final isNewGlobalTime = current.bestRaceTimeSec == null ||
         elapsedSeconds < current.bestRaceTimeSec!;
 
+    final compositeKey = MapRecord.variantKeyFor(
+      profileId,
+      difficulty: difficulty,
+      direction: direction,
+    );
+    final isDefaultVariant = difficulty == CourseDifficulty.medium &&
+        direction == CourseDirection.standard;
+
     final updatedByProfile = Map<String, double>.from(current.bestTimesByProfile);
-    final prevProfileBest = updatedByProfile[profileId];
-    final isNewProfileTime =
-        prevProfileBest == null || elapsedSeconds < prevProfileBest;
-    if (isNewProfileTime) {
-      updatedByProfile[profileId] = elapsedSeconds;
+    final prevVariantBest = current.bestTimeForProfile(
+      profileId,
+      difficulty: difficulty,
+      direction: direction,
+    );
+    final isNewVariantTime =
+        prevVariantBest == null || elapsedSeconds < prevVariantBest;
+    if (isNewVariantTime) {
+      updatedByProfile[compositeKey] = elapsedSeconds;
+      if (isDefaultVariant) {
+        updatedByProfile[profileId] = elapsedSeconds;
+      }
     }
 
     final updatedGhostByProfile = <String, List<GhostFrame>>{
       for (final entry in current.ghostFramesByProfile.entries)
         entry.key: List<GhostFrame>.unmodifiable(entry.value),
     };
-    if (isNewProfileTime && ghostFrames != null && ghostFrames.isNotEmpty) {
-      updatedGhostByProfile[profileId] =
-          List<GhostFrame>.unmodifiable(ghostFrames);
+    if (isNewVariantTime && ghostFrames != null && ghostFrames.isNotEmpty) {
+      final immutableFrames = List<GhostFrame>.unmodifiable(ghostFrames);
+      updatedGhostByProfile[compositeKey] = immutableFrames;
+      if (isDefaultVariant) {
+        updatedGhostByProfile[profileId] = immutableFrames;
+      }
     }
 
     final updated = current.copyWith(
@@ -479,7 +634,7 @@ class RecordsRepository {
 
     _records[mapId] = updated;
     await _persist();
-    return (isNewRecord: isNewProfileTime, record: updated);
+    return (isNewRecord: isNewVariantTime, record: updated);
   }
 
   Future<({bool isNewRecord, MapRecord record})> saveTimeAttackResult({

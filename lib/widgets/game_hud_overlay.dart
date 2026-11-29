@@ -6,9 +6,10 @@ import 'package:drone_simulator/services/records_repository.dart';
 import 'package:drone_simulator/simulation/freestyle_manager.dart';
 import 'package:drone_simulator/simulation/race_manager.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
+import 'package:drone_simulator/widgets/blackbox_chart_widget.dart';
 
 /// HUD do Modo Jogo (Corrida, Time Attack, Freestyle, Missões) + cards de queda, vitória e replay.
-class GameHudOverlay extends StatelessWidget {
+class GameHudOverlay extends StatefulWidget {
   final SimulatorController controller;
   final VoidCallback? onOpenHomeMenu;
 
@@ -27,6 +28,17 @@ class GameHudOverlay extends StatelessWidget {
   }
 
   @override
+  State<GameHudOverlay> createState() => _GameHudOverlayState();
+}
+
+class _GameHudOverlayState extends State<GameHudOverlay> {
+  bool _showBlackbox = false;
+
+  SimulatorController get controller => widget.controller;
+  VoidCallback? get onOpenHomeMenu => widget.onOpenHomeMenu;
+  static String formatTime(double seconds) => GameHudOverlay.formatTime(seconds);
+
+  @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: controller,
@@ -34,7 +46,9 @@ class GameHudOverlay extends StatelessWidget {
         final isRace = controller.isRaceMode;
         final isFreestyle = controller.isFreestyle;
         final isMission = controller.isMissionMode;
+        final raceManager = controller.raceManager;
         final raceStatus = controller.raceStatus;
+        final isCountdown = isRace && (raceManager?.isCountdown ?? false);
         final freestyle = controller.freestyleManager;
         final mission = controller.missionManager;
         final replaying = controller.isReplaying;
@@ -45,6 +59,11 @@ class GameHudOverlay extends StatelessWidget {
             ((isRace && raceStatus == RaceStatus.finished) ||
                 (isFreestyle && (freestyle?.isFinished ?? false)) ||
                 (isMission && (mission?.isCompleted ?? false)));
+
+        final penaltySeconds = raceManager?.penaltySeconds ?? 0.0;
+        final hasTopAlertBadges = controller.isGpsLost ||
+            controller.isCriticalBatteryFailsafe ||
+            (isRace && penaltySeconds > 0.0);
 
         return Stack(
           children: [
@@ -60,20 +79,56 @@ class GameHudOverlay extends StatelessWidget {
                   ),
                 ),
               ),
+            if (hasTopAlertBadges && !replaying)
+              Positioned(
+                top: 56,
+                left: 12,
+                right: 12,
+                child: IgnorePointer(
+                  child: Center(
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      alignment: WrapAlignment.center,
+                      children: [
+                        if (controller.isGpsLost)
+                          _statusBadge(
+                            key: const Key('badge_gps_lost'),
+                            icon: Icons.gps_off_rounded,
+                            label: 'SEM GPS · MANUAL',
+                            color: Colors.amberAccent,
+                          ),
+                        if (controller.isCriticalBatteryFailsafe)
+                          _statusBadge(
+                            key: const Key('badge_critical_battery'),
+                            icon: Icons.battery_alert_rounded,
+                            label: 'BATERIA CRÍTICA',
+                            color: Colors.redAccent,
+                          ),
+                        if (isRace && penaltySeconds > 0.0)
+                          _statusBadge(
+                            key: const Key('badge_race_penalty'),
+                            icon: Icons.timer_off_outlined,
+                            label: '+${penaltySeconds.toStringAsFixed(0)}s',
+                            color: Colors.deepOrangeAccent,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             if ((isRace || isFreestyle) && !replaying && !crashed && !finished)
               Positioned(
-                top: 74,
+                top: hasTopAlertBadges ? 82 : 74,
                 left: 0,
                 right: 0,
-                child: IgnorePointer(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (isRace) _buildRacePanel(),
-                      if (isFreestyle && freestyle != null)
-                        _buildFreestylePanel(freestyle),
-                    ],
-                  ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (isRace) IgnorePointer(child: _buildRacePanel()),
+                    if (isFreestyle && freestyle != null)
+                      _buildFreestylePanel(freestyle),
+                  ],
                 ),
               ),
             if (isMission &&
@@ -83,11 +138,17 @@ class GameHudOverlay extends StatelessWidget {
                 !missionFailed &&
                 !finished)
               Positioned(
-                top: 74,
+                top: hasTopAlertBadges ? 82 : 74,
                 left: 8,
                 right: 8,
                 child: Center(
                   child: _buildMissionPanel(mission),
+                ),
+              ),
+            if (isCountdown && !replaying && !crashed)
+              Center(
+                child: IgnorePointer(
+                  child: _buildCountdownOverlay(raceManager!),
                 ),
               ),
             if (crashed)
@@ -114,6 +175,106 @@ class GameHudOverlay extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+
+  Widget _statusBadge({
+    required Key key,
+    required IconData icon,
+    required String label,
+    required Color color,
+  }) {
+    return Container(
+      key: key,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.8),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withOpacity(0.85)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 11, color: color),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontSize: 9.5,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.6,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCountdownOverlay(RaceManager raceManager) {
+    final rem = raceManager.countdownRemaining;
+    final step = rem.ceil().clamp(0, 3);
+    final label = step <= 0 ? 'GO!' : '$step';
+    final isGo = step <= 0;
+
+    Color ledColor(int index) {
+      if (isGo) return Colors.greenAccent;
+      if (index == 0) return step <= 3 ? Colors.redAccent : Colors.white12;
+      if (index == 1) return step <= 2 ? Colors.amberAccent : Colors.white12;
+      return step <= 1 ? Colors.greenAccent : Colors.white12;
+    }
+
+    return Container(
+      key: const Key('race_countdown_overlay'),
+      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.82),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isGo ? Colors.greenAccent : Colors.amberAccent,
+          width: 2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: (isGo ? Colors.greenAccent : Colors.amberAccent)
+                .withOpacity(0.35),
+            blurRadius: 18,
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: List.generate(3, (i) {
+              final c = ledColor(i);
+              return Container(
+                width: 16,
+                height: 16,
+                margin: const EdgeInsets.symmetric(horizontal: 5),
+                decoration: BoxDecoration(
+                  color: c,
+                  shape: BoxShape.circle,
+                  boxShadow: c != Colors.white12
+                      ? [BoxShadow(color: c.withOpacity(0.7), blurRadius: 8)]
+                      : null,
+                ),
+              );
+            }),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            label,
+            style: TextStyle(
+              color: isGo ? Colors.greenAccent : Colors.white,
+              fontSize: 34,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 1.5,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -171,25 +332,67 @@ class GameHudOverlay extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: SliderTheme(
-                  data: SliderTheme.of(context).copyWith(
-                    trackHeight: 3,
-                    thumbShape:
-                        const RoundSliderThumbShape(enabledThumbRadius: 6),
-                    overlayShape:
-                        const RoundSliderOverlayShape(overlayRadius: 12),
-                  ),
-                  child: Slider(
-                    key: const Key('replay_progress_slider'),
-                    value: current,
-                    min: 0.0,
-                    max: duration,
-                    activeColor: Colors.cyanAccent,
-                    inactiveColor: Colors.white24,
-                    onChanged: controller.replayDurationSeconds > 0.0
-                        ? controller.seekReplay
-                        : null,
-                  ),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    if (controller.replayMarkers.isNotEmpty)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: LayoutBuilder(
+                            builder: (context, constraints) {
+                              final usable =
+                                  math.max(1.0, constraints.maxWidth - 24.0);
+                              return Stack(
+                                children: [
+                                  for (final marker in controller.replayMarkers)
+                                    Positioned(
+                                      left: 12.0 +
+                                          (marker.timeSec / duration)
+                                                  .clamp(0.0, 1.0) *
+                                              usable -
+                                          2.0,
+                                      top: 5,
+                                      child: Container(
+                                        width: 4,
+                                        height: 8,
+                                        decoration: BoxDecoration(
+                                          color: marker.kind == 'trick'
+                                              ? Colors.purpleAccent
+                                              : marker.kind == 'checkpoint'
+                                                  ? Colors.tealAccent
+                                                  : Colors.amberAccent,
+                                          borderRadius:
+                                              BorderRadius.circular(2),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                    SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        trackHeight: 3,
+                        thumbShape: const RoundSliderThumbShape(
+                            enabledThumbRadius: 6),
+                        overlayShape: const RoundSliderOverlayShape(
+                            overlayRadius: 12),
+                      ),
+                      child: Slider(
+                        key: const Key('replay_progress_slider'),
+                        value: current,
+                        min: 0.0,
+                        max: duration,
+                        activeColor: Colors.cyanAccent,
+                        inactiveColor: Colors.white24,
+                        onChanged: controller.replayDurationSeconds > 0.0
+                            ? controller.seekReplay
+                            : null,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -362,31 +565,53 @@ class GameHudOverlay extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          key: const Key('freestyle_panel'),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          decoration: BoxDecoration(
-            color: Colors.black.withOpacity(0.72),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.purpleAccent.withOpacity(0.6)),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _metric(
-                  'TEMPO', formatTime(fs.remainingSeconds), Colors.white),
-              _divider(),
-              _metric('MANOBRAS', '${fs.tricksCount}', Colors.purpleAccent),
-              _divider(),
-              _metric(
-                  'PONTOS', '${fs.score.round()} pts', Colors.amberAccent),
-              if (fs.combo > 1) ...[
+        IgnorePointer(
+          child: Container(
+            key: const Key('freestyle_panel'),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            decoration: BoxDecoration(
+              color: Colors.black.withOpacity(0.72),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.purpleAccent.withOpacity(0.6)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _metric(
+                    'TEMPO', formatTime(fs.remainingSeconds), Colors.white),
                 _divider(),
-                _metric('COMBO', 'x${fs.combo}', Colors.deepOrangeAccent),
+                _metric('MANOBRAS', '${fs.tricksCount}', Colors.purpleAccent),
+                _divider(),
+                _metric(
+                    'PONTOS', '${fs.score.round()} pts', Colors.amberAccent),
+                if (fs.combo > 1) ...[
+                  _divider(),
+                  _metric('COMBO', 'x${fs.combo}', Colors.deepOrangeAccent),
+                ],
               ],
-            ],
+            ),
           ),
         ),
+        if (controller.hasReplayAvailable) ...[
+          const SizedBox(height: 4),
+          OutlinedButton.icon(
+            key: const Key('btn_watch_replay'),
+            onPressed: controller.startReplay,
+            icon: const Icon(Icons.play_circle_outline, size: 13),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: Colors.cyanAccent,
+              backgroundColor: Colors.black.withOpacity(0.68),
+              side: BorderSide(color: Colors.cyanAccent.withOpacity(0.65)),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              minimumSize: const Size(0, 24),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            label: const Text(
+              'ASSISTIR REPLAY',
+              style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
         if (challenge != null) ...[
           const SizedBox(height: 5),
           Container(
@@ -607,7 +832,30 @@ class GameHudOverlay extends StatelessWidget {
             'Impacto a ${controller.crashImpactSpeedKmh.toStringAsFixed(1)} km/h',
             style: const TextStyle(color: Colors.white70, fontSize: 14),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
+          if (controller.isRaceMode) ...[
+            SizedBox(
+              width: double.infinity,
+              height: 42,
+              child: OutlinedButton.icon(
+                key: const Key('btn_respawn_last_gate'),
+                onPressed: controller.respawnAtLastGate,
+                icon: const Icon(Icons.redo_rounded, size: 18),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.amberAccent,
+                  side: const BorderSide(color: Colors.amberAccent),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                label: const Text(
+                  'RESPAWN NO PORTAL',
+                  style: TextStyle(fontWeight: FontWeight.bold, letterSpacing: 0.9),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
           SizedBox(
             width: double.infinity,
             height: 46,
@@ -849,7 +1097,51 @@ class GameHudOverlay extends StatelessWidget {
               ),
             ],
           ],
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
+          if (controller.blackboxRecorder.samples.isNotEmpty) ...[
+            SizedBox(
+              width: double.infinity,
+              height: 34,
+              child: OutlinedButton.icon(
+                key: const Key('btn_toggle_blackbox'),
+                onPressed: () =>
+                    setState(() => _showBlackbox = !_showBlackbox),
+                icon: Icon(
+                  _showBlackbox ? Icons.expand_less : Icons.show_chart_rounded,
+                  size: 16,
+                ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.amberAccent,
+                  side: BorderSide(color: Colors.amberAccent.withOpacity(0.7)),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                label: Text(
+                  _showBlackbox ? 'OCULTAR CAIXA PRETA' : 'CAIXA PRETA',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 0.8,
+                  ),
+                ),
+              ),
+            ),
+            if (_showBlackbox) ...[
+              const SizedBox(height: 8),
+              BlackboxChartWidget(
+                samples: controller.blackboxRecorder.samples,
+                maxSpeedMs: controller.blackboxRecorder.maxSpeedMs,
+                maxAltitudeM: controller.blackboxRecorder.maxAltitudeM,
+                avgThrottle: controller.blackboxRecorder.avgThrottle,
+                batteryUsedPercent:
+                    controller.blackboxRecorder.batteryUsedPercent,
+                height: 92,
+              ),
+            ],
+            const SizedBox(height: 8),
+          ],
           if (controller.hasReplayAvailable) ...[
             SizedBox(
               width: double.infinity,

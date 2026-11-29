@@ -11,10 +11,19 @@ import 'package:drone_simulator/simulation/freestyle_manager.dart';
 import 'package:drone_simulator/simulation/quadrotor_physics_6dof.dart';
 import 'package:drone_simulator/simulation/race_manager.dart';
 
+export 'package:drone_simulator/models/blackbox_sample.dart'
+    show BlackboxRecorder, BlackboxSample;
+export 'package:drone_simulator/models/control_settings.dart'
+    show AudioMixerSettings, ControlSettings, StickMode, VisualEffectsSettings;
 export 'package:drone_simulator/models/drone_profile.dart' show DroneTuning;
 export 'package:drone_simulator/models/drone_state.dart' show CameraViewMode;
 export 'package:drone_simulator/models/race_course.dart'
     show CourseDifficulty, CourseDirection;
+export 'package:drone_simulator/models/training_exercise.dart'
+    show TrainingExercise, TrainingExerciseId;
+export 'package:drone_simulator/models/weather_profile.dart'
+    show WeatherPreset, WeatherProfile;
+export 'package:drone_simulator/models/world_obstacle.dart' show WaterZone;
 export 'package:drone_simulator/simulation/freestyle_manager.dart'
     show FreestyleChallenge;
 export 'package:drone_simulator/simulation/mission_manager.dart'
@@ -26,9 +35,24 @@ export 'package:drone_simulator/simulation/mission_manager.dart'
         MissionStatus;
 export 'package:drone_simulator/simulation/quadrotor_physics_6dof.dart'
     show AcroRatePreset, AcroSettings, FlightControlMode, Quat, Vec3, PhysicsSnapshot, PilotStickInput;
+export 'package:drone_simulator/simulation/training_manager.dart'
+    show TrainingManager;
 
 /// Modo de jogo do simulador.
-enum SimulatorMode { freeFlight, gateRace, timeAttack, freestyle, missions }
+enum SimulatorMode { freeFlight, gateRace, timeAttack, freestyle, missions, training }
+
+/// Marcador de evento na linha do tempo do replay (manobra, portal ou checkpoint).
+class ReplayMarker {
+  final double timeSec;
+  final String label;
+  final String kind;
+
+  const ReplayMarker({
+    required this.timeSec,
+    required this.label,
+    required this.kind,
+  });
+}
 
 /// Preset de horário do dia / iluminação da cena 3D.
 enum TimeOfDayPreset { day, sunset, night }
@@ -53,6 +77,16 @@ enum SimulatorStatus {
 /// mapa/perfil e validação de geofence.
 class SimulatorController extends ChangeNotifier {
   static const double fixedDt = 0.016; // 60 FPS (~16.6ms)
+
+  /// Passo fixo interno usado pelo relógio com acumulador.
+  static const double simulationStepSeconds = 1.0 / 60.0;
+
+  /// Maior delta de tempo real aceito por tick (evita saltos após travadas).
+  static const double maxFrameDeltaSeconds = 0.1;
+
+  /// Limite de subpassos por tick para evitar espiral da morte.
+  static const int maxSubStepsPerTick = 8;
+
   static const double targetTakeoffAltitude = 10.0;
   static const double climbSpeed = 2.5;
   static const double descentSpeed = 2.0;
@@ -80,6 +114,10 @@ class SimulatorController extends ChangeNotifier {
   final FeedbackService feedback;
 
   Timer? _timer;
+  final Stopwatch _clock = Stopwatch();
+  int _lastClockMicros = 0;
+  double _accumulatedSeconds = 0.0;
+  bool _isPaused = false;
 
   SimulatorStatus _status = SimulatorStatus.landed;
   double _x = 0.0;
@@ -107,15 +145,31 @@ class SimulatorController extends ChangeNotifier {
   RaceManager? _raceManager;
   FreestyleManager? _freestyleManager;
   MissionManager? _missionManager;
+  final TrainingManager trainingManager = TrainingManager();
+  final BlackboxRecorder blackboxRecorder = BlackboxRecorder();
   String? _selectedMissionId;
   CourseDifficulty _courseDifficulty = CourseDifficulty.medium;
   CourseDirection _courseDirection = CourseDirection.standard;
   DroneTuning _droneTuning = const DroneTuning();
   bool _hasExplicitTuningOverride = false;
+  ControlSettings _controlSettings = const ControlSettings();
+  bool _hasExplicitControlOverride = false;
+  WeatherProfile _weatherProfile = const WeatherProfile();
+  List<WaterZone> _waterZones = const [];
+  bool _isInWater = false;
+  double _simulationTimeSec = 0.0;
+  double _sessionRecordingTimeSec = 0.0;
+  double _motorHeat = 0.0;
+  double _batteryVoltageV = 4.2;
+  double _effectivePowerScale = 1.0;
+  bool _isGpsLost = false;
+  bool _isCriticalBatteryFailsafe = false;
 
   final List<GhostFrame> _recordedGhostFrames = [];
+  final List<ReplayMarker> _replayMarkers = [];
   double _ghostSampleAccum = 0.0;
   List<GhostFrame> _lastReplayFrames = const [];
+  List<ReplayMarker> _lastReplayMarkers = const [];
   GhostTrajectory? _replayTrajectory;
   bool _isReplaying = false;
   bool _isReplayPaused = false;
@@ -164,12 +218,16 @@ class SimulatorController extends ChangeNotifier {
         sixDof = sixDof ?? QuadrotorPhysicsEngine(),
         records = records ?? RecordsRepository(),
         feedback = feedback ?? FeedbackService() {
+    _waterZones = WorldGenerator.waterZonesFor(this.physics.activeMap);
     _applyMapWind(this.physics.activeMap);
     if (this.records.hasSavedAcroSettings) {
       this.sixDof.acroSettings = this.records.acroSettings;
     }
     if (this.records.hasSavedDroneTuning) {
       _droneTuning = this.records.droneTuning;
+    }
+    if (this.records.hasSavedControlSettings) {
+      _controlSettings = this.records.controlSettings;
     }
     _applyPhysicsParams();
     this.records.loadAll().then((_) {
@@ -180,6 +238,10 @@ class SimulatorController extends ChangeNotifier {
       if (!_hasExplicitTuningOverride && this.records.hasSavedDroneTuning) {
         _droneTuning = this.records.droneTuning;
         _applyPhysicsParams();
+      }
+      if (!_hasExplicitControlOverride &&
+          this.records.hasSavedControlSettings) {
+        _controlSettings = this.records.controlSettings;
       }
       _syncSavedBestTimeToRaceManager();
       _safeNotify();
@@ -235,7 +297,12 @@ class SimulatorController extends ChangeNotifier {
   bool get isLanding => _status == SimulatorStatus.landing;
   bool get isCrashed => _status == SimulatorStatus.crashed;
   bool get isRunning => _timer != null;
+  bool get isPaused => _isPaused;
   double get impactShake => _impactShake;
+
+  /// Tempo real ainda não consumido em subpassos (exposto para testes).
+  @visibleForTesting
+  double get accumulatedSimulationSeconds => _accumulatedSeconds;
 
   /// Velocidade do último impacto que causou crash (km/h).
   double get crashImpactSpeedKmh => _crashImpactSpeedKmh;
@@ -250,6 +317,7 @@ class SimulatorController extends ChangeNotifier {
   bool get isGateRace => _simulatorMode == SimulatorMode.gateRace;
   bool get isTimeAttack => _simulatorMode == SimulatorMode.timeAttack;
   bool get isFreestyle => _simulatorMode == SimulatorMode.freestyle;
+  bool get isTrainingMode => _simulatorMode == SimulatorMode.training;
 
   RaceManager? get raceManager => _raceManager;
   RaceCourse? get raceCourse => _raceManager?.course;
@@ -265,6 +333,62 @@ class SimulatorController extends ChangeNotifier {
   CourseDifficulty get courseDifficulty => _courseDifficulty;
   CourseDirection get courseDirection => _courseDirection;
   DroneTuning get droneTuning => _droneTuning;
+  ControlSettings get controlSettings => _controlSettings;
+  WeatherProfile get weatherProfile => _weatherProfile;
+  List<WaterZone> get waterZones => List.unmodifiable(_waterZones);
+  bool get isInWater => _isInWater;
+  double get simulationTimeSec => _simulationTimeSec;
+  double get motorHeat => _motorHeat;
+  double get batteryVoltageV => _batteryVoltageV;
+  double get effectivePowerScale => _effectivePowerScale;
+  bool get isGpsLost => _isGpsLost;
+  bool get isCriticalBatteryFailsafe => _isCriticalBatteryFailsafe;
+
+  bool get isTrailActive =>
+      (_simulatorMode == SimulatorMode.freestyle &&
+          (_freestyleManager?.combo ?? 0) > 0) ||
+      _speedKmh >= 42.0;
+
+  /// Interferência de sinal FPV (0.0 limpo .. 1.0 forte) baseada na distância
+  /// ao Home e na presença de obstáculos altos bloqueando a linha de visada.
+  double get fpvInterference {
+    final dist = sqrt(_x * _x + _y * _y);
+    final maxR = max(50.0, activeMap.radiusMeters);
+    var interference = ((dist / maxR) - 0.35).clamp(0.0, 0.75);
+    if (dist > 15.0) {
+      final obstacles = WorldGenerator.generateFor(activeMap);
+      final segLenSq = _x * _x + _y * _y;
+      var blockedCount = 0;
+      for (final o in obstacles) {
+        if (o.height < 14.0 || _z > o.height + 3.0) continue;
+        final t = ((o.x * _x + o.y * _y) / segLenSq).clamp(0.05, 0.95);
+        final cx = _x * t;
+        final cy = _y * t;
+        if (o.collidesAt(cx, cy, 1.5)) {
+          blockedCount++;
+          if (blockedCount >= 2) break;
+        }
+      }
+      interference += blockedCount * 0.22;
+    }
+    return interference.clamp(0.0, 1.0);
+  }
+
+  /// Snapshot serializável dos obstáculos móveis no instante atual.
+  List<Map<String, dynamic>> get movingObstaclesSnapshot {
+    final result = <Map<String, dynamic>>[];
+    for (final o in WorldGenerator.generateFor(activeMap)) {
+      if (!o.isMoving) continue;
+      final moved = o.atTime(_simulationTimeSec);
+      result.add({
+        'id': moved.id,
+        'x': double.parse(moved.x.toStringAsFixed(2)),
+        'y': double.parse(moved.y.toStringAsFixed(2)),
+        'z': double.parse((moved.height * 0.5).toStringAsFixed(2)),
+      });
+    }
+    return result;
+  }
 
   RaceStatus? get raceStatus => _raceManager?.status;
   double get raceElapsedSeconds => _raceManager?.elapsedSeconds ?? 0.0;
@@ -281,22 +405,32 @@ class SimulatorController extends ChangeNotifier {
       isFreestyle ? (_freestyleManager?.combo ?? 1) : (_raceManager?.combo ?? 1);
   double? get raceBestTime =>
       _raceManager?.bestTime ??
-      records
-          .recordFor(activeMap.id)
-          .bestTimeForProfile(activeProfile.type.name);
+      records.recordFor(activeMap.id).bestTimeForProfile(
+            activeProfile.type.name,
+            difficulty: _courseDifficulty,
+            direction: _courseDirection,
+          );
   double get raceDistanceToGate =>
       _raceManager?.distanceToNextGate(_x, _y, _z) ?? 0.0;
 
-  bool get hasReplayAvailable => _lastReplayFrames.length >= 2;
+  bool get hasReplayAvailable =>
+      _lastReplayFrames.length >= 2 || _recordedGhostFrames.length >= 2;
   bool get isReplaying => _isReplaying;
   bool get isReplayPaused => _isReplayPaused;
   double get replayTimeSeconds => _replayTimeSeconds;
   double get replayDurationSeconds => _replayTrajectory?.duration ??
-      (_lastReplayFrames.length >= 2 ? _lastReplayFrames.last.t : 0.0);
+      (_lastReplayFrames.length >= 2
+          ? _lastReplayFrames.last.t
+          : (_recordedGhostFrames.length >= 2
+              ? _recordedGhostFrames.last.t
+              : 0.0));
   double get replayProgress => replayDurationSeconds > 0.0
       ? (_replayTimeSeconds / replayDurationSeconds).clamp(0.0, 1.0)
       : 0.0;
   double get replaySpeed => _replaySpeed;
+  List<ReplayMarker> get replayMarkers => _isReplaying
+      ? List<ReplayMarker>.unmodifiable(_lastReplayMarkers)
+      : List<ReplayMarker>.unmodifiable(_replayMarkers);
 
   TimeOfDayPreset get timeOfDay => _timeOfDay;
   double get windMultiplier => _windMultiplier;
@@ -315,22 +449,21 @@ class SimulatorController extends ChangeNotifier {
   bool get isGeofenceWarning => _isGeofenceWarning;
   bool get isGeofenceBreach => _isGeofenceBreach;
 
-  /// Posição do Ghost no instante atual da corrida (quando disponível para o perfil ativo).
+  /// Posição do Ghost no instante atual da corrida (quando disponível para o perfil/variação ativos).
   GhostFrame? get currentGhostFrame {
     if (_isReplaying ||
         !_ghostEnabled ||
         _simulatorMode != SimulatorMode.gateRace) {
       return null;
     }
-    if (_courseDifficulty != CourseDifficulty.medium ||
-        _courseDirection != CourseDirection.standard) {
-      return null;
-    }
     final race = _raceManager;
     if (race == null || race.status != RaceStatus.racing) return null;
-    final trajectory = records
-        .recordFor(activeMap.id)
-        .ghostTrajectoryForProfile(activeProfile.type.name);
+    final trajectory =
+        records.recordFor(activeMap.id).ghostTrajectoryForProfile(
+              activeProfile.type.name,
+              difficulty: _courseDifficulty,
+              direction: _courseDirection,
+            );
     if (trajectory.isEmpty) return null;
     return trajectory.sampleAt(race.elapsedSeconds);
   }
@@ -425,6 +558,7 @@ class SimulatorController extends ChangeNotifier {
     DroneTuning? droneTuning,
   }) {
     physics.selectMap(map);
+    _waterZones = WorldGenerator.waterZonesFor(map);
     physics.selectProfile(profile);
     if (droneTuning != null) {
       _droneTuning = droneTuning;
@@ -466,6 +600,8 @@ class SimulatorController extends ChangeNotifier {
     _simulatorMode = mode;
     _lastRunWasNewRecord = false;
     _recordedGhostFrames.clear();
+    _replayMarkers.clear();
+    _sessionRecordingTimeSec = 0.0;
     _ghostSampleAccum = 0.0;
 
     switch (mode) {
@@ -496,11 +632,116 @@ class SimulatorController extends ChangeNotifier {
         final mission = _resolveSelectedMissionFor(activeMap);
         _missionManager = _createMissionManager(mission)..start();
         break;
+      case SimulatorMode.training:
+        _raceManager = null;
+        _freestyleManager = null;
+        _missionManager = null;
+        break;
     }
     reset(preserveFlightMode: true);
     if (mode == SimulatorMode.missions && _missionManager != null) {
       _applyMissionRecommendedWind(_missionManager!.mission);
     }
+  }
+
+  /// Seleciona um exercício da Escola de Voo pelo índice.
+  void selectTrainingExercise(int index) {
+    trainingManager.selectExercise(index);
+    notifyListeners();
+  }
+
+  /// Avança para o próximo exercício da Escola de Voo.
+  void nextTrainingExercise() {
+    trainingManager.nextExercise();
+    notifyListeners();
+  }
+
+  /// Reinicia o progresso da Escola de Voo.
+  void resetTraining() {
+    trainingManager.reset();
+    notifyListeners();
+  }
+
+  /// Inicia ou reinicia a corrida atual com opção de semáforo 3-2-1-GO!.
+  void startRace({bool withCountdown = true}) {
+    if (!isRaceMode) return;
+    _lastRunWasNewRecord = false;
+    _recordedGhostFrames.clear();
+    _replayMarkers.clear();
+    _sessionRecordingTimeSec = 0.0;
+    _ghostSampleAccum = 0.0;
+    _raceManager ??= _createRaceManager(
+      activeMap,
+      timeAttack: _simulatorMode == SimulatorMode.timeAttack,
+    );
+    _raceManager!.start(withCountdown: withCountdown);
+    _syncSavedBestTimeToRaceManager();
+    reset(preserveFlightMode: true);
+  }
+
+  /// Reposiciona o drone no último portal passado após um crash em corrida,
+  /// permitindo continuar sem reiniciar o circuito inteiro.
+  bool respawnAtLastGate() {
+    if (!isRaceMode || _raceManager == null) return false;
+    final gate = _raceManager!.respawnGate;
+    if (gate == null) return false;
+
+    final safeGround = _computeGroundHeightAt(gate.x, gate.y, gate.z);
+    _x = gate.x;
+    _y = gate.y;
+    _z = max(gate.z, safeGround + 2.0);
+    _currentGroundHeightM = safeGround;
+    _yaw = (gate.yawDeg % 360.0 + 360.0) % 360.0;
+    _stableHeadingDeg = _yaw;
+    _isInWater = false;
+    _impactShake = 0.0;
+    _crashTimer = 0.0;
+    _motorHeat = 0.0;
+    _status = SimulatorStatus.hovering;
+    _isArmed = true;
+
+    sixDof.reset(
+      position: Vec3(_x, _y, _z),
+      yawRad: -_yaw * pi / 180.0,
+      batteryPercent: _battery,
+    );
+    sixDof.setArmed(true);
+    _lastSnapshot = sixDof.snapshot;
+
+    if (_raceManager!.status == RaceStatus.failed) {
+      _raceManager!.status = RaceStatus.racing;
+    }
+    notifyListeners();
+    return true;
+  }
+
+  /// Atualiza o preset climático (Céu Limpo, Ventoso, Chuva, Neblina, Tempestade).
+  void setWeatherPreset(WeatherPreset preset) {
+    _weatherProfile = WeatherProfile.forPreset(
+      preset,
+      realisticFailuresEnabled: _weatherProfile.realisticFailuresEnabled,
+      gpsLossEnabled: _weatherProfile.gpsLossEnabled,
+      criticalBatteryRthEnabled: _weatherProfile.criticalBatteryRthEnabled,
+    );
+    _applyMapWind(activeMap);
+    notifyListeners();
+  }
+
+  /// Define um perfil climático customizado (incluindo opções de falhas realistas).
+  void setWeatherProfile(WeatherProfile profile) {
+    _weatherProfile = profile;
+    _applyMapWind(activeMap);
+    notifyListeners();
+  }
+
+  /// Atualiza e opcionalmente persiste as configurações de controle, áudio e visual.
+  void updateControlSettings(ControlSettings settings, {bool persist = true}) {
+    _hasExplicitControlOverride = true;
+    _controlSettings = settings;
+    if (persist) {
+      records.saveControlSettings(settings);
+    }
+    notifyListeners();
   }
 
   AerialMission _resolveSelectedMissionFor(FlightMap map) {
@@ -530,7 +771,27 @@ class SimulatorController extends ChangeNotifier {
         direction: _courseDirection,
       ),
       timeAttackMode: timeAttack,
-      onGatePassed: (combo, _) => feedback.triggerGatePassed(combo),
+      onGatePassed: (combo, gatesCleared) {
+        final race = _raceManager;
+        _replayMarkers.add(ReplayMarker(
+          timeSec: race?.elapsedSeconds ?? _sessionRecordingTimeSec,
+          label: 'Portal $gatesCleared',
+          kind: 'gate',
+        ));
+        if (race != null && !race.lastGateWasClean) {
+          feedback.triggerGateGraze(combo);
+        } else {
+          feedback.triggerGateClean(combo);
+        }
+      },
+      onCountdownTick: (sec) {
+        if (sec > 0) {
+          feedback.triggerCountdownTick(step: sec);
+        } else {
+          feedback.triggerCountdownGo();
+        }
+      },
+      onGateMissed: (_, __) => feedback.triggerWarning(),
       onFinished: _handleRaceFinished,
     );
   }
@@ -538,7 +799,14 @@ class SimulatorController extends ChangeNotifier {
   FreestyleManager _createFreestyleManager() {
     return FreestyleManager(
       challenge: FreestyleChallenge.forMapId(activeMap.id),
-      onTrick: (_, points, __) => feedback.triggerTrick(points),
+      onTrick: (name, points, _) {
+        _replayMarkers.add(ReplayMarker(
+          timeSec: _sessionRecordingTimeSec,
+          label: name,
+          kind: 'trick',
+        ));
+        feedback.triggerTrick(points);
+      },
       onFinished: _handleFreestyleFinished,
       onChallengeCompleted: (_) => feedback.triggerFinish(),
     );
@@ -547,14 +815,68 @@ class SimulatorController extends ChangeNotifier {
   MissionManager _createMissionManager(AerialMission mission) {
     return MissionManager(
       mission: mission,
-      onCheckpointReached: (idx, _) => feedback.triggerGatePassed(idx + 1),
+      onCheckpointReached: (idx, _) {
+        _replayMarkers.add(ReplayMarker(
+          timeSec: _sessionRecordingTimeSec,
+          label: 'CP ${idx + 1}',
+          kind: 'checkpoint',
+        ));
+        feedback.triggerGatePassed(idx + 1);
+      },
       onFinished: _handleMissionFinished,
       onFailed: (_, __) => feedback.triggerWarning(),
     );
   }
 
+  List<GhostFrame> _finalizeReplayFrames(double endTimeSec) {
+    final framesCopy = List<GhostFrame>.from(_recordedGhostFrames);
+    if (framesCopy.isEmpty || (endTimeSec - framesCopy.last.t) > 1e-4) {
+      framesCopy.add(GhostFrame(
+        t: endTimeSec,
+        x: _x,
+        y: _y,
+        z: _z,
+        pitchRad: pitchRad,
+        rollRad: rollRad,
+        yawRad: yawRad,
+      ));
+    }
+    if (framesCopy.length == 1) {
+      if (framesCopy.first.t > 0.0) {
+        framesCopy.insert(
+          0,
+          GhostFrame(
+            t: 0.0,
+            x: framesCopy.first.x,
+            y: framesCopy.first.y,
+            z: framesCopy.first.z,
+            pitchRad: framesCopy.first.pitchRad,
+            rollRad: framesCopy.first.rollRad,
+            yawRad: framesCopy.first.yawRad,
+          ),
+        );
+      } else {
+        framesCopy.add(
+          GhostFrame(
+            t: max(0.1, endTimeSec),
+            x: _x,
+            y: _y,
+            z: _z,
+            pitchRad: pitchRad,
+            rollRad: rollRad,
+            yawRad: yawRad,
+          ),
+        );
+      }
+    }
+    _lastReplayFrames = List<GhostFrame>.unmodifiable(framesCopy);
+    _lastReplayMarkers = List<ReplayMarker>.unmodifiable(_replayMarkers);
+    return framesCopy;
+  }
+
   void _handleMissionFinished(MissionManager manager) {
     feedback.triggerFinish();
+    _finalizeReplayFrames(_sessionRecordingTimeSec);
     records
         .saveMissionCompleted(
       mapId: manager.mission.mapId,
@@ -569,9 +891,11 @@ class SimulatorController extends ChangeNotifier {
   void _syncSavedBestTimeToRaceManager() {
     final race = _raceManager;
     if (race == null || race.timeAttackMode) return;
-    final saved = records
-        .recordFor(activeMap.id)
-        .bestTimeForProfile(activeProfile.type.name);
+    final saved = records.recordFor(activeMap.id).bestTimeForProfile(
+          activeProfile.type.name,
+          difficulty: _courseDifficulty,
+          direction: _courseDirection,
+        );
     if (saved != null) {
       race.bestTimes[activeMap.id] = saved;
     } else {
@@ -591,12 +915,17 @@ class SimulatorController extends ChangeNotifier {
     _replayQuat = Quat.identity;
     if (clearFrames) {
       _lastReplayFrames = const [];
+      _lastReplayMarkers = const [];
     }
   }
 
-  /// Inicia a reprodução em replay da última corrida concluída.
+  /// Inicia a reprodução em replay da última sessão gravada (Corrida, Freestyle ou Missão).
   bool startReplay({CameraViewMode cameraMode = CameraViewMode.thirdPerson}) {
-    if (!hasReplayAvailable) return false;
+    if (_lastReplayFrames.length < 2 && _recordedGhostFrames.length >= 2) {
+      _lastReplayFrames = List<GhostFrame>.unmodifiable(_recordedGhostFrames);
+      _lastReplayMarkers = List<ReplayMarker>.unmodifiable(_replayMarkers);
+    }
+    if (_lastReplayFrames.length < 2) return false;
     _preReplayCameraMode = _cameraMode;
     _cameraMode = cameraMode;
     _replayTrajectory = GhostTrajectory(_lastReplayFrames);
@@ -701,48 +1030,7 @@ class SimulatorController extends ChangeNotifier {
 
   void _handleRaceFinished(RaceManager manager) {
     feedback.triggerFinish();
-    final framesCopy = List<GhostFrame>.from(_recordedGhostFrames);
-    if (framesCopy.isEmpty ||
-        (manager.elapsedSeconds - framesCopy.last.t) > 1e-4) {
-      framesCopy.add(GhostFrame(
-        t: manager.elapsedSeconds,
-        x: _x,
-        y: _y,
-        z: _z,
-        pitchRad: pitchRad,
-        rollRad: rollRad,
-        yawRad: yawRad,
-      ));
-    }
-    if (framesCopy.length == 1) {
-      if (framesCopy.first.t > 0.0) {
-        framesCopy.insert(
-          0,
-          GhostFrame(
-            t: 0.0,
-            x: framesCopy.first.x,
-            y: framesCopy.first.y,
-            z: framesCopy.first.z,
-            pitchRad: framesCopy.first.pitchRad,
-            rollRad: framesCopy.first.rollRad,
-            yawRad: framesCopy.first.yawRad,
-          ),
-        );
-      } else {
-        framesCopy.add(
-          GhostFrame(
-            t: max(0.1, manager.elapsedSeconds),
-            x: _x,
-            y: _y,
-            z: _z,
-            pitchRad: pitchRad,
-            rollRad: rollRad,
-            yawRad: yawRad,
-          ),
-        );
-      }
-    }
-    _lastReplayFrames = List<GhostFrame>.unmodifiable(framesCopy);
+    final framesCopy = _finalizeReplayFrames(manager.elapsedSeconds);
 
     if (manager.timeAttackMode) {
       records
@@ -758,9 +1046,6 @@ class SimulatorController extends ChangeNotifier {
         _safeNotify();
       });
     } else {
-      final isStandardCourse =
-          _courseDifficulty == CourseDifficulty.medium &&
-              _courseDirection == CourseDirection.standard;
       records
           .saveRaceResult(
         mapId: manager.course.mapId,
@@ -768,13 +1053,18 @@ class SimulatorController extends ChangeNotifier {
         elapsedSeconds: manager.elapsedSeconds,
         score: manager.score,
         bestCombo: manager.bestCombo,
-        ghostFrames: isStandardCourse ? framesCopy : null,
+        ghostFrames: framesCopy,
+        difficulty: _courseDifficulty,
+        direction: _courseDirection,
       )
           .then((res) {
         if (_disposed) return;
         _lastRunWasNewRecord = res.isNewRecord;
-        final profileBest =
-            res.record.bestTimeForProfile(activeProfile.type.name);
+        final profileBest = res.record.bestTimeForProfile(
+          activeProfile.type.name,
+          difficulty: _courseDifficulty,
+          direction: _courseDirection,
+        );
         if (profileBest != null) {
           manager.bestTimes[manager.course.mapId] = profileBest;
         }
@@ -785,6 +1075,7 @@ class SimulatorController extends ChangeNotifier {
 
   void _handleFreestyleFinished(FreestyleManager manager) {
     feedback.triggerFinish();
+    _finalizeReplayFrames(_sessionRecordingTimeSec);
     records
         .saveFreestyleResult(
       mapId: activeMap.id,
@@ -1040,6 +1331,7 @@ class SimulatorController extends ChangeNotifier {
   /// Seleciona um cenário de decolagem, redefine o Home e reseta o voo.
   void selectTakeoffLocation(FlightMap map) {
     physics.selectMap(map);
+    _waterZones = WorldGenerator.waterZonesFor(map);
     _applyMapWind(map);
     reset();
     if (_simulatorMode == SimulatorMode.gateRace ||
@@ -1059,23 +1351,30 @@ class SimulatorController extends ChangeNotifier {
     }
   }
 
-  /// Configura vento e turbulência específicos de cada cenário.
+  /// Configura vento e turbulência específicos de cada cenário e perfil climático.
   void _applyMapWind(FlightMap map) {
     late Vec3 base;
     late double turb;
-    switch (WorldGenerator.scenarioFor(map)) {
-      case WorldScenario.urban:
-        base = const Vec3(2.0, -1.0, 0.0);
-        turb = 1.1;
-        break;
-      case WorldScenario.forest:
-        base = const Vec3(1.2, 0.6, 0.0);
-        turb = 0.7;
-        break;
-      case WorldScenario.canyon:
-        base = const Vec3(4.2, -1.8, 0.2);
-        turb = 1.5;
-        break;
+    if (_weatherProfile.preset != WeatherPreset.clear) {
+      final dirRad = _weatherProfile.windDirectionDeg * pi / 180.0;
+      final spd = _weatherProfile.baseWindMs;
+      base = Vec3(sin(dirRad) * spd, cos(dirRad) * spd, 0.0);
+      turb = 0.5 + _weatherProfile.gustIntensity * 1.6;
+    } else {
+      switch (WorldGenerator.scenarioFor(map)) {
+        case WorldScenario.urban:
+          base = const Vec3(2.0, -1.0, 0.0);
+          turb = 1.1;
+          break;
+        case WorldScenario.forest:
+          base = const Vec3(1.2, 0.6, 0.0);
+          turb = 0.7;
+          break;
+        case WorldScenario.canyon:
+          base = const Vec3(4.2, -1.8, 0.2);
+          turb = 1.5;
+          break;
+      }
     }
     sixDof.baseWindWorld =
         _windMultiplier == 1.0 ? base : base * _windMultiplier;
@@ -1094,14 +1393,94 @@ class SimulatorController extends ChangeNotifier {
 
   void start() {
     _timer?.cancel();
+    _resetClock();
     _timer = Timer.periodic(const Duration(milliseconds: 16), (_) {
-      update(fixedDt);
+      _advanceFromClock();
     });
   }
 
   void stop() {
     _timer?.cancel();
     _timer = null;
+    _clock.stop();
+    _lastClockMicros = 0;
+    _accumulatedSeconds = 0.0;
+  }
+
+  /// Congela física, cronômetros, bateria, replay/ghost e áudio.
+  void pause() {
+    if (_isPaused) return;
+    _isPaused = true;
+    _accumulatedSeconds = 0.0;
+    _lastClockMicros = _clock.elapsedMicroseconds;
+    feedback.paused = true;
+    notifyListeners();
+  }
+
+  /// Retoma o loop e reinicia o relógio para não gerar salto de dt.
+  void resume() {
+    if (!_isPaused) return;
+    _isPaused = false;
+    feedback.paused = false;
+    _resetClock();
+    notifyListeners();
+  }
+
+  void togglePause() {
+    if (_isPaused) {
+      resume();
+    } else {
+      pause();
+    }
+  }
+
+  void _resetClock() {
+    _clock
+      ..reset()
+      ..start();
+    _lastClockMicros = 0;
+    _accumulatedSeconds = 0.0;
+  }
+
+  void _advanceFromClock() {
+    if (_isPaused) return;
+    final nowMicros = _clock.elapsedMicroseconds;
+    final deltaMicros = nowMicros - _lastClockMicros;
+    _lastClockMicros = nowMicros;
+    if (deltaMicros <= 0) return;
+    _advanceSimulation(deltaMicros / Duration.microsecondsPerSecond);
+  }
+
+  void _advanceSimulation(double realDeltaSeconds) {
+    if (_isPaused || realDeltaSeconds <= 0.0) return;
+    final clamped = realDeltaSeconds > maxFrameDeltaSeconds
+        ? maxFrameDeltaSeconds
+        : realDeltaSeconds;
+    _accumulatedSeconds += clamped;
+
+    var steps = 0;
+    while (_accumulatedSeconds >= simulationStepSeconds &&
+        steps < maxSubStepsPerTick) {
+      _accumulatedSeconds -= simulationStepSeconds;
+      update(simulationStepSeconds);
+      steps++;
+      if (_isPaused) break;
+    }
+
+    // Descarta o excedente quando o limite de subpassos é atingido.
+    if (steps >= maxSubStepsPerTick &&
+        _accumulatedSeconds >= simulationStepSeconds) {
+      _accumulatedSeconds = 0.0;
+    }
+  }
+
+  /// Alimenta o relógio com um delta real e executa os subpassos fixos.
+  ///
+  /// Mantém os testes existentes que chamam [update] diretamente intactos e
+  /// permite testar clamp, acumulação e subpassos sem timers reais.
+  @visibleForTesting
+  void stepSimulationForTest(double realDeltaSeconds) {
+    _advanceSimulation(realDeltaSeconds);
   }
 
   @override
@@ -1120,6 +1499,7 @@ class SimulatorController extends ChangeNotifier {
     _currentGroundHeightM = _computeGroundHeightAt(_x, _y, _z);
     _takeoffTargetAltitude = _currentGroundHeightM + targetTakeoffAltitude;
     _isArmed = true;
+    _isInWater = false;
     _status = SimulatorStatus.takingOff;
     sixDof.reset(
       position: Vec3(_x, _y, max(_z, _currentGroundHeightM + 0.03)),
@@ -1127,6 +1507,7 @@ class SimulatorController extends ChangeNotifier {
       batteryPercent: _battery,
     );
     sixDof.setArmed(true);
+    feedback.triggerEscArm();
     notifyListeners();
   }
 
@@ -1174,6 +1555,14 @@ class SimulatorController extends ChangeNotifier {
     _manualPitch = 0.0;
     _manualRoll = 0.0;
     _battery = 100.0;
+    _batteryVoltageV = 4.2;
+    _motorHeat = 0.0;
+    _effectivePowerScale = 1.0;
+    _isInWater = false;
+    _isGpsLost = false;
+    _isCriticalBatteryFailsafe = false;
+    _simulationTimeSec = 0.0;
+    _sessionRecordingTimeSec = 0.0;
     _isArmed = false;
     _cameraMode = CameraViewMode.fpv;
     _isMapPrimaryView = false;
@@ -1183,7 +1572,9 @@ class SimulatorController extends ChangeNotifier {
     _isGeofenceWarning = false;
     _isGeofenceBreach = false;
     _recordedGhostFrames.clear();
+    _replayMarkers.clear();
     _ghostSampleAccum = 0.0;
+    blackboxRecorder.clear();
     if (!preserveFlightMode) {
       _flightMode = FlightControlMode.stabilized;
     }
@@ -1207,6 +1598,7 @@ class SimulatorController extends ChangeNotifier {
     double pitch = 0.0,
     double roll = 0.0,
   }) {
+    if (_isPaused) return;
     _manualThrottle = throttle.clamp(-1.0, 1.0);
     _manualYaw = yaw.clamp(-1.0, 1.0);
     _manualPitch = pitch.clamp(-1.0, 1.0);
@@ -1257,8 +1649,89 @@ class SimulatorController extends ChangeNotifier {
 
   void setBattery(double percent) {
     _battery = percent.clamp(0.0, 100.0);
+    _batteryVoltageV = _computeBatteryVoltage(_battery);
+    _updateThermalAndPower(0.0, motorNormalizedRpm);
     _checkBatteryFailSafe();
     notifyListeners();
+  }
+
+  /// Curva não linear de tensão por célula LiPo (4.2V cheia -> 3.65V a 20% -> 3.0V a 0%).
+  static double _computeBatteryVoltage(double percent) {
+    final p = percent.clamp(0.0, 100.0);
+    if (p >= 20.0) {
+      return 3.65 + ((p - 20.0) / 80.0) * 0.55;
+    }
+    final lowRatio = p / 20.0;
+    return 3.0 + (lowRatio * lowRatio) * 0.65;
+  }
+
+  void _updateThermalAndPower(double dt, List<double> motors) {
+    if (dt > 0.0) {
+      final avgMotor = motors.isEmpty
+          ? 0.0
+          : (motors[0] + motors[1] + motors[2] + motors[3]) * 0.25;
+      if (_isArmed && avgMotor > 0.85) {
+        final load = (avgMotor - 0.85) / 0.15;
+        _motorHeat = (_motorHeat + dt * 0.18 * load).clamp(0.0, 1.0);
+      } else {
+        _motorHeat = (_motorHeat - dt * 0.10).clamp(0.0, 1.0);
+      }
+    }
+    _batteryVoltageV = _computeBatteryVoltage(_battery);
+
+    var scale = 1.0;
+    if (_battery < 20.0) {
+      final deficit = (20.0 - _battery) / 20.0;
+      scale -= deficit * 0.30;
+    }
+    if (_motorHeat > 0.75) {
+      final heatExcess = (_motorHeat - 0.75) / 0.25;
+      scale -= heatExcess * 0.18;
+    }
+    _effectivePowerScale = scale.clamp(0.55, 1.0);
+  }
+
+  double _computeCorridorFactor() {
+    var factor = 0.0;
+    final obstacles = WorldGenerator.generateFor(activeMap);
+    for (final o in obstacles) {
+      if (o.height < 18.0) continue;
+      if (o.type != ObstacleType.building && o.type != ObstacleType.dam) {
+        continue;
+      }
+      if (_z > o.height + 6.0) continue;
+      final dx = _x - o.x;
+      final dy = _y - o.y;
+      final approxR = o.isCylindrical ? o.radius : max(o.width, o.depth) * 0.5;
+      final dist = sqrt(dx * dx + dy * dy) - approxR;
+      if (dist < 25.0) {
+        final local = ((25.0 - max(0.0, dist)) / 25.0).clamp(0.0, 1.0);
+        factor = max(factor, local);
+      }
+    }
+    return factor;
+  }
+
+  void _checkWaterContact(PhysicsSnapshot snapshot) {
+    if (_waterZones.isEmpty ||
+        _status == SimulatorStatus.crashed ||
+        _status == SimulatorStatus.landed ||
+        _status == SimulatorStatus.disarmed) {
+      return;
+    }
+    for (final zone in _waterZones) {
+      if (zone.containsPoint(_x, _y) && _z <= zone.surfaceZ + 0.15) {
+        _isInWater = true;
+        feedback.triggerWaterSplash(_speedKmh);
+        _triggerCrash(
+          max(_speedKmh / 3.6, crashImpactSpeedMs),
+          const Vec3(0, 0, 1),
+          snapshot,
+          playCrashSound: false,
+        );
+        return;
+      }
+    }
   }
 
   void setGimbalPitch(double degrees) {
@@ -1303,8 +1776,37 @@ class SimulatorController extends ChangeNotifier {
   // Loop principal
   // ────────────────────────────────────────────────────────────
 
+  void _recordReplaySample(double dt, double timeSec) {
+    if (_recordedGhostFrames.isEmpty) {
+      _recordedGhostFrames.add(GhostFrame(
+        t: timeSec,
+        x: _x,
+        y: _y,
+        z: _z,
+        pitchRad: pitchRad,
+        rollRad: rollRad,
+        yawRad: yawRad,
+      ));
+    }
+    _ghostSampleAccum += dt;
+    if (_ghostSampleAccum >= 0.10) {
+      _ghostSampleAccum -= 0.10;
+      _recordedGhostFrames.add(GhostFrame(
+        t: timeSec,
+        x: _x,
+        y: _y,
+        z: _z,
+        pitchRad: pitchRad,
+        rollRad: rollRad,
+        yawRad: yawRad,
+      ));
+    }
+  }
+
   /// Avança a simulação 6-DOF com delta time fixo (0.016s).
   void update([double dt = fixedDt]) {
+    if (_isPaused) return;
+
     if (_isReplaying) {
       if (!_isReplayPaused) {
         final dur = replayDurationSeconds;
@@ -1319,8 +1821,33 @@ class SimulatorController extends ChangeNotifier {
       return;
     }
 
-    if (_isArmed && _status != SimulatorStatus.landed) {
-      _checkBatteryFailSafe();
+    _simulationTimeSec += dt;
+
+    // Falhas realistas opcionais ("Modo Realista").
+    _isGpsLost =
+        _weatherProfile.realisticFailuresEnabled && _weatherProfile.gpsLossEnabled;
+    if (_weatherProfile.realisticFailuresEnabled &&
+        _weatherProfile.criticalBatteryRthEnabled &&
+        _battery <= 15.0 &&
+        _isArmed &&
+        _status != SimulatorStatus.landed &&
+        _status != SimulatorStatus.crashed) {
+      _isCriticalBatteryFailsafe = true;
+      if (_flightMode != FlightControlMode.acro) {
+        _checkBatteryFailSafe();
+      }
+    } else {
+      _isCriticalBatteryFailsafe = false;
+      if (_isArmed && _status != SimulatorStatus.landed) {
+        _checkBatteryFailSafe();
+      }
+    }
+
+    if (_isArmed &&
+        _status != SimulatorStatus.landed &&
+        _status != SimulatorStatus.crashed &&
+        _battery <= 20.0) {
+      feedback.triggerLowBattery(batteryPercent: _battery);
     }
 
     // Em solo/desarmado a atitude é apenas visual (bancada), como antes.
@@ -1339,22 +1866,74 @@ class SimulatorController extends ChangeNotifier {
       _benchRollDeg = 0.0;
     }
 
+    final prevX = _x;
+    final prevY = _y;
+    final prevZ = _z;
+
     final input = _buildStickInput();
     final previousVz = _lastSnapshot?.velocity.z ?? 0.0;
     final groundHeightM = _computeGroundHeightAt(_x, _y, _z);
     _currentGroundHeightM = groundHeightM;
-    final effectiveMode =
+
+    // Clima dinâmico + turbulência de esteira perto de prédios/represa.
+    final corridorFactor = _computeCorridorFactor();
+    Vec3? externalTurbulenceForce;
+    if (_isArmed &&
+        (_weatherProfile.preset != WeatherPreset.clear ||
+            corridorFactor > 0.01 ||
+            _weatherProfile.gustIntensity > 0.25)) {
+      final weatherWind = _weatherProfile.computeWindVector(
+        x: _x,
+        y: _y,
+        z: _z,
+        timeSec: _simulationTimeSec,
+        corridorFactor: corridorFactor,
+      );
+      final turbScale =
+          (0.08 * _weatherProfile.gustIntensity + 0.18 * corridorFactor) *
+              _windMultiplier;
+      if (turbScale > 0.001) {
+        externalTurbulenceForce = Vec3(
+          (weatherWind.wx - sixDof.baseWindWorld.x) * turbScale,
+          (weatherWind.wy - sixDof.baseWindWorld.y) * turbScale,
+          weatherWind.wz * (0.25 + 0.35 * corridorFactor),
+        );
+      }
+    }
+
+    _updateThermalAndPower(dt, motorNormalizedRpm);
+    final effectivePower = _isCriticalBatteryFailsafe &&
+            _flightMode == FlightControlMode.acro
+        ? min(_effectivePowerScale, 0.72)
+        : _effectivePowerScale;
+
+    var effectiveMode =
         isMissionAutopilotActive ? FlightControlMode.stabilized : _flightMode;
+    if (_isGpsLost &&
+        !isMissionAutopilotActive &&
+        effectiveMode == FlightControlMode.stabilized) {
+      effectiveMode = FlightControlMode.sport;
+    }
+
     var snapshot = sixDof.step(
       input: input,
       dt: dt,
       mode: effectiveMode,
       groundHeightM: groundHeightM,
+      externalTurbulenceForce: externalTurbulenceForce,
+      powerScale: effectivePower,
     );
 
     _applySnapshot(snapshot);
-    final collision = _resolveWorldCollisions(snapshot);
+    final collision = _resolveWorldCollisions(
+      snapshot,
+      prevX: prevX,
+      prevY: prevY,
+      prevZ: prevZ,
+    );
     final minClearance = collision.minClearance;
+    snapshot = _lastSnapshot ?? snapshot;
+    _checkWaterContact(snapshot);
     snapshot = _lastSnapshot ?? snapshot;
     _enforceGeofenceAndNfz(snapshot);
     _currentGroundHeightM = _computeGroundHeightAt(_x, _y, _z);
@@ -1371,34 +1950,25 @@ class SimulatorController extends ChangeNotifier {
       _crashTimer += dt;
     }
 
+    // Gravação da caixa-preta (Blackbox) durante voo ativo.
+    if (_isArmed &&
+        _status != SimulatorStatus.landed &&
+        _status != SimulatorStatus.crashed) {
+      blackboxRecorder.record(BlackboxSample(
+        timeSec: _simulationTimeSec,
+        speedMs: snapshot.speedMps,
+        altitudeM: _z,
+        throttle: ((input.throttle + 1.0) * 0.5).clamp(0.0, 1.0),
+        batteryPercent: _battery,
+        voltageV: _batteryVoltageV,
+      ));
+    }
+
     final race = _raceManager;
     if (race != null && isRaceMode) {
       if (race.status == RaceStatus.racing &&
           _status != SimulatorStatus.crashed) {
-        if (_recordedGhostFrames.isEmpty) {
-          _recordedGhostFrames.add(GhostFrame(
-            t: race.elapsedSeconds,
-            x: _x,
-            y: _y,
-            z: _z,
-            pitchRad: pitchRad,
-            rollRad: rollRad,
-            yawRad: yawRad,
-          ));
-        }
-        _ghostSampleAccum += dt;
-        if (_ghostSampleAccum >= 0.10) {
-          _ghostSampleAccum -= 0.10;
-          _recordedGhostFrames.add(GhostFrame(
-            t: race.elapsedSeconds,
-            x: _x,
-            y: _y,
-            z: _z,
-            pitchRad: pitchRad,
-            rollRad: rollRad,
-            yawRad: yawRad,
-          ));
-        }
+        _recordReplaySample(dt, race.elapsedSeconds);
       }
       race.update(
         dt: dt,
@@ -1412,6 +1982,10 @@ class SimulatorController extends ChangeNotifier {
 
     final freestyle = _freestyleManager;
     if (freestyle != null && _simulatorMode == SimulatorMode.freestyle) {
+      if (_isArmed && _status != SimulatorStatus.crashed) {
+        _sessionRecordingTimeSec += dt;
+        _recordReplaySample(dt, _sessionRecordingTimeSec);
+      }
       freestyle.update(
         dt: dt,
         altitude: _z,
@@ -1433,6 +2007,10 @@ class SimulatorController extends ChangeNotifier {
 
     final mission = _missionManager;
     if (mission != null && _simulatorMode == SimulatorMode.missions) {
+      if (_isArmed && _status != SimulatorStatus.crashed) {
+        _sessionRecordingTimeSec += dt;
+        _recordReplaySample(dt, _sessionRecordingTimeSec);
+      }
       mission.update(
         dt: dt,
         x: _x,
@@ -1445,6 +2023,46 @@ class SimulatorController extends ChangeNotifier {
         inNoFlyZone: _inNoFlyZone,
         geofenceBreach: _isGeofenceBreach,
       );
+    }
+
+    if (_simulatorMode == SimulatorMode.training) {
+      final ex = trainingManager.currentExercise;
+      var passedGate = false;
+      if (ex.id == TrainingExerciseId.gatePass && _isArmed) {
+        for (var s = 1; s <= 4; s++) {
+          final frac = s / 4.0;
+          final sx = prevX + (_x - prevX) * frac;
+          final sy = prevY + (_y - prevY) * frac;
+          final sz = prevZ + (_z - prevZ) * frac;
+          final d = sqrt(pow(sx - ex.targetX, 2) +
+              pow(sy - ex.targetY, 2) +
+              pow(sz - ex.targetZ, 2));
+          if (d <= 4.0) {
+            passedGate = true;
+            break;
+          }
+        }
+      }
+      final horizSpeed = sqrt(snapshot.velocity.x * snapshot.velocity.x +
+          snapshot.velocity.y * snapshot.velocity.y);
+      final completedNow = trainingManager.update(
+        dt: dt,
+        x: _x,
+        y: _y,
+        z: _z,
+        speedMs: snapshot.speedMps,
+        horizontalSpeedMs: horizSpeed,
+        headingDeg: _yaw,
+        rollRad: rollRad,
+        pitchRad: pitchRad,
+        isAirborne: _isArmed && _z > _currentGroundHeightM + 0.25,
+        isOnWalkableRoof: _currentGroundHeightM > 0.5,
+        isAcroMode: _flightMode == FlightControlMode.acro,
+        passedTrainingGate: passedGate,
+      );
+      if (completedNow) {
+        feedback.triggerFinish();
+      }
     }
 
     _impactShake = max(0.0, _impactShake - dt * 1.5);
@@ -1732,7 +2350,12 @@ class SimulatorController extends ChangeNotifier {
   // ────────────────────────────────────────────────────────────
 
   ({double minClearance, bool inTightGap, bool underBridge})
-      _resolveWorldCollisions(PhysicsSnapshot snapshot) {
+      _resolveWorldCollisions(
+    PhysicsSnapshot snapshot, {
+    double? prevX,
+    double? prevY,
+    double? prevZ,
+  }) {
     if (_status == SimulatorStatus.crashed ||
         _status == SimulatorStatus.landed ||
         _status == SimulatorStatus.disarmed) {
@@ -1747,6 +2370,14 @@ class SimulatorController extends ChangeNotifier {
     var east = snapshot.position.x;
     var north = snapshot.position.y;
     var altitude = snapshot.position.z;
+    final startX = prevX ?? east;
+    final startY = prevY ?? north;
+    final startZ = prevZ ?? altitude;
+    final segDist =
+        sqrt(pow(east - startX, 2) + pow(north - startY, 2));
+    final ccdSamples = segDist > droneRadiusMeters * 0.5
+        ? (segDist / (droneRadiusMeters * 0.5)).ceil().clamp(4, 16)
+        : 1;
     final velocity = snapshot.velocity;
 
     double velocityEast = velocity.x;
@@ -1760,7 +2391,8 @@ class SimulatorController extends ChangeNotifier {
     final trackClearance = _simulatorMode == SimulatorMode.freestyle;
     final nearObstacleDirs = <(double, double)>[];
 
-    for (final WorldObstacle obstacle in obstacles) {
+    for (final WorldObstacle rawObstacle in obstacles) {
+      final obstacle = rawObstacle.atTime(_simulationTimeSec);
       if (trackClearance && altitude < obstacle.height + 3.0) {
         final dxObs = obstacle.x - east;
         final dyObs = obstacle.y - north;
@@ -1779,22 +2411,39 @@ class SimulatorController extends ChangeNotifier {
         }
       }
 
-      if (altitude >= obstacle.height - 0.05) continue;
-      if (obstacle.isWalkableRoof &&
-          obstacle.coversPoint(east, north) &&
-          altitude >= obstacle.height - roofSnapMargin) {
-        continue;
-      }
-      if (!obstacle.collidesAt(east, north, droneRadiusMeters)) continue;
+      double? hitX;
+      double? hitY;
+      for (var s = 1; s <= ccdSamples; s++) {
+        final frac = s / ccdSamples;
+        final sx = startX + (east - startX) * frac;
+        final sy = startY + (north - startY) * frac;
+        final sz = startZ + (altitude - startZ) * frac;
 
-      final resolved = obstacle.resolve(east, north, droneRadiusMeters);
+        if (sz >= obstacle.height - 0.05) continue;
+        if (obstacle.isWalkableRoof &&
+            obstacle.coversPoint(sx, sy) &&
+            sz >= obstacle.height - roofSnapMargin) {
+          continue;
+        }
+        if (obstacle.collidesAt(sx, sy, droneRadiusMeters)) {
+          hitX = sx;
+          hitY = sy;
+          break;
+        }
+      }
+      if (hitX == null || hitY == null) continue;
+
+      final resolved = obstacle.resolve(hitX, hitY, droneRadiusMeters);
       east = resolved.x;
       north = resolved.y;
 
       final approaching =
           -(velocityEast * resolved.normalX + velocityNorth * resolved.normalY);
-      if (approaching > impactSpeed) {
-        impactSpeed = approaching;
+      final effectiveImpact = approaching > 0.0
+          ? approaching
+          : sqrt(velocityEast * velocityEast + velocityNorth * velocityNorth);
+      if (effectiveImpact > impactSpeed) {
+        impactSpeed = effectiveImpact;
         normalX = resolved.normalX;
         normalY = resolved.normalY;
       }
@@ -1870,8 +2519,9 @@ class SimulatorController extends ChangeNotifier {
   void _triggerCrash(
     double impactSpeedMs,
     Vec3 normal,
-    PhysicsSnapshot snapshot,
-  ) {
+    PhysicsSnapshot snapshot, {
+    bool playCrashSound = true,
+  }) {
     _status = SimulatorStatus.crashed;
     _isArmed = false;
     sixDof.setArmed(false);
@@ -1880,7 +2530,9 @@ class SimulatorController extends ChangeNotifier {
     _lastCrashTimestamp = DateTime.now();
     _crashTimer = 0.0;
     _impactShake = 1.0;
-    feedback.triggerCrash(_crashImpactSpeedKmh);
+    if (playCrashSound) {
+      feedback.triggerCrash(_crashImpactSpeedKmh);
+    }
 
     // Ricochete + giro violento proporcional à batida.
     final magnitude = (4.0 + 6.0 * (impactSpeedMs / 12.0)).clamp(4.0, 10.0);

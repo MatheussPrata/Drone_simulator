@@ -51,15 +51,47 @@ class WorldGenerator {
     return obstacles;
   }
 
-  /// Serializa a planta + tema visual para envio ao WebView.
+  /// Retorna as zonas de água do mapa (represa, lagos, canais).
+  static List<WaterZone> waterZonesFor(FlightMap map) {
+    final scenario = scenarioFor(map);
+    switch (scenario) {
+      case WorldScenario.canyon:
+        return const [
+          WaterZone(
+            id: 'canyon_reservoir',
+            x: 10.0,
+            y: -250.0,
+            width: 920.0,
+            depth: 580.0,
+            surfaceZ: 0.09,
+          ),
+        ];
+      case WorldScenario.forest:
+        return const [
+          WaterZone(
+            id: 'forest_pond',
+            x: 155.0,
+            y: 165.0,
+            radius: 36.0,
+            surfaceZ: 0.09,
+          ),
+        ];
+      case WorldScenario.urban:
+        return const [];
+    }
+  }
+
+  /// Serializa a planta + tema visual + zonas de água para envio ao WebView.
   static String obstaclesJson(FlightMap map) {
     final scenario = scenarioFor(map);
     final list = generateFor(map).map((o) => o.toJson()).toList();
+    final waterList = waterZonesFor(map).map((w) => w.toJson()).toList();
     return jsonEncode({
       'scenario': scenario.name,
       'label': map.name,
       'hasNoFlyZone': map.noFlyZones.isNotEmpty,
       'theme': themeFor(scenario),
+      'waterZones': waterList,
       'obstacles': list,
     });
   }
@@ -182,6 +214,52 @@ class WorldGenerator {
       }
     }
 
+    // Veículos e drones de patrulha urbana (fora da linha dos portais)
+    obstacles.addAll(const [
+      WorldObstacle(
+        id: 'urban_vehicle_ns',
+        type: ObstacleType.hangar,
+        x: 6.0,
+        y: 165.0,
+        width: 3.2,
+        depth: 7.0,
+        height: 3.4,
+        isMoving: true,
+        patrolAmpX: 0.0,
+        patrolAmpY: 85.0,
+        patrolSpeed: 0.35,
+        patrolPhase: 0.0,
+      ),
+      WorldObstacle(
+        id: 'urban_vehicle_ew',
+        type: ObstacleType.hangar,
+        x: -165.0,
+        y: -6.0,
+        width: 7.0,
+        depth: 3.2,
+        height: 3.4,
+        isMoving: true,
+        patrolAmpX: 85.0,
+        patrolAmpY: 0.0,
+        patrolSpeed: 0.32,
+        patrolPhase: 1.2,
+      ),
+      WorldObstacle(
+        id: 'urban_patrol_craft',
+        type: ObstacleType.pillar,
+        x: 185.0,
+        y: 185.0,
+        width: 3.0,
+        depth: 3.0,
+        height: 5.5,
+        isMoving: true,
+        patrolAmpX: 28.0,
+        patrolAmpY: 28.0,
+        patrolSpeed: 0.55,
+        patrolPhase: 2.1,
+      ),
+    ]);
+
     return obstacles;
   }
 
@@ -262,6 +340,38 @@ class WorldGenerator {
       trees++;
     }
 
+    // Veículos de patrulha florestal nas trilhas (fora da linha dos portais)
+    obstacles.addAll(const [
+      WorldObstacle(
+        id: 'forest_ranger_ns',
+        type: ObstacleType.hangar,
+        x: 0.0,
+        y: -170.0,
+        width: 3.0,
+        depth: 5.8,
+        height: 2.8,
+        isMoving: true,
+        patrolAmpX: 0.0,
+        patrolAmpY: 75.0,
+        patrolSpeed: 0.28,
+        patrolPhase: 0.4,
+      ),
+      WorldObstacle(
+        id: 'forest_patrol_ew',
+        type: ObstacleType.hangar,
+        x: 175.0,
+        y: 0.0,
+        width: 5.8,
+        depth: 3.0,
+        height: 2.8,
+        isMoving: true,
+        patrolAmpX: 70.0,
+        patrolAmpY: 0.0,
+        patrolSpeed: 0.25,
+        patrolPhase: 1.7,
+      ),
+    ]);
+
     return obstacles;
   }
 
@@ -331,6 +441,52 @@ class WorldGenerator {
       ));
       rocks++;
     }
+
+    // Barcos patrulhando a água da represa (fora da linha dos portais)
+    obstacles.addAll(const [
+      WorldObstacle(
+        id: 'canyon_boat_1',
+        type: ObstacleType.hangar,
+        x: -110.0,
+        y: -170.0,
+        width: 9.0,
+        depth: 4.0,
+        height: 3.4,
+        isMoving: true,
+        patrolAmpX: 90.0,
+        patrolAmpY: 18.0,
+        patrolSpeed: 0.24,
+        patrolPhase: 0.0,
+      ),
+      WorldObstacle(
+        id: 'canyon_boat_2',
+        type: ObstacleType.hangar,
+        x: 120.0,
+        y: -230.0,
+        width: 8.0,
+        depth: 3.6,
+        height: 3.2,
+        isMoving: true,
+        patrolAmpX: 80.0,
+        patrolAmpY: 24.0,
+        patrolSpeed: 0.30,
+        patrolPhase: 1.8,
+      ),
+      WorldObstacle(
+        id: 'canyon_boat_3',
+        type: ObstacleType.hangar,
+        x: -40.0,
+        y: -310.0,
+        width: 10.0,
+        depth: 4.2,
+        height: 3.6,
+        isMoving: true,
+        patrolAmpX: 110.0,
+        patrolAmpY: 12.0,
+        patrolSpeed: 0.20,
+        patrolPhase: 3.1,
+      ),
+    ]);
 
     return obstacles;
   }

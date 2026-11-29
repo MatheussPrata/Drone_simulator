@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:drone_simulator/widgets/virtual_joystick.dart';
 import 'package:drone_simulator/widgets/telemetry_hud.dart';
-import 'package:drone_simulator/widgets/map_canvas.dart';
+import 'package:drone_simulator/widgets/mini_map_widget.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
 
 void main() {
@@ -224,11 +224,11 @@ void main() {
           home: Scaffold(
             body: Stack(
               children: [
-                // 1. Camada de Fundo: Mapa 2D Canvas
+                // 1. Camada de Fundo: Mapa ativo em modo vetorial offline
                 Positioned.fill(
-                  child: MapCanvas(
+                  child: MiniMapWidget(
                     controller: controller,
-                    followDrone: true,
+                    offlineVectorMode: true,
                   ),
                 ),
 
@@ -274,7 +274,7 @@ void main() {
 
       // Critério de aceite: compilação isolada e renderização sem warnings nem erros
       expect(tester.takeException(), isNull);
-      expect(find.byType(MapCanvas), findsOneWidget);
+      expect(find.byType(MiniMapWidget), findsOneWidget);
       expect(find.byType(TelemetryHud), findsOneWidget);
       expect(find.byType(VirtualJoystick), findsNWidgets(2));
       expect(leftStick, equals(Offset.zero));

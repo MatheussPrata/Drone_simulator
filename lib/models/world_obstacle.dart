@@ -15,6 +15,49 @@ enum ObstacleType {
   hangar,
 }
 
+/// Zona de água (lago, rio, represa ou costa) compartilhada entre física e 3D.
+class WaterZone {
+  final String id;
+  final double x;
+  final double y;
+  final double width;
+  final double depth;
+  final double radius;
+  final double surfaceZ;
+
+  const WaterZone({
+    required this.id,
+    required this.x,
+    required this.y,
+    this.width = 0.0,
+    this.depth = 0.0,
+    this.radius = 0.0,
+    this.surfaceZ = 0.09,
+  });
+
+  bool get isCircular => radius > 0.0;
+
+  bool containsPoint(double px, double py) {
+    if (isCircular) {
+      final dx = px - x;
+      final dy = py - y;
+      return (dx * dx + dy * dy) <= (radius * radius);
+    }
+    return (px - x).abs() <= width / 2.0 && (py - y).abs() <= depth / 2.0;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'x': double.parse(x.toStringAsFixed(2)),
+        'y': double.parse(y.toStringAsFixed(2)),
+        'width': double.parse(width.toStringAsFixed(2)),
+        'depth': double.parse(depth.toStringAsFixed(2)),
+        'radius': double.parse(radius.toStringAsFixed(2)),
+        'surfaceZ': double.parse(surfaceZ.toStringAsFixed(2)),
+        'level': double.parse(surfaceZ.toStringAsFixed(2)),
+      };
+}
+
 /// Obstáculo sólido posicionado em metros relativos ao Home (0,0).
 ///
 /// [x] cresce a leste e [y] cresce ao norte (mesma convenção do
@@ -42,6 +85,21 @@ class WorldObstacle {
   /// Raio de colisão para obstáculos cilíndricos. Zero = caixa.
   final double radius;
 
+  /// Indica se o obstáculo possui movimento de patrulha/tráfego.
+  final bool isMoving;
+
+  /// Amplitude do deslocamento senoidal em X (metros).
+  final double patrolAmpX;
+
+  /// Amplitude do deslocamento cossenoidal em Y (metros).
+  final double patrolAmpY;
+
+  /// Velocidade angular do ciclo de patrulha (rad/s).
+  final double patrolSpeed;
+
+  /// Fase inicial do ciclo de patrulha (rad).
+  final double patrolPhase;
+
   const WorldObstacle({
     required this.id,
     required this.type,
@@ -51,7 +109,36 @@ class WorldObstacle {
     this.depth = 0.0,
     required this.height,
     this.radius = 0.0,
+    this.isMoving = false,
+    this.patrolAmpX = 0.0,
+    this.patrolAmpY = 0.0,
+    this.patrolSpeed = 1.0,
+    this.patrolPhase = 0.0,
   });
+
+  /// Retorna o obstáculo na posição interpolada no instante [timeSec].
+  WorldObstacle atTime(double timeSec) {
+    if (!isMoving && patrolAmpX == 0.0 && patrolAmpY == 0.0) {
+      return this;
+    }
+    final nx = x + sin(timeSec * patrolSpeed + patrolPhase) * patrolAmpX;
+    final ny = y + cos(timeSec * patrolSpeed + patrolPhase) * patrolAmpY;
+    return WorldObstacle(
+      id: id,
+      type: type,
+      x: nx,
+      y: ny,
+      width: width,
+      depth: depth,
+      height: height,
+      radius: radius,
+      isMoving: isMoving,
+      patrolAmpX: patrolAmpX,
+      patrolAmpY: patrolAmpY,
+      patrolSpeed: patrolSpeed,
+      patrolPhase: patrolPhase,
+    );
+  }
 
   bool get isCylindrical => radius > 0.0;
 
@@ -134,5 +221,10 @@ class WorldObstacle {
         'depth': double.parse(depth.toStringAsFixed(2)),
         'height': double.parse(height.toStringAsFixed(2)),
         'radius': double.parse(radius.toStringAsFixed(2)),
+        'isMoving': isMoving,
+        'patrolAmpX': double.parse(patrolAmpX.toStringAsFixed(2)),
+        'patrolAmpY': double.parse(patrolAmpY.toStringAsFixed(2)),
+        'patrolSpeed': double.parse(patrolSpeed.toStringAsFixed(3)),
+        'patrolPhase': double.parse(patrolPhase.toStringAsFixed(3)),
       };
 }

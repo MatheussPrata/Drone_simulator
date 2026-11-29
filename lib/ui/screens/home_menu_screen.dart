@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:drone_simulator/main.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/models/flight_map.dart';
@@ -29,6 +30,8 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
   String? _selectedMissionId;
   AcroSettings _acroSettings = const AcroSettings();
   DroneTuning _droneTuning = const DroneTuning();
+  ControlSettings _controlSettings = const ControlSettings();
+  WeatherProfile _weatherProfile = const WeatherProfile();
   bool _audioEnabled = true;
   bool _hapticsEnabled = true;
   bool _ghostEnabled = true;
@@ -43,6 +46,9 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
     if (_records.hasSavedDroneTuning) {
       _droneTuning = _records.droneTuning;
     }
+    if (_records.hasSavedControlSettings) {
+      _controlSettings = _records.controlSettings;
+    }
     _selectedMissionId = AerialMission.forMap(_selectedMap).first.id;
     _records.loadAll().then((_) {
       if (mounted) {
@@ -52,6 +58,9 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
           }
           if (_records.hasSavedDroneTuning) {
             _droneTuning = _records.droneTuning;
+          }
+          if (_records.hasSavedControlSettings) {
+            _controlSettings = _records.controlSettings;
           }
         });
       }
@@ -96,6 +105,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
           initialCourseDirection: _selectedDirection,
           initialMissionId: _selectedMissionId,
           initialDroneTuning: _droneTuning,
+          initialWeatherProfile: _weatherProfile,
           initialAudioEnabled: _audioEnabled,
           initialHapticsEnabled: _hapticsEnabled,
           initialGhostEnabled: _ghostEnabled,
@@ -111,6 +121,9 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
         }
         if (_records.hasSavedDroneTuning) {
           _droneTuning = _records.droneTuning;
+        }
+        if (_records.hasSavedControlSettings) {
+          _controlSettings = _records.controlSettings;
         }
       });
     }
@@ -340,6 +353,533 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                               icon: const Icon(Icons.restore, size: 15),
                               label: const Text('Restaurar Padrão'),
                             ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _openControlsAndBackupSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          void applyControls(ControlSettings updated) {
+            setState(() => _controlSettings = updated);
+            setSheetState(() {});
+            _records.saveControlSettings(updated);
+          }
+
+          void applyWeather(WeatherProfile updated) {
+            setState(() => _weatherProfile = updated);
+            setSheetState(() {});
+          }
+
+          Future<void> exportBackup() async {
+            final json = _records.exportBackupJson();
+            await Clipboard.setData(ClipboardData(text: json));
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Backup JSON copiado para a área de transferência.',
+                ),
+                duration: Duration(seconds: 2),
+              ),
+            );
+          }
+
+          Future<void> openImportDialog() async {
+            final textController = TextEditingController();
+            final rawJson = await showDialog<String>(
+              context: ctx,
+              builder: (dialogCtx) => AlertDialog(
+                backgroundColor: const Color(0xFF141B24),
+                title: const Text(
+                  'Importar Backup JSON',
+                  style: TextStyle(color: Colors.cyanAccent, fontSize: 15),
+                ),
+                content: SizedBox(
+                  width: 380,
+                  child: TextField(
+                    key: const Key('import_backup_textfield'),
+                    controller: textController,
+                    maxLines: 5,
+                    style: const TextStyle(color: Colors.white, fontSize: 11),
+                    decoration: const InputDecoration(
+                      hintText: 'Cole aqui o JSON exportado...',
+                      hintStyle: TextStyle(color: Colors.white38),
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(dialogCtx).pop(),
+                    child: const Text('Cancelar'),
+                  ),
+                  ElevatedButton(
+                    key: const Key('btn_confirm_import_backup'),
+                    onPressed: () =>
+                        Navigator.of(dialogCtx).pop(textController.text),
+                    child: const Text('Importar'),
+                  ),
+                ],
+              ),
+            );
+            textController.dispose();
+            if (rawJson == null || rawJson.trim().isEmpty) return;
+            try {
+              await _records.importBackupJson(rawJson);
+              if (mounted) {
+                setState(() {
+                  if (_records.hasSavedAcroSettings) {
+                    _acroSettings = _records.acroSettings;
+                  }
+                  if (_records.hasSavedDroneTuning) {
+                    _droneTuning = _records.droneTuning;
+                  }
+                  if (_records.hasSavedControlSettings) {
+                    _controlSettings = _records.controlSettings;
+                  }
+                });
+                setSheetState(() {});
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Backup restaurado com sucesso!'),
+                    duration: Duration(seconds: 2),
+                  ),
+                );
+              }
+            } catch (e) {
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Falha ao importar backup: $e'),
+                    backgroundColor: Colors.redAccent,
+                  ),
+                );
+              }
+            }
+          }
+
+          return SafeArea(
+            child: Container(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(ctx).size.height - 28,
+              ),
+              margin: const EdgeInsets.all(14),
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: const Color(0xFF141B24).withOpacity(0.97),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: Colors.lightBlueAccent.withOpacity(0.6),
+                ),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Controles, Clima, Áudio & Backup',
+                        style: TextStyle(
+                          color: Colors.lightBlueAccent,
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      IconButton(
+                        key: const Key('controls_sheet_close_button'),
+                        onPressed: () => Navigator.of(ctx).pop(),
+                        icon: const Icon(Icons.close, color: Colors.white70),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'CLIMA & MODO REALISTA',
+                            style: TextStyle(
+                              color: Colors.lightBlueAccent,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.9,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (final preset in WeatherPreset.values)
+                                _presetChip(
+                                  key: Key('home_weather_${preset.name}'),
+                                  label: preset.labelPt,
+                                  selected: _weatherProfile.preset == preset,
+                                  onTap: () => applyWeather(
+                                    WeatherProfile.forPreset(
+                                      preset,
+                                      realisticFailuresEnabled: _weatherProfile
+                                          .realisticFailuresEnabled,
+                                      gpsLossEnabled:
+                                          _weatherProfile.gpsLossEnabled,
+                                      criticalBatteryRthEnabled: _weatherProfile
+                                          .criticalBatteryRthEnabled,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          SwitchListTile(
+                            key: const Key('home_realistic_failures_switch'),
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              'Modo Realista (Falhas Ativas)',
+                              style:
+                                  TextStyle(color: Colors.white, fontSize: 12),
+                            ),
+                            value: _weatherProfile.realisticFailuresEnabled,
+                            activeColor: Colors.orangeAccent,
+                            onChanged: (v) => applyWeather(
+                              _weatherProfile
+                                  .copyWith(realisticFailuresEnabled: v),
+                            ),
+                          ),
+                          if (_weatherProfile.realisticFailuresEnabled) ...[
+                            SwitchListTile(
+                              key: const Key('home_gps_loss_switch'),
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text(
+                                'Perda de GPS (Voo Manual)',
+                                style: TextStyle(
+                                    color: Colors.white70, fontSize: 11.5),
+                              ),
+                              value: _weatherProfile.gpsLossEnabled,
+                              activeColor: Colors.amberAccent,
+                              onChanged: (v) => applyWeather(
+                                _weatherProfile.copyWith(gpsLossEnabled: v),
+                              ),
+                            ),
+                            SwitchListTile(
+                              key: const Key('home_critical_battery_rth_switch'),
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text(
+                                'Bateria Crítica → RTH Automático',
+                                style: TextStyle(
+                                    color: Colors.white70, fontSize: 11.5),
+                              ),
+                              value: _weatherProfile.criticalBatteryRthEnabled,
+                              activeColor: Colors.redAccent,
+                              onChanged: (v) => applyWeather(
+                                _weatherProfile
+                                    .copyWith(criticalBatteryRthEnabled: v),
+                              ),
+                            ),
+                          ],
+                          const Divider(color: Colors.white12, height: 18),
+                          const Text(
+                            'CONTROLES AVANÇADOS',
+                            style: TextStyle(
+                              color: Colors.cyanAccent,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.9,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (final mode in StickMode.values)
+                                _presetChip(
+                                  key: Key('home_stick_${mode.name}'),
+                                  label: mode.labelPt,
+                                  selected: _controlSettings.stickMode == mode,
+                                  onTap: () => applyControls(
+                                    _controlSettings.copyWith(stickMode: mode),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            _controlSettings.stickMode.descriptionPt,
+                            style: const TextStyle(
+                              color: Colors.white54,
+                              fontSize: 10.5,
+                            ),
+                          ),
+                          _sliderRow(
+                            sliderKey: const Key('home_stick_size_slider'),
+                            label: 'Tamanho Stick',
+                            valueText:
+                                '${(_controlSettings.joystickSizeScale * 100).round()}%',
+                            value: _controlSettings.joystickSizeScale,
+                            min: ControlSettings.minJoystickSizeScale,
+                            max: ControlSettings.maxJoystickSizeScale,
+                            onChanged: (v) => applyControls(
+                              _controlSettings.copyWith(joystickSizeScale: v),
+                            ),
+                          ),
+                          _sliderRow(
+                            sliderKey: const Key('home_stick_opacity_slider'),
+                            label: 'Opacidade Stick',
+                            valueText:
+                                '${(_controlSettings.joystickOpacity * 100).round()}%',
+                            value: _controlSettings.joystickOpacity,
+                            min: ControlSettings.minJoystickOpacity,
+                            max: ControlSettings.maxJoystickOpacity,
+                            onChanged: (v) => applyControls(
+                              _controlSettings.copyWith(joystickOpacity: v),
+                            ),
+                          ),
+                          _sliderRow(
+                            sliderKey: const Key('home_stick_deadzone_slider'),
+                            label: 'Deadzone',
+                            valueText:
+                                '${(_controlSettings.deadzone * 100).round()}%',
+                            value: _controlSettings.deadzone,
+                            min: ControlSettings.minDeadzone,
+                            max: ControlSettings.maxDeadzone,
+                            onChanged: (v) => applyControls(
+                              _controlSettings.copyWith(deadzone: v),
+                            ),
+                          ),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              FilterChip(
+                                label: const Text('Inv. Throttle',
+                                    style: TextStyle(fontSize: 10.5)),
+                                selected: _controlSettings.invertThrottle,
+                                onSelected: (v) => applyControls(
+                                  _controlSettings.copyWith(invertThrottle: v),
+                                ),
+                              ),
+                              FilterChip(
+                                label: const Text('Inv. Yaw',
+                                    style: TextStyle(fontSize: 10.5)),
+                                selected: _controlSettings.invertYaw,
+                                onSelected: (v) => applyControls(
+                                  _controlSettings.copyWith(invertYaw: v),
+                                ),
+                              ),
+                              FilterChip(
+                                label: const Text('Inv. Pitch',
+                                    style: TextStyle(fontSize: 10.5)),
+                                selected: _controlSettings.invertPitch,
+                                onSelected: (v) => applyControls(
+                                  _controlSettings.copyWith(invertPitch: v),
+                                ),
+                              ),
+                              FilterChip(
+                                label: const Text('Inv. Roll',
+                                    style: TextStyle(fontSize: 10.5)),
+                                selected: _controlSettings.invertRoll,
+                                onSelected: (v) => applyControls(
+                                  _controlSettings.copyWith(invertRoll: v),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              OutlinedButton.icon(
+                                key: const Key('btn_reset_gamepad_calibration'),
+                                onPressed: () => applyControls(
+                                  _controlSettings.copyWith(
+                                    gamepadCalibrationOffsets: const {},
+                                  ),
+                                ),
+                                icon: const Icon(Icons.center_focus_strong,
+                                    size: 14),
+                                label: const Text(
+                                  'Zerar Calibração Gamepad',
+                                  style: TextStyle(fontSize: 11),
+                                ),
+                              ),
+                              OutlinedButton.icon(
+                                key: const Key('btn_reset_gamepad_overrides'),
+                                onPressed: () => applyControls(
+                                  _controlSettings.copyWith(
+                                    gamepadButtonOverrides: const {},
+                                  ),
+                                ),
+                                icon: const Icon(Icons.sports_esports, size: 14),
+                                label: const Text(
+                                  'Restaurar Botões Gamepad',
+                                  style: TextStyle(fontSize: 11),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const Divider(color: Colors.white12, height: 18),
+                          const Text(
+                            'MIXER DE ÁUDIO & VISUAL FPV',
+                            style: TextStyle(
+                              color: Colors.amberAccent,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.9,
+                            ),
+                          ),
+                          _sliderRow(
+                            sliderKey: const Key('home_audio_motors_slider'),
+                            label: 'Motores',
+                            valueText:
+                                '${(_controlSettings.audioMixer.motorsVolume * 100).round()}%',
+                            value: _controlSettings.audioMixer.motorsVolume,
+                            min: 0.0,
+                            max: 1.0,
+                            onChanged: (v) => applyControls(
+                              _controlSettings.copyWith(
+                                audioMixer: _controlSettings.audioMixer
+                                    .copyWith(motorsVolume: v),
+                              ),
+                            ),
+                          ),
+                          _sliderRow(
+                            sliderKey: const Key('home_audio_effects_slider'),
+                            label: 'Efeitos/HUD',
+                            valueText:
+                                '${(_controlSettings.audioMixer.effectsVolume * 100).round()}%',
+                            value: _controlSettings.audioMixer.effectsVolume,
+                            min: 0.0,
+                            max: 1.0,
+                            onChanged: (v) => applyControls(
+                              _controlSettings.copyWith(
+                                audioMixer: _controlSettings.audioMixer
+                                    .copyWith(effectsVolume: v),
+                              ),
+                            ),
+                          ),
+                          _sliderRow(
+                            sliderKey: const Key('home_audio_ambient_slider'),
+                            label: 'Ambiente',
+                            valueText:
+                                '${(_controlSettings.audioMixer.ambientVolume * 100).round()}%',
+                            value: _controlSettings.audioMixer.ambientVolume,
+                            min: 0.0,
+                            max: 1.0,
+                            onChanged: (v) => applyControls(
+                              _controlSettings.copyWith(
+                                audioMixer: _controlSettings.audioMixer
+                                    .copyWith(ambientVolume: v),
+                              ),
+                            ),
+                          ),
+                          SwitchListTile(
+                            key: const Key('home_fpv_lens_switch'),
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              'Lente FPV (Vinheta & Interferência)',
+                              style:
+                                  TextStyle(color: Colors.white, fontSize: 12),
+                            ),
+                            value:
+                                _controlSettings.visualEffects.fpvLensEffect,
+                            activeColor: Colors.cyanAccent,
+                            onChanged: (v) => applyControls(
+                              _controlSettings.copyWith(
+                                visualEffects: _controlSettings.visualEffects
+                                    .copyWith(fpvLensEffect: v),
+                              ),
+                            ),
+                          ),
+                          SwitchListTile(
+                            key: const Key('home_trails_switch'),
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              'Rastro de Hélices / Voo',
+                              style:
+                                  TextStyle(color: Colors.white, fontSize: 12),
+                            ),
+                            value:
+                                _controlSettings.visualEffects.trailsEnabled,
+                            activeColor: Colors.cyanAccent,
+                            onChanged: (v) => applyControls(
+                              _controlSettings.copyWith(
+                                visualEffects: _controlSettings.visualEffects
+                                    .copyWith(trailsEnabled: v),
+                              ),
+                            ),
+                          ),
+                          const Divider(color: Colors.white12, height: 18),
+                          const Text(
+                            'BACKUP (EXPORTAR / IMPORTAR JSON)',
+                            style: TextStyle(
+                              color: Colors.greenAccent,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.9,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              ElevatedButton.icon(
+                                key: const Key('btn_export_backup'),
+                                onPressed: exportBackup,
+                                icon: const Icon(Icons.copy_all_rounded,
+                                    size: 15),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor:
+                                      Colors.greenAccent.withOpacity(0.2),
+                                  foregroundColor: Colors.greenAccent,
+                                ),
+                                label: const Text(
+                                  'Exportar JSON',
+                                  style: TextStyle(fontSize: 11.5),
+                                ),
+                              ),
+                              OutlinedButton.icon(
+                                key: const Key('btn_import_backup'),
+                                onPressed: openImportDialog,
+                                icon: const Icon(Icons.file_upload_outlined,
+                                    size: 15),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: Colors.cyanAccent,
+                                  side: const BorderSide(
+                                    color: Colors.cyanAccent,
+                                  ),
+                                ),
+                                label: const Text(
+                                  'Importar JSON',
+                                  style: TextStyle(fontSize: 11.5),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -750,6 +1290,27 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                 ),
                 const SizedBox(width: 6),
                 OutlinedButton.icon(
+                  key: const Key('btn_home_controls_sheet'),
+                  onPressed: _openControlsAndBackupSheet,
+                  icon: const Icon(Icons.sports_esports_outlined,
+                      size: 15, color: Colors.lightBlueAccent),
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(
+                        color: Colors.lightBlueAccent.withOpacity(0.55)),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  ),
+                  label: const Text(
+                    'Controles',
+                    style: TextStyle(
+                      color: Colors.lightBlueAccent,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                OutlinedButton.icon(
                   key: const Key('btn_home_acro_config'),
                   onPressed: _openAcroSheet,
                   icon: const Icon(Icons.tune, size: 15, color: Colors.amberAccent),
@@ -860,6 +1421,13 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
         subtitle: 'Rotas autônomas, inspeção, pouso em telhado e patrulha NFZ.',
         icon: Icons.assignment_turned_in,
         color: Colors.tealAccent,
+      ),
+      (
+        mode: SimulatorMode.training,
+        title: 'Escola de Voo',
+        subtitle: '5 exercícios guiados: Hover, Curva, Portal, Flip Acro e Telhado.',
+        icon: Icons.school_rounded,
+        color: Colors.lightBlueAccent,
       ),
     ];
 
@@ -1197,6 +1765,9 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
       case SimulatorMode.missions:
         final totalMissions = AerialMission.forMap(map).length;
         recordText = '${rec.completedMissions.length}/$totalMissions missões';
+        break;
+      case SimulatorMode.training:
+        recordText = 'Escola de voo';
         break;
       case SimulatorMode.freeFlight:
         recordText = 'Raio ${map.radiusMeters.round()}m';

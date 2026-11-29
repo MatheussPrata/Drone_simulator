@@ -280,8 +280,6 @@ class FlightMap {
     );
   }();
 
-  static const List<FlightMap> all = []; // will be filled via getter
-
   static List<FlightMap> get availableMaps => [dronePark, aeroclube, fpvArena];
 
   /// Lista dos 3 cenários temáticos de decolagem (sem nomes de cidades reais).

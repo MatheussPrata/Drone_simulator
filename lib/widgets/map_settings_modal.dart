@@ -170,6 +170,7 @@ class MapSettingsModal extends StatelessWidget {
                       _modeChip('Time Attack', SimulatorMode.timeAttack),
                       _modeChip('Freestyle Acro', SimulatorMode.freestyle),
                       _modeChip('Missões', SimulatorMode.missions),
+                      _modeChip('Escola de Voo', SimulatorMode.training),
                     ],
                   ),
                   if (controller.isRaceMode) ...[
@@ -528,12 +529,278 @@ class MapSettingsModal extends StatelessWidget {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 14),
+
+                  // ── Seção 6: Clima & Modo Realista ──
+                  const Text(
+                    'CLIMA & MODO REALISTA',
+                    style: TextStyle(
+                      color: Colors.lightBlueAccent,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 1.0,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final preset in WeatherPreset.values)
+                        ChoiceChip(
+                          key: Key('modal_weather_${preset.name}'),
+                          label: Text(
+                            preset.labelPt,
+                            style: const TextStyle(fontSize: 10.5),
+                          ),
+                          selected: controller.weatherProfile.preset == preset,
+                          selectedColor:
+                              Colors.lightBlueAccent.withOpacity(0.26),
+                          onSelected: (_) => controller.setWeatherProfile(
+                            WeatherProfile.forPreset(
+                              preset,
+                              realisticFailuresEnabled: controller
+                                  .weatherProfile.realisticFailuresEnabled,
+                              gpsLossEnabled:
+                                  controller.weatherProfile.gpsLossEnabled,
+                              criticalBatteryRthEnabled: controller
+                                  .weatherProfile.criticalBatteryRthEnabled,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  SwitchListTile(
+                    key: const Key('modal_realistic_failures_switch'),
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      'Modo Realista (Falhas Ativas)',
+                      style: TextStyle(color: Colors.white, fontSize: 12),
+                    ),
+                    value: controller.weatherProfile.realisticFailuresEnabled,
+                    activeColor: Colors.orangeAccent,
+                    onChanged: (v) => controller.setWeatherProfile(
+                      controller.weatherProfile
+                          .copyWith(realisticFailuresEnabled: v),
+                    ),
+                  ),
+                  if (controller.weatherProfile.realisticFailuresEnabled) ...[
+                    SwitchListTile(
+                      key: const Key('modal_gps_loss_switch'),
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Perda de GPS (Voo Manual)',
+                        style: TextStyle(color: Colors.white70, fontSize: 11.5),
+                      ),
+                      value: controller.weatherProfile.gpsLossEnabled,
+                      activeColor: Colors.amberAccent,
+                      onChanged: (v) => controller.setWeatherProfile(
+                        controller.weatherProfile.copyWith(gpsLossEnabled: v),
+                      ),
+                    ),
+                    SwitchListTile(
+                      key: const Key('modal_critical_battery_rth_switch'),
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Bateria Crítica → RTH Automático',
+                        style: TextStyle(color: Colors.white70, fontSize: 11.5),
+                      ),
+                      value:
+                          controller.weatherProfile.criticalBatteryRthEnabled,
+                      activeColor: Colors.redAccent,
+                      onChanged: (v) => controller.setWeatherProfile(
+                        controller.weatherProfile
+                            .copyWith(criticalBatteryRthEnabled: v),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+
+                  // ── Seção 7: Controles, Mixer de Áudio & Efeitos Visuais ──
+                  const Text(
+                    'CONTROLES, ÁUDIO & VISUAL FPV',
+                    style: TextStyle(
+                      color: Colors.cyanAccent,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 1.0,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final mode in StickMode.values)
+                        ChoiceChip(
+                          key: Key('modal_stick_${mode.name}'),
+                          label: Text(
+                            mode.labelPt,
+                            style: const TextStyle(fontSize: 10.5),
+                          ),
+                          selected:
+                              controller.controlSettings.stickMode == mode,
+                          selectedColor: Colors.cyanAccent.withOpacity(0.25),
+                          onSelected: (_) => controller.updateControlSettings(
+                            controller.controlSettings
+                                .copyWith(stickMode: mode),
+                          ),
+                        ),
+                    ],
+                  ),
+                  _compactSlider(
+                    key: const Key('modal_stick_size_slider'),
+                    label:
+                        'Tamanho: ${(controller.controlSettings.joystickSizeScale * 100).round()}%',
+                    value: controller.controlSettings.joystickSizeScale,
+                    min: ControlSettings.minJoystickSizeScale,
+                    max: ControlSettings.maxJoystickSizeScale,
+                    onChanged: (v) => controller.updateControlSettings(
+                      controller.controlSettings
+                          .copyWith(joystickSizeScale: v),
+                    ),
+                  ),
+                  _compactSlider(
+                    key: const Key('modal_stick_opacity_slider'),
+                    label:
+                        'Opacidade: ${(controller.controlSettings.joystickOpacity * 100).round()}%',
+                    value: controller.controlSettings.joystickOpacity,
+                    min: ControlSettings.minJoystickOpacity,
+                    max: ControlSettings.maxJoystickOpacity,
+                    onChanged: (v) => controller.updateControlSettings(
+                      controller.controlSettings.copyWith(joystickOpacity: v),
+                    ),
+                  ),
+                  _compactSlider(
+                    key: const Key('modal_stick_deadzone_slider'),
+                    label:
+                        'Deadzone: ${(controller.controlSettings.deadzone * 100).round()}%',
+                    value: controller.controlSettings.deadzone,
+                    min: ControlSettings.minDeadzone,
+                    max: ControlSettings.maxDeadzone,
+                    onChanged: (v) => controller.updateControlSettings(
+                      controller.controlSettings.copyWith(deadzone: v),
+                    ),
+                  ),
+                  _compactSlider(
+                    key: const Key('modal_audio_motors_slider'),
+                    label:
+                        'Motores: ${(controller.controlSettings.audioMixer.motorsVolume * 100).round()}%',
+                    value: controller.controlSettings.audioMixer.motorsVolume,
+                    min: 0.0,
+                    max: 1.0,
+                    onChanged: (v) => controller.updateControlSettings(
+                      controller.controlSettings.copyWith(
+                        audioMixer: controller.controlSettings.audioMixer
+                            .copyWith(motorsVolume: v),
+                      ),
+                    ),
+                  ),
+                  _compactSlider(
+                    key: const Key('modal_audio_effects_slider'),
+                    label:
+                        'Efeitos: ${(controller.controlSettings.audioMixer.effectsVolume * 100).round()}%',
+                    value: controller.controlSettings.audioMixer.effectsVolume,
+                    min: 0.0,
+                    max: 1.0,
+                    onChanged: (v) => controller.updateControlSettings(
+                      controller.controlSettings.copyWith(
+                        audioMixer: controller.controlSettings.audioMixer
+                            .copyWith(effectsVolume: v),
+                      ),
+                    ),
+                  ),
+                  _compactSlider(
+                    key: const Key('modal_audio_ambient_slider'),
+                    label:
+                        'Ambiente: ${(controller.controlSettings.audioMixer.ambientVolume * 100).round()}%',
+                    value: controller.controlSettings.audioMixer.ambientVolume,
+                    min: 0.0,
+                    max: 1.0,
+                    onChanged: (v) => controller.updateControlSettings(
+                      controller.controlSettings.copyWith(
+                        audioMixer: controller.controlSettings.audioMixer
+                            .copyWith(ambientVolume: v),
+                      ),
+                    ),
+                  ),
+                  SwitchListTile(
+                    key: const Key('modal_fpv_lens_switch'),
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      'Lente FPV (Vinheta & Interferência)',
+                      style: TextStyle(color: Colors.white, fontSize: 12),
+                    ),
+                    value:
+                        controller.controlSettings.visualEffects.fpvLensEffect,
+                    activeColor: Colors.cyanAccent,
+                    onChanged: (v) => controller.updateControlSettings(
+                      controller.controlSettings.copyWith(
+                        visualEffects: controller.controlSettings.visualEffects
+                            .copyWith(fpvLensEffect: v),
+                      ),
+                    ),
+                  ),
+                  SwitchListTile(
+                    key: const Key('modal_trails_switch'),
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      'Rastro de Hélices / Voo',
+                      style: TextStyle(color: Colors.white, fontSize: 12),
+                    ),
+                    value:
+                        controller.controlSettings.visualEffects.trailsEnabled,
+                    activeColor: Colors.cyanAccent,
+                    onChanged: (v) => controller.updateControlSettings(
+                      controller.controlSettings.copyWith(
+                        visualEffects: controller.controlSettings.visualEffects
+                            .copyWith(trailsEnabled: v),
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
           ),
         );
       },
+    );
+  }
+
+  Widget _compactSlider({
+    Key? key,
+    required String label,
+    required double value,
+    required double min,
+    required double max,
+    required ValueChanged<double> onChanged,
+  }) {
+    return Row(
+      children: [
+        SizedBox(
+          width: 126,
+          child: Text(
+            label,
+            style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        Expanded(
+          child: Slider(
+            key: key,
+            value: value.clamp(min, max),
+            min: min,
+            max: max,
+            activeColor: Colors.cyanAccent,
+            onChanged: onChanged,
+          ),
+        ),
+      ],
     );
   }
 

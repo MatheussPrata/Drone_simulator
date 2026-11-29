@@ -1,17 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:drone_simulator/models/control_settings.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/models/flight_map.dart';
 import 'package:drone_simulator/services/gamepad_service.dart';
 import 'package:drone_simulator/services/records_repository.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
 import 'package:drone_simulator/ui/screens/home_menu_screen.dart';
+import 'package:drone_simulator/widgets/fpv_lens_overlay.dart';
 import 'package:drone_simulator/widgets/fpv_osd_overlay.dart';
 import 'package:drone_simulator/widgets/game_hud_overlay.dart';
 import 'package:drone_simulator/widgets/gimbal_slider.dart';
+import 'package:drone_simulator/widgets/map_settings_modal.dart';
 import 'package:drone_simulator/widgets/mini_map_widget.dart';
 import 'package:drone_simulator/widgets/minimap_pip.dart';
+import 'package:drone_simulator/widgets/pause_menu_overlay.dart';
 import 'package:drone_simulator/widgets/telemetry_hud.dart';
+import 'package:drone_simulator/widgets/training_overlay.dart';
 import 'package:drone_simulator/widgets/virtual_joystick.dart';
 import 'package:drone_simulator/widgets/world_3d_view.dart';
 
@@ -67,6 +72,7 @@ class FlightSimulatorScreen extends StatefulWidget {
   final String? initialMissionId;
   final bool initialMissionAutopilot;
   final DroneTuning? initialDroneTuning;
+  final WeatherProfile? initialWeatherProfile;
   final bool initialAudioEnabled;
   final bool initialHapticsEnabled;
   final bool initialGhostEnabled;
@@ -85,6 +91,7 @@ class FlightSimulatorScreen extends StatefulWidget {
     this.initialMissionId,
     this.initialMissionAutopilot = false,
     this.initialDroneTuning,
+    this.initialWeatherProfile,
     this.initialAudioEnabled = true,
     this.initialHapticsEnabled = true,
     this.initialGhostEnabled = true,
@@ -95,12 +102,20 @@ class FlightSimulatorScreen extends StatefulWidget {
   State<FlightSimulatorScreen> createState() => _FlightSimulatorScreenState();
 }
 
-class _FlightSimulatorScreenState extends State<FlightSimulatorScreen> {
+class _FlightSimulatorScreenState extends State<FlightSimulatorScreen>
+    with WidgetsBindingObserver {
   late final SimulatorController _controller;
   late final GamepadInputBridge _gamepad;
+  final GlobalKey _world3dKey = GlobalKey();
   bool _lastIsMapPrimaryView = false;
   bool _lastFloatingJoysticks = false;
   bool _lastFreeThrottleActive = false;
+  bool _lastIsPaused = false;
+  bool _lastIsTrainingMode = false;
+  ControlSettings _lastControlSettings = const ControlSettings();
+  bool _isAppBackgrounded = false;
+  Offset _leftStickOffset = Offset.zero;
+  Offset _rightStickOffset = Offset.zero;
 
   bool get _isFpvMain => !_controller.isMapPrimaryView;
 
@@ -111,13 +126,20 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _controller = SimulatorController(records: widget.recordsRepository);
-    _gamepad = GamepadInputBridge(controller: _controller)..attach();
+    _gamepad = GamepadInputBridge(
+      controller: _controller,
+      controlSettings: _controller.controlSettings,
+    )..attach();
     if (widget.initialAcroSettings != null) {
       _controller.setAcroSettings(widget.initialAcroSettings!, persist: false);
     }
     if (widget.initialDroneTuning != null) {
       _controller.setDroneTuning(widget.initialDroneTuning!, persist: false);
+    }
+    if (widget.initialWeatherProfile != null) {
+      _controller.setWeatherProfile(widget.initialWeatherProfile!);
     }
     _controller.setAudioEnabled(widget.initialAudioEnabled);
     _controller.setHapticsEnabled(widget.initialHapticsEnabled);
@@ -147,8 +169,34 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen> {
     _lastIsMapPrimaryView = _controller.isMapPrimaryView;
     _lastFloatingJoysticks = _controller.acroSettings.floatingJoysticks;
     _lastFreeThrottleActive = _computeFreeThrottleActive;
+    _lastIsPaused = _controller.isPaused;
+    _lastIsTrainingMode = _controller.isTrainingMode;
+    _lastControlSettings = _controller.controlSettings;
     _controller.start();
     _controller.addListener(_onControllerTick);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!mounted) return;
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      if (!_isAppBackgrounded) {
+        setState(() {
+          _isAppBackgrounded = true;
+        });
+      }
+      if (_controller.isArmed && !_controller.isPaused) {
+        _controller.pause();
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      if (_isAppBackgrounded) {
+        setState(() {
+          _isAppBackgrounded = false;
+        });
+      }
+    }
   }
 
   void _openHomeMenu() {
@@ -163,23 +211,69 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen> {
     }
   }
 
+  void _applyVirtualStickInputs() {
+    final cs = _controller.controlSettings;
+    final mapped = mapStickAxes(
+      mode: cs.stickMode,
+      leftX: _leftStickOffset.dx,
+      leftY: -_leftStickOffset.dy,
+      rightX: _rightStickOffset.dx,
+      rightY: -_rightStickOffset.dy,
+      invertThrottle: cs.invertThrottle,
+      invertYaw: cs.invertYaw,
+      invertPitch: cs.invertPitch,
+      invertRoll: cs.invertRoll,
+    );
+    _controller.setManualInput(
+      throttle: mapped.throttle,
+      yaw: mapped.yaw,
+      pitch: mapped.pitch,
+      roll: mapped.roll,
+    );
+  }
+
+  KeyEventResult _handleKeyEvent(KeyEvent event) {
+    if (event is KeyDownEvent &&
+        (event.logicalKey == LogicalKeyboardKey.escape ||
+            event.logicalKey == LogicalKeyboardKey.keyP)) {
+      _controller.togglePause();
+      return KeyEventResult.handled;
+    }
+    return _gamepad.handleKeyEvent(event);
+  }
+
   void _onControllerTick() {
     if (!mounted) return;
     final currentMapPrimary = _controller.isMapPrimaryView;
     final currentFloating = _controller.acroSettings.floatingJoysticks;
     final currentFreeThrottle = _computeFreeThrottleActive;
+    final currentPaused = _controller.isPaused;
+    final currentTraining = _controller.isTrainingMode;
+    final currentControlSettings = _controller.controlSettings;
+
+    if (currentControlSettings != _lastControlSettings) {
+      _gamepad.updateControlSettings(currentControlSettings);
+    }
+
     if (currentMapPrimary != _lastIsMapPrimaryView ||
         currentFloating != _lastFloatingJoysticks ||
-        currentFreeThrottle != _lastFreeThrottleActive) {
+        currentFreeThrottle != _lastFreeThrottleActive ||
+        currentPaused != _lastIsPaused ||
+        currentTraining != _lastIsTrainingMode ||
+        currentControlSettings != _lastControlSettings) {
       _lastIsMapPrimaryView = currentMapPrimary;
       _lastFloatingJoysticks = currentFloating;
       _lastFreeThrottleActive = currentFreeThrottle;
+      _lastIsPaused = currentPaused;
+      _lastIsTrainingMode = currentTraining;
+      _lastControlSettings = currentControlSettings;
       setState(() {});
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _gamepad.detach();
     _controller.removeListener(_onControllerTick);
     _controller.dispose();
@@ -188,32 +282,54 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final cs = _lastControlSettings;
+    final (leftLabel, rightLabel, throttleOnLeft) = switch (cs.stickMode) {
+      StickMode.mode2 => ('THROTTLE / YAW', 'PITCH / ROLL', true),
+      StickMode.mode1 => ('PITCH / YAW', 'THROTTLE / ROLL', false),
+      StickMode.mode3 => ('PITCH / ROLL', 'THROTTLE / YAW', false),
+    };
+
     return Scaffold(
       backgroundColor: const Color(0xFF101418),
       body: Focus(
         autofocus: true,
-        onKeyEvent: (_, event) => _gamepad.handleKeyEvent(event),
+        onKeyEvent: (_, event) => _handleKeyEvent(event),
         child: Stack(
           fit: StackFit.expand,
           children: [
-            // ── Camada 1: Visão Principal (Cenário 3D Three.js com OSD estilo DJI ou Mapa Real) ──
+            // ── Camada 1: Visão Principal (World3dView mantido montado para preservar Web Audio) ──
             Positioned.fill(
-              child: _isFpvMain
-                  ? Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        World3dView(
-                          controller: _controller,
-                        ),
-                        FpvOsdOverlay(
-                          controller: _controller,
-                        ),
-                      ],
-                    )
-                  : MiniMapWidget(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Offstage(
+                    offstage: !_isFpvMain,
+                    child: World3dView(
+                      key: _world3dKey,
+                      controller: _controller,
+                      audioSuspended: _isAppBackgrounded || _lastIsPaused,
+                    ),
+                  ),
+                  if (_isFpvMain && cs.visualEffects.fpvLensEffect)
+                    AnimatedBuilder(
+                      animation: _controller,
+                      builder: (_, __) => FpvLensOverlay(
+                        enabled: true,
+                        interference: _controller.fpvInterference,
+                        phase: _controller.simulationTimeSec,
+                      ),
+                    ),
+                  if (_isFpvMain)
+                    FpvOsdOverlay(
+                      controller: _controller,
+                    ),
+                  if (!_isFpvMain)
+                    MiniMapWidget(
                       controller: _controller,
                       followDrone: true,
                     ),
+                ],
+              ),
             ),
 
             // ── Camada 2: Card PiP Arredondado no Canto Inferior Esquerdo (Alternável entre Mini-Mapa e FPV) ──
@@ -240,10 +356,14 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen> {
               top: 0,
               left: 0,
               right: 0,
-              child: TelemetryHud(
-                controller: _controller,
-                actionsPlacement: HudActionsPlacement.top,
-                onOpenHomeMenu: _openHomeMenu,
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _gamepad.connectedListenable,
+                builder: (_, connected, __) => TelemetryHud(
+                  controller: _controller,
+                  actionsPlacement: HudActionsPlacement.top,
+                  onOpenHomeMenu: _openHomeMenu,
+                  isGamepadConnected: connected,
+                ),
               ),
             ),
 
@@ -255,7 +375,27 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen> {
               ),
             ),
 
-            // ── Camada 5: Joystick Esquerdo Modo 2 (Throttle / Yaw) - Translúcido ──
+            // ── Camada 4.7: Overlay da Escola de Voo (Modo Treino) ──
+            if (_lastIsTrainingMode)
+              Positioned.fill(
+                child: AnimatedBuilder(
+                  animation: _controller,
+                  builder: (_, __) => TrainingOverlay(
+                    manager: _controller.trainingManager,
+                    onPrevious: () {
+                      final total = _controller.trainingManager.exercises.length;
+                      final prev =
+                          (_controller.trainingManager.currentIndex - 1 + total) %
+                              total;
+                      _controller.selectTrainingExercise(prev);
+                    },
+                    onNext: _controller.nextTrainingExercise,
+                    onReset: _controller.resetTraining,
+                  ),
+                ),
+              ),
+
+            // ── Camada 5: Joystick Esquerdo (dinâmico por StickMode + ControlSettings) ──
             Positioned(
               left: _lastFloatingJoysticks ? 12 : 28,
               bottom: _lastFloatingJoysticks ? 8 : 24,
@@ -263,24 +403,23 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen> {
                 top: false,
                 right: false,
                 child: VirtualJoystick(
-                  label: 'THROTTLE / YAW',
+                  label: leftLabel,
                   radius: 56,
                   stickRadius: 20,
-                  opacity: 0.70, // Translúcido sobre o vídeo da câmera sem obstruir
+                  sizeScale: cs.joystickSizeScale,
+                  opacity: cs.joystickOpacity,
+                  deadzone: cs.deadzone,
                   floating: _lastFloatingJoysticks,
-                  autoCenterY: !_lastFreeThrottleActive,
+                  autoCenterY: !(throttleOnLeft && _lastFreeThrottleActive),
                   onPositionChanged: (offset) {
-                    // Modo 2: para cima (-dy) = subir / aumentar altitude
-                    _controller.setManualInput(
-                      throttle: -offset.dy,
-                      yaw: offset.dx,
-                    );
+                    _leftStickOffset = offset;
+                    _applyVirtualStickInputs();
                   },
                 ),
               ),
             ),
 
-            // ── Camada 6: Joystick Direito Modo 2 (Pitch / Roll) - Translúcido ──
+            // ── Camada 6: Joystick Direito (dinâmico por StickMode + ControlSettings) ──
             Positioned(
               right: _lastFloatingJoysticks ? 12 : 28,
               bottom: _lastFloatingJoysticks ? 8 : 24,
@@ -288,21 +427,59 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen> {
                 top: false,
                 left: false,
                 child: VirtualJoystick(
-                  label: 'PITCH / ROLL',
+                  label: rightLabel,
                   radius: 56,
                   stickRadius: 20,
-                  opacity: 0.70, // Translúcido sobre o vídeo da câmera sem obstruir
+                  sizeScale: cs.joystickSizeScale,
+                  opacity: cs.joystickOpacity,
+                  deadzone: cs.deadzone,
                   floating: _lastFloatingJoysticks,
+                  autoCenterY: !(!throttleOnLeft && _lastFreeThrottleActive),
                   onPositionChanged: (offset) {
-                    // Modo 2: para frente (-dy) = avançar; para direita (+dx) = rolar direita
-                    _controller.setManualInput(
-                      pitch: -offset.dy,
-                      roll: offset.dx,
-                    );
+                    _rightStickOffset = offset;
+                    _applyVirtualStickInputs();
                   },
                 ),
               ),
             ),
+
+            // ── Camada 7: Menu de Pausa Modal ──
+            if (_lastIsPaused)
+              PauseMenuOverlay(
+                onResume: _controller.resume,
+                onOpenSettings: () => MapSettingsModal.show(context, _controller),
+                onRestart: () {
+                  _controller.resume();
+                  if (_controller.isRaceMode ||
+                      _controller.isFreestyle ||
+                      _controller.isMissionMode) {
+                    _controller.restartRace();
+                  } else {
+                    _controller.reset(preserveFlightMode: true);
+                  }
+                },
+                onExitToHome: () {
+                  _controller.resume();
+                  _openHomeMenu();
+                },
+                audioMixer: cs.audioMixer,
+                onAudioMixerChanged: (mixer) {
+                  _controller.updateControlSettings(
+                    _controller.controlSettings.copyWith(audioMixer: mixer),
+                  );
+                },
+                fpvLensEffect: cs.visualEffects.fpvLensEffect,
+                onFpvLensChanged: (enabled) {
+                  _controller.updateControlSettings(
+                    _controller.controlSettings.copyWith(
+                      visualEffects: _controller.controlSettings.visualEffects
+                          .copyWith(fpvLensEffect: enabled),
+                    ),
+                  );
+                },
+                weatherPreset: _controller.weatherProfile.preset,
+                onWeatherPresetChanged: _controller.setWeatherPreset,
+              ),
           ],
         ),
       ),

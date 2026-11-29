@@ -1,5 +1,9 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:drone_simulator/services/feedback_service.dart';
+import 'package:drone_simulator/simulation/race_manager.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
 import 'package:drone_simulator/simulation/world_generator.dart';
 
@@ -12,11 +16,21 @@ import 'package:drone_simulator/simulation/world_generator.dart';
 class World3dView extends StatefulWidget {
   final SimulatorController controller;
   final WebViewController? customWebViewController;
+  final bool audioSuspended;
+
+  @visibleForTesting
+  final bool initialLoadingOverride;
+
+  @visibleForTesting
+  final String? initialErrorMessageOverride;
 
   const World3dView({
     super.key,
     required this.controller,
     this.customWebViewController,
+    this.audioSuspended = false,
+    this.initialLoadingOverride = false,
+    this.initialErrorMessageOverride,
   });
 
   @override
@@ -26,30 +40,64 @@ class World3dView extends StatefulWidget {
 class _World3dViewState extends State<World3dView> {
   WebViewController? _webViewController;
   bool _isPageLoaded = false;
+  bool _hasLoadError = false;
+  String? _loadErrorMessage;
   bool _isSending = false;
   String? _loadedScenarioId;
   String? _lastRaceMapId;
   String? _lastRaceVariantKey;
   int _lastRaceGateIndex = -1;
   String? _lastRaceMode;
+  String? _lastRaceStatus;
+  int _lastRaceCountdownCeil = -1;
   bool _racePushed = false;
   String? _lastMissionId;
   int _lastMissionIndex = -1;
   bool _missionPushed = false;
   DroneTuning? _lastDroneTuning;
   TimeOfDayPreset? _lastLightingPreset;
+  WeatherProfile? _lastWeatherProfile;
+  AudioMixerSettings? _lastAudioMixer;
+  VisualEffectsSettings? _lastVisualEffects;
+  bool? _lastAudioSuspended;
+  int _movingObstaclesTickCounter = 0;
 
   @override
   void initState() {
     super.initState();
+    if (widget.initialErrorMessageOverride != null) {
+      _hasLoadError = true;
+      _loadErrorMessage = widget.initialErrorMessageOverride;
+    }
     _initWebViewController();
     widget.controller.addListener(_onControllerTick);
+  }
+
+  void _resetSyncGuards() {
+    _loadedScenarioId = null;
+    _lastRaceMapId = null;
+    _lastRaceVariantKey = null;
+    _lastRaceGateIndex = -1;
+    _lastRaceMode = null;
+    _lastRaceStatus = null;
+    _lastRaceCountdownCeil = -1;
+    _racePushed = false;
+    _lastMissionId = null;
+    _lastMissionIndex = -1;
+    _missionPushed = false;
+    _lastDroneTuning = null;
+    _lastLightingPreset = null;
+    _lastWeatherProfile = null;
+    _lastAudioMixer = null;
+    _lastVisualEffects = null;
+    _lastAudioSuspended = null;
+    _movingObstaclesTickCounter = 0;
   }
 
   void _initWebViewController() {
     if (widget.customWebViewController != null) {
       _webViewController = widget.customWebViewController;
-      _isPageLoaded = true;
+      _isPageLoaded = !widget.initialLoadingOverride && !_hasLoadError;
       _loadedScenarioId = widget.controller.activeMap.id;
       return;
     }
@@ -69,15 +117,22 @@ class _World3dViewState extends State<World3dView> {
             if (mounted) {
               setState(() {
                 _isPageLoaded = true;
+                _hasLoadError = false;
+                _loadErrorMessage = null;
               });
-              _pushObstacleLayout();
-              _pushLightingPreset();
-              _pushDroneAppearance();
+              _resetSyncGuards();
               _syncStateTo3d();
             }
           },
           onWebResourceError: (WebResourceError error) {
             debugPrint('Erro no World3dView: ${error.description}');
+            if (mounted) {
+              setState(() {
+                _isPageLoaded = false;
+                _hasLoadError = true;
+                _loadErrorMessage = error.description;
+              });
+            }
           },
         ),
       )
@@ -86,12 +141,40 @@ class _World3dViewState extends State<World3dView> {
     _webViewController = controller;
   }
 
+  void _reloadWorld3d() {
+    setState(() {
+      _hasLoadError = false;
+      _loadErrorMessage = null;
+      _isPageLoaded = false;
+    });
+    _resetSyncGuards();
+    if (_webViewController != null) {
+      _webViewController!
+          .loadFlutterAsset('assets/scene3d/index.html')
+          .catchError((Object error) {
+        debugPrint('Erro ao recarregar World3dView: $error');
+        if (mounted) {
+          setState(() {
+            _hasLoadError = true;
+            _loadErrorMessage = error.toString();
+          });
+        }
+      });
+    } else if (WebViewPlatform.instance != null) {
+      _initWebViewController();
+    }
+  }
+
   @override
   void didUpdateWidget(covariant World3dView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_onControllerTick);
       widget.controller.addListener(_onControllerTick);
+      _resetSyncGuards();
+    }
+    if (oldWidget.audioSuspended != widget.audioSuspended) {
+      _pushAudioSuspended();
     }
   }
 
@@ -113,14 +196,126 @@ class _World3dViewState extends State<World3dView> {
     });
   }
 
+  /// Envia clima dinâmico (chuva, neblina, vento) quando o perfil mudar.
+  void _pushWeatherState() {
+    if (_webViewController == null) return;
+    final weather = widget.controller.weatherProfile;
+    if (_lastWeatherProfile == weather) return;
+    _lastWeatherProfile = weather;
+
+    final payload =
+        '{"rainIntensity":${weather.rainIntensity.toStringAsFixed(2)},'
+        '"fogDensity":${weather.fogDensity.toStringAsFixed(2)},'
+        '"windSpeedMs":${weather.baseWindMs.toStringAsFixed(2)}}';
+    _webViewController!
+        .runJavaScript("window.setWeatherState('$payload');")
+        .catchError((Object error) {
+      debugPrint('Erro ao enviar clima ao WebView: $error');
+    });
+  }
+
+  /// Envia o mixer de 3 canais de áudio quando mudar.
+  void _pushAudioMixer() {
+    if (_webViewController == null) return;
+    final mixer = widget.controller.controlSettings.audioMixer;
+    if (_lastAudioMixer == mixer) return;
+    _lastAudioMixer = mixer;
+
+    final payload =
+        '{"motors":${mixer.motorsVolume.toStringAsFixed(2)},'
+        '"effects":${mixer.effectsVolume.toStringAsFixed(2)},'
+        '"ambient":${mixer.ambientVolume.toStringAsFixed(2)}}';
+    _webViewController!
+        .runJavaScript("window.setAudioMixer('$payload');")
+        .catchError((Object error) {
+      debugPrint('Erro ao enviar mixer de áudio ao WebView: $error');
+    });
+  }
+
+  /// Envia opções de efeitos visuais (rastros e partículas de vento).
+  void _pushVisualEffects() {
+    if (_webViewController == null) return;
+    final fx = widget.controller.controlSettings.visualEffects;
+    if (_lastVisualEffects == fx) return;
+    _lastVisualEffects = fx;
+
+    final payload =
+        '{"trailsEnabled":${fx.trailsEnabled},'
+        '"windParticlesEnabled":${fx.windParticlesEnabled}}';
+    _webViewController!
+        .runJavaScript("window.setVisualEffects('$payload');")
+        .catchError((Object error) {
+      debugPrint('Erro ao enviar efeitos visuais ao WebView: $error');
+    });
+  }
+
+  /// Suspende/retoma o AudioContext quando o app vai a segundo plano ou pausa.
+  void _pushAudioSuspended() {
+    if (!_isPageLoaded || _webViewController == null) return;
+    final suspended = widget.audioSuspended || widget.controller.isPaused;
+    if (_lastAudioSuspended == suspended) return;
+    _lastAudioSuspended = suspended;
+
+    _webViewController!
+        .runJavaScript('window.setAudioSuspended($suspended);')
+        .catchError((Object error) {
+      debugPrint('Erro ao suspender/retomar áudio no WebView: $error');
+    });
+  }
+
+  /// Atualiza posição dos obstáculos móveis (~20 Hz) para alinhar com a física Dart.
+  void _pushMovingObstacles() {
+    if (_webViewController == null) return;
+    _movingObstaclesTickCounter++;
+    if (_movingObstaclesTickCounter < 3) return;
+    _movingObstaclesTickCounter = 0;
+
+    final snapshot = widget.controller.movingObstaclesSnapshot;
+    if (snapshot.isEmpty) return;
+    final jsonStr = jsonEncode(snapshot).replaceAll("'", "\\'");
+    _webViewController!
+        .runJavaScript("window.updateMovingObstacles('$jsonStr');")
+        .catchError((_) {});
+  }
+
+  static String _soundKindToJs(SimSoundKind kind) {
+    switch (kind) {
+      case SimSoundKind.gate:
+        return 'gate';
+      case SimSoundKind.trick:
+        return 'trick';
+      case SimSoundKind.warning:
+        return 'warning';
+      case SimSoundKind.crash:
+        return 'crash';
+      case SimSoundKind.finish:
+        return 'finish';
+      case SimSoundKind.escArm:
+        return 'escArm';
+      case SimSoundKind.lowBattery:
+        return 'lowBattery';
+      case SimSoundKind.countdownTick:
+        return 'countdownTick';
+      case SimSoundKind.countdownGo:
+        return 'countdownGo';
+      case SimSoundKind.gateClean:
+        return 'gateClean';
+      case SimSoundKind.gateGraze:
+        return 'gateGraze';
+      case SimSoundKind.waterSplash:
+        return 'waterSplash';
+    }
+  }
+
   /// Drena os eventos sonoros pendentes e dispara no Web Audio API.
   void _pushSoundEvents() {
     if (_webViewController == null) return;
     final events = widget.controller.feedback.drainPendingSounds();
     for (final ev in events) {
       final val = ev.value.toStringAsFixed(2);
+      final jsKind = _soundKindToJs(ev.kind);
       _webViewController!
-          .runJavaScript("window.triggerSoundEffect('${ev.kind.name}', $val);")
+          .runJavaScript("window.triggerSoundEffect('$jsKind', $val);")
           .catchError((_) {});
     }
   }
@@ -142,10 +337,11 @@ class _World3dViewState extends State<World3dView> {
     });
   }
 
-  /// Envia o circuito de portais e o índice ativo para a cena 3D.
+  /// Envia o circuito de portais, estado do semáforo e índice ativo para a cena 3D.
   void _pushRaceState() {
     final controller = widget.controller;
     final course = controller.raceCourse;
+    final manager = controller.raceManager;
     final modeName = controller.simulatorMode.name;
 
     if (!controller.isRaceMode || course == null) {
@@ -155,6 +351,8 @@ class _World3dViewState extends State<World3dView> {
         _lastRaceVariantKey = null;
         _lastRaceGateIndex = -1;
         _lastRaceMode = null;
+        _lastRaceStatus = null;
+        _lastRaceCountdownCeil = -1;
         _webViewController!
             .runJavaScript("window.updateRaceState('{\"mode\":\"freeFlight\"}');")
             .catchError((Object error) {
@@ -166,11 +364,19 @@ class _World3dViewState extends State<World3dView> {
 
     final index = controller.raceGateIndex;
     final variantKey = course.variantKey;
+    final raceStatusStr = manager?.status == RaceStatus.countdown
+        ? 'countdown'
+        : (manager?.status.name ?? 'racing');
+    final countdownRem = manager?.countdownRemaining ?? 0.0;
+    final countdownCeil = countdownRem > 0.0 ? countdownRem.ceil() : 0;
+
     if (_racePushed &&
         _lastRaceMapId == course.mapId &&
         _lastRaceVariantKey == variantKey &&
         _lastRaceGateIndex == index &&
-        _lastRaceMode == modeName) {
+        _lastRaceMode == modeName &&
+        _lastRaceStatus == raceStatusStr &&
+        _lastRaceCountdownCeil == countdownCeil) {
       return;
     }
 
@@ -179,10 +385,14 @@ class _World3dViewState extends State<World3dView> {
     _lastRaceVariantKey = variantKey;
     _lastRaceGateIndex = index;
     _lastRaceMode = modeName;
+    _lastRaceStatus = raceStatusStr;
+    _lastRaceCountdownCeil = countdownCeil;
 
     final courseJson = course.toJsonString();
     final body = '${courseJson.substring(0, courseJson.length - 1)},'
-        '"mode":"$modeName","activeIndex":$index}';
+        '"mode":"$modeName","activeIndex":$index,'
+        '"status":"$raceStatusStr",'
+        '"countdownRemaining":${countdownRem.toStringAsFixed(2)}}';
 
     _webViewController!
         .runJavaScript("window.updateRaceState('$body');")
@@ -232,8 +442,8 @@ class _World3dViewState extends State<World3dView> {
     });
   }
 
-  /// Envia o cenário (tema do terreno + planta de obstáculos) do mapa ativo
-  /// sempre que ele muda, mantendo 3D e colisão perfeitamente alinhados.
+  /// Envia o cenário (tema do terreno + planta de obstáculos + zonas de água)
+  /// sempre que o mapa ativo muda, mantendo 3D e colisão perfeitamente alinhados.
   void _pushObstacleLayout() {
     if (_webViewController == null) return;
     final map = widget.controller.activeMap;
@@ -245,6 +455,15 @@ class _World3dViewState extends State<World3dView> {
         .runJavaScript("window.loadMapScenario('$json');")
         .catchError((Object error) {
       debugPrint('Erro ao enviar obstáculos ao WebView: $error');
+    });
+
+    final waterJson = jsonEncode(
+      widget.controller.waterZones.map((z) => z.toJson()).toList(),
+    ).replaceAll("'", "\\'");
+    _webViewController!
+        .runJavaScript("window.setWaterZones('$waterJson');")
+        .catchError((Object error) {
+      debugPrint('Erro ao enviar zonas de água ao WebView: $error');
     });
   }
 
@@ -273,7 +492,10 @@ class _World3dViewState extends State<World3dView> {
             '"rollRad":${ghost.rollRad.toStringAsFixed(4)},'
             '"yawRad":${ghost.yawRad.toStringAsFixed(4)}}';
 
-    final audioOn = s.audioEnabled && (!s.isReplaying || !s.isReplayPaused);
+    final audioOn = s.audioEnabled &&
+        !widget.audioSuspended &&
+        !s.isPaused &&
+        (!s.isReplaying || !s.isReplayPaused);
     final armedForRender = s.isArmed || s.isReplaying;
 
     return '{"x":${s.x.toStringAsFixed(2)},"y":${s.y.toStringAsFixed(2)},"z":${s.z.toStringAsFixed(2)},'
@@ -295,6 +517,8 @@ class _World3dViewState extends State<World3dView> {
         '"flying":$isFlying,"battery":${s.battery.toStringAsFixed(1)},"isArmed":$armedForRender,'
         '"impactShake":${s.impactShake.toStringAsFixed(3)},'
         '"isCrashed":${s.isCrashed},'
+        '"inWater":${s.isInWater},'
+        '"trailActive":${s.isTrailActive},'
         '"crashImpactSpeedKmh":${s.crashImpactSpeedKmh.toStringAsFixed(1)},'
         '"status":"${s.status.name}"}';
   }
@@ -304,9 +528,14 @@ class _World3dViewState extends State<World3dView> {
 
     _pushObstacleLayout();
     _pushLightingPreset();
+    _pushWeatherState();
+    _pushAudioMixer();
+    _pushVisualEffects();
+    _pushAudioSuspended();
     _pushDroneAppearance();
     _pushRaceState();
     _pushMissionState();
+    _pushMovingObstacles();
     _pushSoundEvents();
 
     if (_isSending) return;
@@ -325,21 +554,138 @@ class _World3dViewState extends State<World3dView> {
     super.dispose();
   }
 
+  Widget _buildLoadingOverlay() {
+    return Container(
+      key: const Key('world3d_loading_overlay'),
+      color: const Color(0xCC0B1118),
+      alignment: Alignment.center,
+      child: const Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: 30,
+            height: 30,
+            child: CircularProgressIndicator(
+              strokeWidth: 2.6,
+              color: Colors.cyanAccent,
+            ),
+          ),
+          SizedBox(height: 10),
+          Text(
+            'CARREGANDO CENÁRIO 3D...',
+            style: TextStyle(
+              color: Colors.white70,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.1,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildErrorFallback() {
+    return Container(
+      key: const Key('world3d_error_fallback'),
+      color: const Color(0xFF0B1118),
+      alignment: Alignment.center,
+      padding: const EdgeInsets.all(20),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 340),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.warning_amber_rounded,
+              color: Colors.orangeAccent,
+              size: 36,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'FALHA AO CARREGAR CENÁRIO 3D',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.9,
+              ),
+            ),
+            if (_loadErrorMessage != null && _loadErrorMessage!.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                _loadErrorMessage!,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white60, fontSize: 11),
+              ),
+            ],
+            const SizedBox(height: 12),
+            ElevatedButton.icon(
+              key: const Key('btn_reload_world3d'),
+              onPressed: _reloadWorld3d,
+              icon: const Icon(Icons.refresh_rounded, size: 16),
+              label: const Text(
+                'RECARREGAR 3D',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.cyanAccent,
+                foregroundColor: Colors.black,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_hasLoadError) {
+      return _buildErrorFallback();
+    }
+
     if (_webViewController == null) {
+      if (widget.initialLoadingOverride) {
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Container(
+              key: const Key('world_3d_placeholder'),
+              color: const Color(0xFF0B1118),
+            ),
+            IgnorePointer(
+              ignoring: true,
+              child: _buildLoadingOverlay(),
+            ),
+          ],
+        );
+      }
       return Container(
         key: const Key('world_3d_placeholder'),
         color: const Color(0xFF0B1118),
       );
     }
 
-    return IgnorePointer(
-      ignoring: true,
-      child: WebViewWidget(
-        key: const Key('world_3d_webview'),
-        controller: _webViewController!,
-      ),
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        IgnorePointer(
+          ignoring: true,
+          child: WebViewWidget(
+            key: const Key('world_3d_webview'),
+            controller: _webViewController!,
+          ),
+        ),
+        if (!_isPageLoaded)
+          IgnorePointer(
+            ignoring: true,
+            child: _buildLoadingOverlay(),
+          ),
+      ],
     );
   }
 }

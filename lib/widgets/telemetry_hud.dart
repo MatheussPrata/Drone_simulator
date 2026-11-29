@@ -41,6 +41,7 @@ class TelemetryHud extends StatelessWidget {
   final CameraViewMode cameraMode;
   final SimulatorController? controller;
   final HudActionsPlacement actionsPlacement;
+  final bool isGamepadConnected;
 
   const TelemetryHud({
     super.key,
@@ -60,6 +61,7 @@ class TelemetryHud extends StatelessWidget {
     this.cameraMode = CameraViewMode.fpv,
     this.controller,
     this.actionsPlacement = HudActionsPlacement.top,
+    this.isGamepadConnected = false,
   });
 
   @override
@@ -81,6 +83,7 @@ class TelemetryHud extends StatelessWidget {
             curSpeed: spd,
             curDist: dist,
             curBattery: c.battery,
+            curBatteryVoltageV: c.batteryVoltageV,
             curCameraMode: c.cameraMode,
             curGeofenceWarn: isGeofenceWarning || geofenceWarn,
             curNoFlyWarn: isNoFlyWarning || noFlyWarn,
@@ -122,6 +125,7 @@ class TelemetryHud extends StatelessWidget {
     required double curSpeed,
     required double curDist,
     required double curBattery,
+    double? curBatteryVoltageV,
     required CameraViewMode curCameraMode,
     required bool curGeofenceWarn,
     required bool curNoFlyWarn,
@@ -196,7 +200,11 @@ class TelemetryHud extends StatelessWidget {
                         ),
                         if (windSpeedMps != null)
                           _buildWindPill(windSpeedMps, windDirectionDeg),
-                        _buildBatteryPill(curBattery),
+                        _buildBatteryPill(
+                          curBattery,
+                          voltageV: curBatteryVoltageV,
+                        ),
+                        if (isGamepadConnected) _buildGamepadBadge(),
                       ],
                     ),
 
@@ -207,6 +215,10 @@ class TelemetryHud extends StatelessWidget {
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          if (controller != null) ...[
+                            _buildPauseButton(controller!),
+                            const SizedBox(width: 6),
+                          ],
                           if (onOpenHomeMenu != null) ...[
                             _buildMenuButton(onOpenHomeMenu!),
                             const SizedBox(width: 6),
@@ -265,6 +277,54 @@ class TelemetryHud extends StatelessWidget {
               message: warningMessage ?? 'ALERTA: LIMITE MÁXIMO DE GEOFENCE (500M) PRÓXIMO!',
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildPauseButton(SimulatorController c) {
+    final isPaused = c.isPaused;
+    final color = isPaused ? Colors.amberAccent : Colors.white70;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: const Key('btn_pause_flight'),
+        onTap: c.togglePause,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          decoration: BoxDecoration(
+            color: isPaused
+                ? Colors.amberAccent.withOpacity(0.18)
+                : Colors.white10,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: isPaused ? Colors.amberAccent : Colors.white24,
+              width: 1.0,
+            ),
+          ),
+          child: Icon(
+            isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+            size: 16,
+            color: color,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGamepadBadge() {
+    return Container(
+      key: const Key('badge_gamepad_connected'),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.greenAccent.withOpacity(0.16),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.greenAccent.withOpacity(0.6)),
+      ),
+      child: const Icon(
+        Icons.sports_esports,
+        size: 15,
+        color: Colors.greenAccent,
       ),
     );
   }
@@ -360,6 +420,7 @@ class TelemetryHud extends StatelessWidget {
       SimulatorMode.timeAttack => ('TIME ATTACK', Icons.timer, Colors.orangeAccent),
       SimulatorMode.freestyle => ('FREESTYLE', Icons.cyclone, Colors.purpleAccent),
       SimulatorMode.missions => ('MISSÕES', Icons.assignment_turned_in, Colors.tealAccent),
+      SimulatorMode.training => ('TREINO', Icons.school, Colors.lightBlueAccent),
     };
     return Material(
       color: Colors.transparent,
@@ -590,7 +651,8 @@ class TelemetryHud extends StatelessWidget {
     );
   }
 
-  Widget _buildBatteryPill(double battery) {
+  Widget _buildBatteryPill(double battery, {double? voltageV}) {
+    final isLow = battery <= 20;
     Color color;
     IconData icon;
     if (battery > 50) {
@@ -607,9 +669,14 @@ class TelemetryHud extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: const Color(0xFF1E1E1E),
+        color: isLow
+            ? Colors.red.shade900.withOpacity(0.55)
+            : const Color(0xFF1E1E1E),
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withOpacity(0.4)),
+        border: Border.all(
+          color: isLow ? Colors.redAccent : color.withOpacity(0.4),
+          width: isLow ? 1.4 : 1.0,
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -629,13 +696,29 @@ class TelemetryHud extends StatelessWidget {
                   letterSpacing: 0.5,
                 ),
               ),
-              Text(
-                '${battery.toStringAsFixed(0)}%',
-                style: TextStyle(
-                  color: color,
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '${battery.toStringAsFixed(0)}%',
+                    style: TextStyle(
+                      color: color,
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  if (voltageV != null) ...[
+                    const SizedBox(width: 4),
+                    Text(
+                      '${voltageV.toStringAsFixed(1)}V',
+                      style: TextStyle(
+                        color: isLow ? Colors.redAccent : Colors.white60,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ],
           ),

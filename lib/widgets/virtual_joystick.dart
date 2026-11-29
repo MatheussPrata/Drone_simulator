@@ -38,8 +38,20 @@ class VirtualJoystick extends StatefulWidget {
   /// Rótulo opcional exibido no topo do joystick (ex.: "Altitude / Yaw")
   final String? label;
 
-  /// Opacidade do widget do joystick (0.0 a 1.0) para sobreposição translúcida
+  /// Opacidade do widget do joystick (0.35 a 1.0) para sobreposição translúcida
   final double opacity;
+
+  /// Fator de escala do raio do joystick (0.7 a 1.35)
+  final double sizeScale;
+
+  /// Zona morta aplicada à saída normalizada (0.0 a 0.5)
+  final double deadzone;
+
+  /// Se `false`, desativa entrada por toque e permite renderizar [previewValue]
+  final bool interactive;
+
+  /// Posição normalizada (-1..1) exibida quando [interactive] é `false`
+  final Offset? previewValue;
 
   /// Se `true`, o eixo vertical (Y) retorna ao centro ao soltar; se `false`, mantém o throttle.
   final bool autoCenterY;
@@ -65,6 +77,10 @@ class VirtualJoystick extends StatefulWidget {
     this.innerColor = const Color(0xFF00E5FF),
     this.label,
     this.opacity = 1.0,
+    this.sizeScale = 1.0,
+    this.deadzone = 0.0,
+    this.interactive = true,
+    this.previewValue,
     this.autoCenterY = true,
     this.floating = false,
     this.floatingWidth = 210.0,
@@ -79,11 +95,14 @@ class _VirtualJoystickState extends State<VirtualJoystick> {
   Offset _stickPosition = Offset.zero;
   Offset? _dynamicOrigin;
 
-  double get _maxDistance => max(1.0, widget.radius - widget.stickRadius);
+  double get _clampedScale => widget.sizeScale.clamp(0.7, 1.35).toDouble();
+  double get _effectiveRadius => widget.radius * _clampedScale;
+  double get _effectiveStickRadius => widget.stickRadius * _clampedScale;
+  double get _maxDistance => max(1.0, _effectiveRadius - _effectiveStickRadius);
 
   Offset get _restCenter {
     if (!widget.floating) {
-      return Offset(widget.radius, widget.radius);
+      return Offset(_effectiveRadius, _effectiveRadius);
     }
     return Offset(widget.floatingWidth / 2, widget.floatingHeight / 2);
   }
@@ -102,22 +121,36 @@ class _VirtualJoystickState extends State<VirtualJoystick> {
     }
   }
 
+  double _applyDeadzone(double value) {
+    final dz = widget.deadzone.clamp(0.0, 0.5).toDouble();
+    if (dz <= 0.0) return value;
+    final absVal = value.abs();
+    if (absVal < dz) return 0.0;
+    final scaled = ((absVal - dz) / (1.0 - dz)).clamp(0.0, 1.0);
+    return value.sign * scaled;
+  }
+
   void _emitNormalized(Offset normalized) {
-    widget.onPositionChanged?.call(normalized);
-    widget.onChanged?.call(normalized);
-    widget.onChange?.call(normalized.dx, normalized.dy);
+    final output = Offset(
+      _applyDeadzone(normalized.dx),
+      _applyDeadzone(normalized.dy),
+    );
+    widget.onPositionChanged?.call(output);
+    widget.onChanged?.call(output);
+    widget.onChange?.call(output.dx, output.dy);
   }
 
   void _handlePanStart(Offset localPosition) {
+    if (!widget.interactive) return;
     if (!widget.floating) {
       _updatePosition(localPosition);
       return;
     }
 
-    final minX = widget.radius;
-    final maxX = max(minX, widget.floatingWidth - widget.radius);
-    final minY = widget.radius;
-    final maxY = max(minY, widget.floatingHeight - widget.radius);
+    final minX = _effectiveRadius;
+    final maxX = max(minX, widget.floatingWidth - _effectiveRadius);
+    final minY = _effectiveRadius;
+    final maxY = max(minY, widget.floatingHeight - _effectiveRadius);
 
     final clampedOrigin = Offset(
       localPosition.dx.clamp(minX, maxX),
@@ -187,12 +220,33 @@ class _VirtualJoystickState extends State<VirtualJoystick> {
 
   @override
   Widget build(BuildContext context) {
-    final diameter = widget.radius * 2;
+    final effectiveRadius = _effectiveRadius;
+    final effectiveStickRadius = _effectiveStickRadius;
+    final diameter = effectiveRadius * 2;
     final canvasSize = widget.floating
         ? Size(widget.floatingWidth, widget.floatingHeight)
         : Size(diameter, diameter);
     final activeCenter =
         widget.floating ? (_dynamicOrigin ?? _restCenter) : _restCenter;
+
+    Offset displayedStick = _stickPosition;
+    if (!widget.interactive) {
+      final preview = widget.previewValue;
+      if (preview != null) {
+        final raw = Offset(
+          preview.dx.clamp(-1.0, 1.0) * _maxDistance,
+          preview.dy.clamp(-1.0, 1.0) * _maxDistance,
+        );
+        displayedStick = raw.distance > _maxDistance
+            ? Offset(
+                raw.dx / raw.distance * _maxDistance,
+                raw.dy / raw.distance * _maxDistance,
+              )
+            : raw;
+      } else {
+        displayedStick = Offset.zero;
+      }
+    }
 
     final content = Column(
       mainAxisSize: MainAxisSize.min,
@@ -220,17 +274,21 @@ class _VirtualJoystickState extends State<VirtualJoystick> {
         GestureDetector(
           key: const Key('virtual_joystick_gesture'),
           behavior: HitTestBehavior.opaque,
-          onPanStart: (details) => _handlePanStart(details.localPosition),
-          onPanUpdate: (details) => _updatePosition(details.localPosition),
-          onPanEnd: (_) => _resetPosition(),
-          onPanCancel: _resetPosition,
+          onPanStart: widget.interactive
+              ? (details) => _handlePanStart(details.localPosition)
+              : null,
+          onPanUpdate: widget.interactive
+              ? (details) => _updatePosition(details.localPosition)
+              : null,
+          onPanEnd: widget.interactive ? (_) => _resetPosition() : null,
+          onPanCancel: widget.interactive ? _resetPosition : null,
           child: CustomPaint(
             size: canvasSize,
             painter: _JoystickPainter(
-              radius: widget.radius,
-              stickRadius: widget.stickRadius,
+              radius: effectiveRadius,
+              stickRadius: effectiveStickRadius,
               baseCenter: activeCenter,
-              stickOffset: _stickPosition,
+              stickOffset: displayedStick,
               outerColor: widget.outerColor,
               borderColor: widget.borderColor,
               innerColor: widget.innerColor,
@@ -242,14 +300,20 @@ class _VirtualJoystickState extends State<VirtualJoystick> {
       ],
     );
 
-    if (widget.opacity < 1.0) {
-      return Opacity(
-        opacity: widget.opacity.clamp(0.0, 1.0),
-        child: content,
+    Widget result = content;
+    if (!widget.interactive) {
+      result = IgnorePointer(ignoring: true, child: result);
+    }
+
+    final clampedOpacity = widget.opacity.clamp(0.35, 1.0).toDouble();
+    if (clampedOpacity < 1.0) {
+      result = Opacity(
+        opacity: clampedOpacity,
+        child: result,
       );
     }
 
-    return content;
+    return result;
   }
 }
 

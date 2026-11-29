@@ -607,6 +607,8 @@ class QuadrotorPhysicsEngine {
     required double dt,
     FlightControlMode mode = FlightControlMode.stabilized,
     double groundHeightM = 0.0,
+    Vec3? externalTurbulenceForce,
+    double powerScale = 1.0,
   }) {
     final clampedDt = dt.clamp(0.0, 0.05);
     _accumulator += clampedDt;
@@ -617,6 +619,8 @@ class QuadrotorPhysicsEngine {
         dt: _fixedSubstepDt,
         mode: mode,
         groundHeightM: groundHeightM,
+        externalTurbulenceForce: externalTurbulenceForce,
+        powerScale: powerScale,
       );
       _accumulator -= _fixedSubstepDt;
     }
@@ -654,6 +658,8 @@ class QuadrotorPhysicsEngine {
     required double dt,
     required FlightControlMode mode,
     required double groundHeightM,
+    Vec3? externalTurbulenceForce,
+    double powerScale = 1.0,
   }) {
     _simTime += dt;
 
@@ -673,9 +679,11 @@ class QuadrotorPhysicsEngine {
       densityRatio: densityRatio,
     );
 
-    // 3. Dinâmica de 1ª ordem dos motores (ESC + inércia das hélices) + queda de tensão.
+    // 3. Dinâmica de 1ª ordem dos motores (ESC + inércia das hélices) + queda de tensão/potência.
     final voltageSagFactor = 0.86 + 0.14 * (_batteryPercent / 100.0);
-    final effectiveMaxOmega = params.maxMotorRadPerSec * voltageSagFactor;
+    final clampedPowerScale = powerScale.clamp(0.25, 1.25);
+    final effectiveMaxOmega =
+        params.maxMotorRadPerSec * voltageSagFactor * math.sqrt(clampedPowerScale);
 
     for (int i = 0; i < 4; i++) {
       final targetOmega = _armed
@@ -766,7 +774,10 @@ class QuadrotorPhysicsEngine {
     final aeroDragWorld =
         _orientation.rotateBodyToWorld(parasiticDragBody + bladeDragBody);
 
-    final netForceWorld = thrustWorld + gravityWorld + aeroDragWorld;
+    final netForceWorld = thrustWorld +
+        gravityWorld +
+        aeroDragWorld +
+        (externalTurbulenceForce ?? Vec3.zero);
     final accelWorld = netForceWorld / params.massKg;
 
     // 7. Dinâmica rotacional (Equação de Euler para corpo rígido):

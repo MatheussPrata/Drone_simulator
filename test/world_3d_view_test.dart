@@ -45,5 +45,51 @@ void main() {
 
       controller.dispose();
     });
+
+    testWidgets('Exibe indicador de carregamento quando ainda não carregou',
+        (tester) async {
+      final controller = SimulatorController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: World3dView(
+              controller: controller,
+              initialLoadingOverride: true,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byKey(const Key('world3d_loading_overlay')), findsOneWidget);
+      expect(find.byKey(const Key('world3d_error_fallback')), findsNothing);
+    });
+
+    testWidgets('Exibe fallback de erro e recarrega ao tocar em RECARREGAR 3D',
+        (tester) async {
+      final controller = SimulatorController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: World3dView(
+              controller: controller,
+              initialErrorMessageOverride: 'WebGL indisponível',
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byKey(const Key('world3d_error_fallback')), findsOneWidget);
+      expect(find.text('WebGL indisponível'), findsOneWidget);
+      expect(find.byKey(const Key('btn_reload_world3d')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('btn_reload_world3d')));
+      await tester.pump();
+
+      expect(find.byKey(const Key('world3d_error_fallback')), findsNothing);
+    });
   });
 }
