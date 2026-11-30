@@ -1120,7 +1120,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          '🪙 ${_records.coins}',
+                          '🪙 ${_records.coinsLabel}',
                           style: const TextStyle(
                             color: Colors.amberAccent,
                             fontSize: 11.5,

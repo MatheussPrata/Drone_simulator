@@ -84,7 +84,7 @@ void main() {
     test('addCoins e purchaseDroneModel validam saldo, descontam e selecionam',
         () async {
       final store = InMemoryKeyValueStore();
-      final repo = RecordsRepository(store: store);
+      final repo = RecordsRepository(store: store, infiniteCoins: false);
       await repo.loadAll();
       await repo.setAllDronesUnlocked(false);
 
@@ -112,7 +112,7 @@ void main() {
       expect(await repo.purchaseDroneModel('cine_whoop'), isFalse);
 
       // Recarrega em nova instância do repositório com o mesmo store.
-      final reloaded = RecordsRepository(store: store);
+      final reloaded = RecordsRepository(store: store, infiniteCoins: false);
       await reloaded.loadAll();
       expect(reloaded.coins, 50);
       expect(reloaded.workshopState.isOwned('cine_whoop'), isTrue);
@@ -121,7 +121,8 @@ void main() {
     });
 
     test('selectDroneModel rejeita modelo bloqueado no modo loja', () async {
-      final repo = RecordsRepository(store: InMemoryKeyValueStore());
+      final repo = RecordsRepository(
+          store: InMemoryKeyValueStore(), infiniteCoins: false);
       await repo.loadAll();
       await repo.setAllDronesUnlocked(false);
 
@@ -137,7 +138,8 @@ void main() {
     test(
         'setAllDronesUnlocked(false) faz fallback do modelo selecionado para um owned',
         () async {
-      final repo = RecordsRepository(store: InMemoryKeyValueStore());
+      final repo = RecordsRepository(
+          store: InMemoryKeyValueStore(), infiniteCoins: false);
       await repo.loadAll();
 
       // No modo preview seleciona um drone pago não comprado.
@@ -155,7 +157,8 @@ void main() {
     test(
         'exportBackupJson / importBackupJson faz round-trip completo da Oficina',
         () async {
-      final source = RecordsRepository(store: InMemoryKeyValueStore());
+      final source = RecordsRepository(
+          store: InMemoryKeyValueStore(), infiniteCoins: false);
       await source.loadAll();
       await source.setAllDronesUnlocked(false);
       await source.addCoins(900);
@@ -164,7 +167,8 @@ void main() {
 
       final backupJson = source.exportBackupJson();
 
-      final target = RecordsRepository(store: InMemoryKeyValueStore());
+      final target = RecordsRepository(
+          store: InMemoryKeyValueStore(), infiniteCoins: false);
       await target.loadAll();
       await target.importBackupJson(backupJson);
 
@@ -175,6 +179,97 @@ void main() {
       expect(target.selectedDroneModel.id, 'pro_cine');
       expect(
           target.workshopState.rewardedTrainingIds, contains('hover_control'));
+    });
+  });
+
+  group('2b. Dinheiro infinito padrão', () {
+    setUp(WorkshopEconomy.resetToDefaults);
+
+    test('WorkshopState.initial() usa dinheiro infinito por padrão', () {
+      final state = WorkshopState.initial();
+      expect(state.infiniteCoins, isTrue);
+      expect(state.coinsLabel, '∞');
+      expect(state.canAfford(999999), isTrue);
+    });
+
+    test('compra drone, peça, rádio e upgrade com saldo zero sem cobrar',
+        () async {
+      final store = InMemoryKeyValueStore();
+      final repo = RecordsRepository(store: store);
+      await repo.loadAll();
+
+      expect(repo.infiniteCoins, isTrue);
+      expect(repo.coins, 0);
+      expect(repo.coinsLabel, '∞');
+
+      expect(await repo.purchaseDroneModel('pro_cine'), isTrue);
+      expect(await repo.purchasePart('motor_eco_2004'), isTrue);
+      expect(await repo.purchaseRadio('radio_sport_6ch'), isTrue);
+      expect(await repo.upgradeRadio('radio_sport_6ch'), isTrue);
+
+      expect(repo.workshopState.isOwned('pro_cine'), isTrue);
+      expect(repo.workshopState.isPartOwned('motor_eco_2004'), isTrue);
+      expect(repo.workshopState.radioState.isOwned('radio_sport_6ch'), isTrue);
+      expect(
+        repo.workshopState.radioState.upgradeLevelFor('radio_sport_6ch'),
+        2,
+      );
+      expect(repo.coins, 0);
+      expect(repo.coinsLabel, '∞');
+    });
+
+    test('setInfiniteCoins(false) volta a cobrar normalmente', () async {
+      final store = InMemoryKeyValueStore();
+      final repo = RecordsRepository(store: store);
+      await repo.loadAll();
+      await repo.addCoins(500);
+
+      expect(repo.infiniteCoins, isTrue);
+      await repo.setInfiniteCoins(false);
+      expect(repo.infiniteCoins, isFalse);
+      expect(repo.coinsLabel, '500');
+
+      expect(await repo.purchaseDroneModel('pro_cine'), isTrue);
+      expect(repo.coins, 50);
+      expect(repo.coinsLabel, '50');
+
+      final reloaded = RecordsRepository(store: store);
+      await reloaded.loadAll();
+      expect(reloaded.infiniteCoins, isFalse);
+      expect(reloaded.coins, 50);
+    });
+
+    test('toJson/fromJson é retrocompatível quando infiniteCoins está ausente',
+        () {
+      final json = WorkshopState(coins: 120, infiniteCoins: false).toJson();
+      expect(json['infiniteCoins'], isFalse);
+
+      json.remove('infiniteCoins');
+      final restored = WorkshopState.fromJson(json);
+      expect(restored.infiniteCoins, WorkshopEconomy.defaultInfiniteCoins);
+      expect(restored.coins, 120);
+    });
+
+    test('backup round-trip preserva o modo de dinheiro infinito', () async {
+      final source = RecordsRepository(store: InMemoryKeyValueStore());
+      await source.loadAll();
+      expect(await source.purchaseDroneModel('pro_cine'), isTrue);
+      expect(await source.purchasePart('motor_eco_2004'), isTrue);
+      expect(await source.purchaseRadio('radio_sport_6ch'), isTrue);
+      final backupJson = source.exportBackupJson();
+
+      final target = RecordsRepository(
+        store: InMemoryKeyValueStore(),
+        infiniteCoins: false,
+      );
+      await target.loadAll();
+      expect(target.infiniteCoins, isFalse);
+
+      await target.importBackupJson(backupJson);
+
+      expect(target.infiniteCoins, isTrue);
+      expect(target.coins, source.coins);
+      expect(target.workshopState, equals(source.workshopState));
     });
   });
 
@@ -278,7 +373,8 @@ void main() {
     test(
         'SimulatorController: selectDroneModel, purchaseDroneModel e setAllDronesUnlocked',
         () async {
-      final repo = RecordsRepository(store: InMemoryKeyValueStore());
+      final repo = RecordsRepository(
+          store: InMemoryKeyValueStore(), infiniteCoins: false);
       await repo.loadAll();
       final controller = SimulatorController(records: repo);
       addTearDown(controller.dispose);
@@ -348,7 +444,8 @@ void main() {
         (tester) async {
       await configureLandscape640x360(tester);
 
-      final repo = RecordsRepository(store: InMemoryKeyValueStore());
+      final repo = RecordsRepository(
+          store: InMemoryKeyValueStore(), infiniteCoins: false);
       await repo.loadAll();
       await repo.addCoins(500);
 
@@ -419,7 +516,8 @@ void main() {
         (tester) async {
       await configureLandscape640x360(tester);
 
-      final repo = RecordsRepository(store: InMemoryKeyValueStore());
+      final repo = RecordsRepository(
+          store: InMemoryKeyValueStore(), infiniteCoins: false);
       await repo.loadAll();
       await repo.addCoins(320);
 

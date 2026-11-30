@@ -184,7 +184,7 @@ class MapSettingsModal extends StatelessWidget {
                           ),
                         ),
                         child: Text(
-                          '🪙 ${controller.coins}',
+                          '🪙 ${controller.coinsLabel}',
                           style: const TextStyle(
                             color: Colors.amberAccent,
                             fontSize: 11,

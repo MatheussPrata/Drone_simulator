@@ -411,6 +411,7 @@ class RecordsRepository {
       'drone_simulator_remote_catalog_v1';
 
   final KeyValueStore _store;
+  final bool? _infiniteCoinsOverride;
   final Map<String, MapRecord> _records = {};
   AcroSettings _acroSettings = const AcroSettings();
   bool _hasSavedAcroSettings = false;
@@ -418,11 +419,13 @@ class RecordsRepository {
   bool _hasSavedDroneTuning = false;
   ControlSettings _controlSettings = const ControlSettings();
   bool _hasSavedControlSettings = false;
-  WorkshopState _workshopState = WorkshopState.initial();
+  WorkshopState _workshopState;
   bool _loaded = false;
 
-  RecordsRepository({KeyValueStore? store})
-      : _store = store ?? MethodChannelKeyValueStore();
+  RecordsRepository({KeyValueStore? store, bool? infiniteCoins})
+      : _store = store ?? MethodChannelKeyValueStore(),
+        _infiniteCoinsOverride = infiniteCoins,
+        _workshopState = WorkshopState(infiniteCoins: infiniteCoins);
 
   bool get isLoaded => _loaded;
   Map<String, MapRecord> get allRecords => Map.unmodifiable(_records);
@@ -437,6 +440,8 @@ class RecordsRepository {
   bool get hasSavedControlSettings => _hasSavedControlSettings;
   WorkshopState get workshopState => _workshopState;
   int get coins => _workshopState.coins;
+  bool get infiniteCoins => _workshopState.infiniteCoins;
+  String get coinsLabel => _workshopState.coinsLabel;
   bool get allDronesUnlocked => _workshopState.allDronesUnlocked;
   DroneModel get selectedDroneModel => _workshopState.selectedModel;
 
@@ -495,13 +500,15 @@ class RecordsRepository {
         // JSON corrompido não impede o app de iniciar.
       }
     }
-    _workshopState = WorkshopState.initial();
+    _workshopState = _applyInfiniteCoinsOverride(WorkshopState.initial());
     final rawWorkshop = await _store.getString(workshopStorageKey);
     if (rawWorkshop != null && rawWorkshop.isNotEmpty) {
       try {
         final decodedWorkshop = jsonDecode(rawWorkshop);
         if (decodedWorkshop is Map<String, dynamic>) {
-          _workshopState = WorkshopState.fromJson(decodedWorkshop);
+          _workshopState = _applyInfiniteCoinsOverride(
+            WorkshopState.fromJson(decodedWorkshop),
+          );
         }
       } catch (_) {
         // JSON corrompido não impede o app de iniciar.
@@ -588,6 +595,22 @@ class RecordsRepository {
     );
   }
 
+  WorkshopState _applyInfiniteCoinsOverride(WorkshopState state) {
+    final override = _infiniteCoinsOverride;
+    if (override == null || state.infiniteCoins == override) return state;
+    return state.copyWith(infiniteCoins: override);
+  }
+
+  /// Liga/desliga o modo de moedas infinitas, persistindo a escolha.
+  Future<void> setInfiniteCoins(bool enabled) async {
+    _workshopState = _workshopState.copyWith(infiniteCoins: enabled);
+    await _persistWorkshop();
+  }
+
+  int _coinsAfterCharge(int price) => _workshopState.infiniteCoins
+      ? _workshopState.coins
+      : _workshopState.coins - price;
+
   /// Adiciona [amount] moedas (nunca deixando o saldo negativo).
   Future<int> addCoins(int amount) async {
     final next = math.max(0, _workshopState.coins + amount);
@@ -610,11 +633,11 @@ class RecordsRepository {
     final model = WorkshopCatalog.byId(modelId);
     if (model == null) return false;
     if (_workshopState.isOwned(model.id)) return false;
-    if (_workshopState.coins < model.priceCoins) return false;
+    if (!_workshopState.canAfford(model.priceCoins)) return false;
 
     final owned = Set<String>.from(_workshopState.ownedDroneIds)..add(model.id);
     _workshopState = _workshopState.copyWith(
-      coins: _workshopState.coins - model.priceCoins,
+      coins: _coinsAfterCharge(model.priceCoins),
       ownedDroneIds: owned,
       selectedDroneModelId: model.id,
     );
@@ -627,11 +650,11 @@ class RecordsRepository {
     final price = WorkshopPartsCatalog.priceOf(partId);
     if (price == null) return false;
     if (_workshopState.isPartOwned(partId)) return false;
-    if (_workshopState.coins < price) return false;
+    if (!_workshopState.canAfford(price)) return false;
 
     final owned = Set<String>.from(_workshopState.ownedPartIds)..add(partId);
     _workshopState = _workshopState.copyWith(
-      coins: _workshopState.coins - price,
+      coins: _coinsAfterCharge(price),
       ownedPartIds: owned,
     );
     await _persistWorkshop();
@@ -643,12 +666,12 @@ class RecordsRepository {
     final radio = RadioCatalog.byId(radioId);
     if (radio == null) return false;
     if (_workshopState.radioState.isOwned(radioId)) return false;
-    if (_workshopState.coins < radio.priceCoins) return false;
+    if (!_workshopState.canAfford(radio.priceCoins)) return false;
 
     final owned = Set<String>.from(_workshopState.radioState.ownedRadioIds)
       ..add(radioId);
     _workshopState = _workshopState.copyWith(
-      coins: _workshopState.coins - radio.priceCoins,
+      coins: _coinsAfterCharge(radio.priceCoins),
       radioState: _workshopState.radioState.copyWith(
         ownedRadioIds: owned,
         selectedRadioId: radioId,
@@ -676,14 +699,14 @@ class RecordsRepository {
   /// Aprimora o alcance de um rádio possuído, respeitando o saldo de moedas.
   Future<bool> upgradeRadio(String radioId) async {
     final radioState = _workshopState.radioState;
-    if (!radioState.canUpgrade(radioId, _workshopState.coins)) return false;
+    if (!radioState.canUpgrade(radioId)) return false;
     final cost = radioState.nextUpgradeCostFor(radioId);
-    if (cost == null) return false;
+    if (cost == null || !_workshopState.canAfford(cost)) return false;
 
     final levels = Map<String, int>.from(radioState.upgradeLevelByRadioId)
       ..[radioId] = radioState.upgradeLevelFor(radioId) + 1;
     _workshopState = _workshopState.copyWith(
-      coins: _workshopState.coins - cost,
+      coins: _coinsAfterCharge(cost),
       radioState: radioState.copyWith(upgradeLevelByRadioId: levels),
     );
     await _persistWorkshop();

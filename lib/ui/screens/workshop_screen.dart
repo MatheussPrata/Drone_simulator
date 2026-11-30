@@ -196,7 +196,7 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
   }) async {
     final owned = _state.isPartOwned(partId) || _state.allDronesUnlocked;
     if (!owned) {
-      if (_state.coins < price) {
+      if (!_state.canAfford(price)) {
         _showSnack(
           'Moedas insuficientes para esta peça.',
           backgroundColor: Colors.redAccent,
@@ -359,7 +359,7 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
                 ),
                 const SizedBox(width: 3),
                 Text(
-                  '${state.coins}',
+                  state.coinsLabel,
                   style: const TextStyle(
                     color: Colors.amberAccent,
                     fontSize: 11,
@@ -1465,7 +1465,7 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     final cost = _radioState.nextUpgradeCostFor(radio.id);
     final owned = _radioState.isOwned(radio.id);
     final canUpgrade =
-        owned && nextRange != null && cost != null && _state.coins >= cost;
+        owned && nextRange != null && cost != null && _state.canAfford(cost);
     final missing = cost == null ? 0 : math.max(0, cost - _state.coins);
 
     return Container(
@@ -1620,7 +1620,7 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     final radio = _focusedRadio;
     final selected = _radioState.selectedRadioId == radio.id;
     final owned = _radioState.isOwned(radio.id);
-    final canBuy = _state.coins >= radio.priceCoins;
+    final canBuy = _state.canAfford(radio.priceCoins);
 
     late final String label;
     late final Color background;

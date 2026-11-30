@@ -114,5 +114,13 @@
   - `RemoteCatalogService` baixa um catálogo versionado (`catalogVersion`, política `defaultAllUnlocked`, drones, peças e rádios), aplica overrides em runtime com fallback seguro para rede/JSON inválidos e mantém cache local reaplicado na Home; a Oficina expõe `workshop_sync_catalog_btn` para sincronização manual.
 - **Validação:** `flutter analyze --no-fatal-infos --no-fatal-warnings`: `No issues found!`; `flutter test`: **274 testes passando** (incluindo [garage_workshop_radio_test.dart](test/garage_workshop_radio_test.dart)).
 
+### Concluído (Dinheiro Infinito por Padrão)
+- **Economia com moedas infinitas (`lib/models/workshop.dart`, `lib/services/records_repository.dart`):**
+  - Criado `WorkshopEconomy` com `kDefaultInfiniteCoins = true`, `defaultInfiniteCoins` e `resetToDefaults()`.
+  - `WorkshopState` ganhou `infiniteCoins`, `canAfford(price)` e `coinsLabel` (`∞` quando infinito), com persistência em JSON retrocompatível (campo ausente assume o padrão infinito) e inclusão em `==`/`hashCode`.
+  - `RecordsRepository` aceita override opcional `infiniteCoins`, expõe `infiniteCoins`/`coinsLabel` e `setInfiniteCoins(bool)` persistente; compras de drone, peça, rádio e upgrade não descontam moedas quando o modo está ativo.
+- **UI (`home_menu_screen.dart`, `workshop_screen.dart`, `map_settings_modal.dart`):** saldo exibido via `coinsLabel` (`🪙 ∞`) na Home, na Oficina e no modal em voo; checagens de saldo usam `canAfford`.
+- **Validação:** `flutter analyze --no-fatal-infos --no-fatal-warnings`: `No issues found!`; `flutter test`: **279 testes passando** (incluindo os novos casos de dinheiro infinito em [workshop_and_coins_test.dart](test/workshop_and_coins_test.dart)).
+
 ### Próximo Passo Pendente
-- Publicar/atualizar `catalog/workshop_catalog.json` na branch `main` do repositório configurado em `RemoteCatalogService.defaultUrl` para o catálogo OTA alcançar dispositivos reais e validar a sincronização em Android. Quando quiser ativar a obrigatoriedade de compra, basta alterar `WorkshopCatalog.kDefaultAllUnlocked = false` em `lib/models/workshop.dart` (ou usar `MODO LOJA` na Oficina). Novas entregas (ex.: gerar APK) dependem de solicitação.
+- Expor um toggle de UI para `setInfiniteCoins` (Oficina/Configurações) alternando entre `🪙 ∞` e a economia real, e publicar/atualizar `catalog/workshop_catalog.json` na branch `main` do repositório configurado em `RemoteCatalogService.defaultUrl` para o catálogo OTA alcançar dispositivos reais e validar a sincronização em Android. Quando quiser ativar a obrigatoriedade de compra, basta alterar `WorkshopCatalog.kDefaultAllUnlocked = false` em `lib/models/workshop.dart` (ou usar `MODO LOJA` na Oficina). Novas entregas (ex.: gerar APK) dependem de solicitação.

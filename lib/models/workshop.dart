@@ -244,9 +244,21 @@ class WorkshopCatalog {
   }
 }
 
+/// Configuração econômica da Oficina.
+class WorkshopEconomy {
+  static const bool kDefaultInfiniteCoins = true;
+
+  static bool defaultInfiniteCoins = kDefaultInfiniteCoins;
+
+  static void resetToDefaults() {
+    defaultInfiniteCoins = kDefaultInfiniteCoins;
+  }
+}
+
 /// Estado imutável da Oficina: moedas, drones possuídos, peças, tuning e rádio.
 class WorkshopState {
   final int coins;
+  final bool infiniteCoins;
   final Set<String> ownedDroneIds;
   final String selectedDroneModelId;
   final bool allDronesUnlocked;
@@ -258,6 +270,7 @@ class WorkshopState {
 
   WorkshopState({
     int coins = 0,
+    bool? infiniteCoins,
     Set<String> ownedDroneIds = const {},
     String selectedDroneModelId = 'fpv_racer',
     bool? allDronesUnlocked,
@@ -267,6 +280,7 @@ class WorkshopState {
     RadioState? radioState,
     double? globalCameraFovDeg,
   })  : coins = coins < 0 ? 0 : coins,
+        infiniteCoins = infiniteCoins ?? WorkshopEconomy.defaultInfiniteCoins,
         allDronesUnlocked =
             allDronesUnlocked ?? WorkshopCatalog.defaultAllUnlocked,
         ownedDroneIds = _normalizeOwned(ownedDroneIds),
@@ -336,8 +350,12 @@ class WorkshopState {
       ownedDroneIds.contains(modelId) ||
       (WorkshopCatalog.byId(modelId)?.unlockedByDefault ?? false);
 
+  bool canAfford(int price) => infiniteCoins || coins >= price;
+
+  String get coinsLabel => infiniteCoins ? '∞' : '$coins';
+
   bool canPurchase(DroneModel model) =>
-      !isOwned(model.id) && coins >= model.priceCoins;
+      !isOwned(model.id) && canAfford(model.priceCoins);
 
   bool isPartOwned(String partId) =>
       ownedPartIds.contains(partId) ||
@@ -354,6 +372,7 @@ class WorkshopState {
 
   WorkshopState copyWith({
     int? coins,
+    bool? infiniteCoins,
     Set<String>? ownedDroneIds,
     String? selectedDroneModelId,
     bool? allDronesUnlocked,
@@ -366,6 +385,7 @@ class WorkshopState {
   }) {
     return WorkshopState(
       coins: coins ?? this.coins,
+      infiniteCoins: infiniteCoins ?? this.infiniteCoins,
       ownedDroneIds: ownedDroneIds ?? this.ownedDroneIds,
       selectedDroneModelId: selectedDroneModelId ?? this.selectedDroneModelId,
       allDronesUnlocked: allDronesUnlocked ?? this.allDronesUnlocked,
@@ -383,6 +403,7 @@ class WorkshopState {
     final tuningKeys = tuningByModelId.keys.toList()..sort();
     return {
       'coins': coins,
+      'infiniteCoins': infiniteCoins,
       'ownedDroneIds': ownedDroneIds.toList()..sort(),
       'selectedDroneModelId': selectedDroneModelId,
       'allDronesUnlocked': allDronesUnlocked,
@@ -398,6 +419,7 @@ class WorkshopState {
 
   factory WorkshopState.fromJson(Map<String, dynamic> json) {
     final rawCoins = json['coins'];
+    final rawInfiniteCoins = json['infiniteCoins'];
     final rawOwned = json['ownedDroneIds'];
     final rawSelected = json['selectedDroneModelId'];
     final rawUnlocked = json['allDronesUnlocked'];
@@ -420,6 +442,9 @@ class WorkshopState {
 
     return WorkshopState(
       coins: rawCoins is num ? rawCoins.toInt() : 0,
+      infiniteCoins: rawInfiniteCoins is bool
+          ? rawInfiniteCoins
+          : WorkshopEconomy.defaultInfiniteCoins,
       ownedDroneIds: <String>{
         if (rawOwned is List)
           for (final id in rawOwned)
@@ -488,6 +513,7 @@ class WorkshopState {
       other is WorkshopState &&
           runtimeType == other.runtimeType &&
           coins == other.coins &&
+          infiniteCoins == other.infiniteCoins &&
           selectedDroneModelId == other.selectedDroneModelId &&
           allDronesUnlocked == other.allDronesUnlocked &&
           globalCameraFovDeg == other.globalCameraFovDeg &&
@@ -500,6 +526,7 @@ class WorkshopState {
   @override
   int get hashCode => Object.hash(
         coins,
+        infiniteCoins,
         selectedDroneModelId,
         allDronesUnlocked,
         globalCameraFovDeg,

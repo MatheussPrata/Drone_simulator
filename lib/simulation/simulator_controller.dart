@@ -379,6 +379,8 @@ class SimulatorController extends ChangeNotifier {
   DroneModel get selectedDroneModel => _selectedDroneModel;
   WorkshopState get workshopState => records.workshopState;
   int get coins => records.coins;
+  bool get infiniteCoins => records.infiniteCoins;
+  String get coinsLabel => records.coinsLabel;
 
   MotorPart get activeMotorPart =>
       WorkshopPartsCatalog.motorById(_droneTuning.motorPartId) ??
