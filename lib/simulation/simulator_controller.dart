@@ -247,7 +247,10 @@ class SimulatorController extends ChangeNotifier {
     FeedbackService? feedback,
   })  : physics = physics ?? FlightPhysics(),
         sixDof = sixDof ?? QuadrotorPhysicsEngine(),
-        records = records ?? RecordsRepository(),
+        records = records ??
+            RecordsRepository(
+              infiniteCoins: WorkshopEconomy.kDefaultInfiniteCoins,
+            ),
         feedback = feedback ?? FeedbackService() {
     _waterZones = WorldGenerator.waterZonesFor(this.physics.activeMap);
     _applyMapWind(this.physics.activeMap);

@@ -99,8 +99,27 @@ jobs:
       - name: Build APK (release assinado)
         run: |
           flutter build apk --release \
+            --dart-define=INFINITE_COINS=false \
             --build-name="1.0.${{ github.run_number }}" \
             --build-number="${{ github.run_number }}"
+          mkdir -p build/release-artifacts
+          cp build/app/outputs/flutter-apk/app-release.apk \
+            build/release-artifacts/drone_simulator-normal.apk
+        env:
+          KEYSTORE_PATH: "release.jks"
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+
+      - name: Build APK Desenvolvedor (moedas infinitas)
+        run: |
+          flutter build apk --release \
+            --dart-define=INFINITE_COINS=true \
+            --build-name="1.0.${{ github.run_number }}-dev" \
+            --build-number="${{ github.run_number }}"
+          mkdir -p build/release-artifacts
+          cp build/app/outputs/flutter-apk/app-release.apk \
+            build/release-artifacts/drone_simulator-dev.apk
         env:
           KEYSTORE_PATH: "release.jks"
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -122,11 +141,17 @@ jobs:
         if: always()
         run: rm -f android/app/release.jks
 
-      - name: Upload APKs
+      - name: Upload APK Normal
         uses: actions/upload-artifact@v4
         with:
           name: release-apks
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: build/release-artifacts/drone_simulator-normal.apk
+
+      - name: Upload APK Desenvolvedor
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-apk-dev
+          path: build/release-artifacts/drone_simulator-dev.apk
 
       - name: Upload AAB
         uses: actions/upload-artifact@v4

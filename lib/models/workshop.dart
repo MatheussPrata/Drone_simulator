@@ -246,7 +246,10 @@ class WorkshopCatalog {
 
 /// Configuração econômica da Oficina.
 class WorkshopEconomy {
-  static const bool kDefaultInfiniteCoins = true;
+  static const bool kDefaultInfiniteCoins = bool.fromEnvironment(
+    'INFINITE_COINS',
+    defaultValue: false,
+  );
 
   static bool defaultInfiniteCoins = kDefaultInfiniteCoins;
 

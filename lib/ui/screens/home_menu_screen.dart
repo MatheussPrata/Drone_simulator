@@ -47,7 +47,10 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
   @override
   void initState() {
     super.initState();
-    _records = widget.recordsRepository ?? RecordsRepository();
+    _records = widget.recordsRepository ??
+        RecordsRepository(
+          infiniteCoins: WorkshopEconomy.kDefaultInfiniteCoins,
+        );
     _selectedModel = _records.selectedDroneModel;
     _selectedProfile = _selectedModel.profile;
     if (_records.hasSavedAcroSettings) {

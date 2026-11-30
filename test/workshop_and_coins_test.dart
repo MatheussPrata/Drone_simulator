@@ -182,20 +182,28 @@ void main() {
     });
   });
 
-  group('2b. Dinheiro infinito padrão', () {
+  group('2b. Dinheiro infinito (build Normal vs Desenvolvedor)', () {
     setUp(WorkshopEconomy.resetToDefaults);
 
-    test('WorkshopState.initial() usa dinheiro infinito por padrão', () {
+    test('sem --dart-define o padrão é moedas normais (build Normal)', () {
+      expect(WorkshopEconomy.kDefaultInfiniteCoins, isFalse);
+      expect(WorkshopEconomy.defaultInfiniteCoins, isFalse);
+
       final state = WorkshopState.initial();
-      expect(state.infiniteCoins, isTrue);
-      expect(state.coinsLabel, '∞');
-      expect(state.canAfford(999999), isTrue);
+      expect(state.infiniteCoins, isFalse);
+      expect(state.coinsLabel, '0');
+      expect(state.canAfford(999999), isFalse);
+
+      final repo = RecordsRepository(store: InMemoryKeyValueStore());
+      expect(repo.infiniteCoins, isFalse);
+      expect(repo.coinsLabel, '0');
     });
 
-    test('compra drone, peça, rádio e upgrade com saldo zero sem cobrar',
+    test(
+        'com infiniteCoins: true compra drone, peça, rádio e upgrade com saldo zero',
         () async {
       final store = InMemoryKeyValueStore();
-      final repo = RecordsRepository(store: store);
+      final repo = RecordsRepository(store: store, infiniteCoins: true);
       await repo.loadAll();
 
       expect(repo.infiniteCoins, isTrue);
@@ -220,7 +228,7 @@ void main() {
 
     test('setInfiniteCoins(false) volta a cobrar normalmente', () async {
       final store = InMemoryKeyValueStore();
-      final repo = RecordsRepository(store: store);
+      final repo = RecordsRepository(store: store, infiniteCoins: true);
       await repo.loadAll();
       await repo.addCoins(500);
 
@@ -246,13 +254,18 @@ void main() {
 
       json.remove('infiniteCoins');
       final restored = WorkshopState.fromJson(json);
+      expect(restored.infiniteCoins, isFalse);
       expect(restored.infiniteCoins, WorkshopEconomy.defaultInfiniteCoins);
       expect(restored.coins, 120);
     });
 
     test('backup round-trip preserva o modo de dinheiro infinito', () async {
-      final source = RecordsRepository(store: InMemoryKeyValueStore());
+      final source = RecordsRepository(
+        store: InMemoryKeyValueStore(),
+        infiniteCoins: true,
+      );
       await source.loadAll();
+      expect(source.infiniteCoins, isTrue);
       expect(await source.purchaseDroneModel('pro_cine'), isTrue);
       expect(await source.purchasePart('motor_eco_2004'), isTrue);
       expect(await source.purchaseRadio('radio_sport_6ch'), isTrue);
@@ -270,6 +283,44 @@ void main() {
       expect(target.infiniteCoins, isTrue);
       expect(target.coins, source.coins);
       expect(target.workshopState, equals(source.workshopState));
+    });
+
+    test('APK Normal sobrepõe estado salvo do APK Dev (infinito -> normal)',
+        () async {
+      final store = InMemoryKeyValueStore();
+      final dev = RecordsRepository(store: store, infiniteCoins: true);
+      await dev.loadAll();
+      await dev.addCoins(500);
+      await dev.setInfiniteCoins(true);
+      expect(dev.infiniteCoins, isTrue);
+
+      final normal = RecordsRepository(store: store, infiniteCoins: false);
+      await normal.loadAll();
+
+      expect(normal.infiniteCoins, isFalse);
+      expect(normal.coins, 500);
+      expect(normal.coinsLabel, '500');
+      expect(await normal.purchaseDroneModel('pro_cine'), isTrue);
+      expect(normal.coins, 50);
+    });
+
+    test('APK Dev sobrepõe estado salvo do APK Normal (normal -> infinito)',
+        () async {
+      final store = InMemoryKeyValueStore();
+      final normal = RecordsRepository(store: store, infiniteCoins: false);
+      await normal.loadAll();
+      await normal.addCoins(300);
+      await normal.setInfiniteCoins(false);
+      expect(normal.infiniteCoins, isFalse);
+
+      final dev = RecordsRepository(store: store, infiniteCoins: true);
+      await dev.loadAll();
+
+      expect(dev.infiniteCoins, isTrue);
+      expect(dev.coins, 300);
+      expect(dev.coinsLabel, '∞');
+      expect(await dev.purchaseDroneModel('xclass_hyper'), isTrue);
+      expect(dev.coins, 300);
     });
   });
 
