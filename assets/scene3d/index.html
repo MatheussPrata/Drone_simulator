@@ -1707,7 +1707,15 @@
         propellerColorHex: '#263238',
         bladeCount: 3,
         ducted: false,
-        cameraLensType: 'analog'
+        cameraLensType: 'analog',
+        batteryPartId: 'battery_stock_3s',
+        batteryVisualStyle: 'compact_lipo',
+        batteryColorHex: '#1E293B',
+        batteryPackScale: 1.0,
+        gpsPartId: 'gps_basic',
+        gpsVisualStyle: 'integrated',
+        gpsColorHex: '#64748B',
+        gpsAntennaScale: 1.0
       };
 
       var VALID_FRAME_TYPES = {
@@ -1736,6 +1744,20 @@
         action4k: true,
         cinemaGimbal: true,
         starlight: true
+      };
+
+      var VALID_BATTERY_STYLES = {
+        compact_lipo: true,
+        race_pack: true,
+        heavy_6s: true,
+        liion_cells: true
+      };
+
+      var VALID_GPS_STYLES = {
+        integrated: true,
+        ceramic_fin: true,
+        mast_puck: true,
+        rtk_dual: true
       };
 
       function normalizeFrameType(frameType) {
@@ -1781,6 +1803,26 @@
           return value;
         }
         return 'analog';
+      }
+
+      function normalizeBatteryStyle(value) {
+        if (typeof value === 'string' && VALID_BATTERY_STYLES[value]) {
+          return value;
+        }
+        return 'compact_lipo';
+      }
+
+      function normalizeGpsStyle(value) {
+        if (typeof value === 'string' && VALID_GPS_STYLES[value]) {
+          return value;
+        }
+        return 'integrated';
+      }
+
+      function clampModuleScale(value, fallback) {
+        var n = Number(value);
+        if (!isFinite(n) || n <= 0) return fallback;
+        return Math.max(0.5, Math.min(2.2, n));
       }
 
       // ── Adesivos Procedurais Offline (CanvasTexture, zero CDN) ──
@@ -2029,6 +2071,234 @@
         };
         var camMount = cameraMounts[fType] || cameraMounts.racer;
 
+        // Pontos de fixação da bateria (centro do pack) por tipo de chassi.
+        var batteryMounts = {
+          mini: { y: 0.088, z: 0.020, scale: 0.78 },
+          cinewhoop: { y: 0.092, z: 0.030, scale: 0.82 },
+          cinema: { y: 0.122, z: 0.020, scale: 1.12 },
+          racer: { y: 0.108, z: 0.045, scale: 0.98 },
+          freestyle: { y: 0.098, z: 0.045, scale: 1.0 },
+          longrange: { y: 0.100, z: -0.010, scale: 1.08 },
+          hexacopter: { y: 0.118, z: 0.000, scale: 1.02 },
+          xclass: { y: 0.132, z: 0.000, scale: 1.28 }
+        };
+        var batteryMount = batteryMounts[fType] || batteryMounts.racer;
+
+        // Pontos de fixação do GPS (base do módulo) por tipo de chassi.
+        var gpsMounts = {
+          mini: { y: 0.060, z: 0.095 },
+          cinewhoop: { y: 0.068, z: 0.115 },
+          cinema: { y: 0.100, z: 0.150 },
+          racer: { y: 0.060, z: 0.160 },
+          freestyle: { y: 0.064, z: 0.175 },
+          longrange: { y: 0.070, z: 0.155 },
+          hexacopter: { y: 0.095, z: 0.130 },
+          xclass: { y: 0.100, z: 0.190 }
+        };
+        var gpsMount = gpsMounts[fType] || gpsMounts.racer;
+
+        function addBatteryModule(group, frameType) {
+          if (isGhost) return;
+          var mount = batteryMounts[frameType] || batteryMounts.racer;
+          var packScale = clampModuleScale(droneAppearance.batteryPackScale, 1.0) * mount.scale;
+          var style = normalizeBatteryStyle(droneAppearance.batteryVisualStyle);
+          var color = normalizeHexColor(droneAppearance.batteryColorHex, '#1E293B');
+          var packMat = new THREE.MeshStandardMaterial({ color: color, roughness: 0.55, metalness: 0.18 });
+          var shellMat = new THREE.MeshStandardMaterial({ color: 0x1b2026, roughness: 0.6, metalness: 0.22 });
+          var blackMat = new THREE.MeshStandardMaterial({ color: 0x0a0c0f, roughness: 0.82, metalness: 0.08 });
+          var labelMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.6, metalness: 0.05 });
+          var wireRed = new THREE.MeshStandardMaterial({ color: 0xd12b2b, roughness: 0.5, metalness: 0.1 });
+          var wireBlack = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.5, metalness: 0.1 });
+          var plugYellow = new THREE.MeshStandardMaterial({ color: 0xf5c518, roughness: 0.35, metalness: 0.3 });
+          var metalMat = new THREE.MeshStandardMaterial({ color: 0xc7d0d9, roughness: 0.22, metalness: 0.92 });
+
+          function addBoxTo(w, h, d, mat, x, y, z, rx, ry, rz) {
+            var mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+            mesh.position.set(x, y, z);
+            if (rx) mesh.rotation.x = rx;
+            if (ry) mesh.rotation.y = ry;
+            if (rz) mesh.rotation.z = rz;
+            group.add(mesh);
+            return mesh;
+          }
+
+          function addCylTo(rTop, rBottom, h, seg, mat, x, y, z, rx, ry, rz) {
+            var mesh = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBottom, h, seg), mat);
+            mesh.position.set(x, y, z);
+            if (rx) mesh.rotation.x = rx;
+            if (ry) mesh.rotation.y = ry;
+            if (rz) mesh.rotation.z = rz;
+            group.add(mesh);
+            return mesh;
+          }
+
+          var by = mount.y;
+          var bz = mount.z;
+
+          if (style === 'race_pack') {
+            // Pack racing chanfrado, faixa lateral colorida, duas cintas e plugue XT60.
+            var raceW = 0.096 * packScale;
+            var raceH = 0.050 * packScale;
+            var raceD = 0.150 * packScale;
+            addBoxTo(raceW, raceH, raceD, shellMat, 0, by, bz);
+            addBoxTo(raceW * 0.82, raceH * 0.72, 0.020 * packScale, shellMat, 0, by, bz - raceD * 0.5, 0.5, 0, 0);
+            addBoxTo(raceW * 0.82, raceH * 0.72, 0.020 * packScale, shellMat, 0, by, bz + raceD * 0.5, -0.5, 0, 0);
+            addBoxTo(raceW + 0.006, raceH * 0.34, raceD * 0.72, packMat, 0, by, bz);
+            [-0.032, 0.032].forEach(function (sz) {
+              addBoxTo(raceW + 0.010, raceH + 0.008, 0.016 * packScale, blackMat, 0, by, bz + sz * packScale);
+            });
+            var raceCableZ = bz + raceD * 0.56;
+            addCylTo(0.004, 0.004, 0.045 * packScale, 8, wireRed, -0.014, by + 0.012, raceCableZ, Math.PI / 2, 0, 0);
+            addCylTo(0.004, 0.004, 0.045 * packScale, 8, wireBlack, 0.014, by + 0.012, raceCableZ, Math.PI / 2, 0, 0);
+            addBoxTo(0.038 * packScale, 0.020 * packScale, 0.026 * packScale, plugYellow, 0, by + 0.012, raceCableZ + 0.026 * packScale);
+            return;
+          }
+
+          if (style === 'heavy_6s') {
+            // Pack 6S alto, listra lateral, cintas largas, bloco de balanceamento e XT60 grosso.
+            var heavyW = 0.118 * packScale;
+            var heavyH = 0.082 * packScale;
+            var heavyD = 0.188 * packScale;
+            addBoxTo(heavyW, heavyH, heavyD, shellMat, 0, by, bz);
+            addBoxTo(heavyW + 0.006, heavyH * 0.30, heavyD * 0.80, packMat, 0, by, bz);
+            [-0.050, 0.050].forEach(function (sz) {
+              addBoxTo(heavyW + 0.012, heavyH + 0.010, 0.024 * packScale, blackMat, 0, by, bz + sz * packScale);
+            });
+            addBoxTo(0.044 * packScale, 0.014 * packScale, 0.030 * packScale, blackMat, 0.018, by + heavyH * 0.5 + 0.006, bz + heavyD * 0.30);
+            var heavyCableZ = bz + heavyD * 0.55;
+            addCylTo(0.007, 0.007, 0.058 * packScale, 8, wireRed, -0.020, by + 0.016, heavyCableZ, Math.PI / 2, 0, 0);
+            addCylTo(0.007, 0.007, 0.058 * packScale, 8, wireBlack, 0.020, by + 0.016, heavyCableZ, Math.PI / 2, 0, 0);
+            addBoxTo(0.052 * packScale, 0.026 * packScale, 0.034 * packScale, plugYellow, 0, by + 0.016, heavyCableZ + 0.034 * packScale);
+            return;
+          }
+
+          if (style === 'liion_cells') {
+            // Células cilíndricas 21700 lado a lado com tampas metálicas e cinta central.
+            var cellCount = packScale >= 1.18 ? 4 : 3;
+            var cellR = 0.021 * packScale;
+            var cellLen = 0.150 * packScale;
+            var spacing = cellR * 2.15;
+            var startX = -spacing * (cellCount - 1) * 0.5;
+            for (var c = 0; c < cellCount; c++) {
+              var cx = startX + c * spacing;
+              addCylTo(cellR, cellR, cellLen, 16, packMat, cx, by, bz, Math.PI / 2, 0, 0);
+              addCylTo(cellR * 0.96, cellR * 0.96, 0.008 * packScale, 16, metalMat, cx, by, bz - cellLen * 0.5, Math.PI / 2, 0, 0);
+              addCylTo(cellR * 0.96, cellR * 0.96, 0.008 * packScale, 16, metalMat, cx, by, bz + cellLen * 0.5, Math.PI / 2, 0, 0);
+            }
+            addBoxTo(spacing * cellCount + 0.004, cellR * 2.1, 0.018 * packScale, blackMat, 0, by, bz);
+            var liCableZ = bz + cellLen * 0.54;
+            addCylTo(0.004, 0.004, 0.040 * packScale, 8, wireRed, startX, by + 0.008, liCableZ, Math.PI / 2, 0, 0);
+            addCylTo(0.004, 0.004, 0.040 * packScale, 8, wireBlack, startX + spacing, by + 0.008, liCableZ, Math.PI / 2, 0, 0);
+            addBoxTo(0.030 * packScale, 0.016 * packScale, 0.020 * packScale, plugYellow, startX + spacing * 0.5, by + 0.008, liCableZ + 0.022 * packScale);
+            return;
+          }
+
+          // 'compact_lipo': bloco LiPo compacto com cinta preta e plugue discreto.
+          var lipoW = 0.100 * packScale;
+          var lipoH = 0.052 * packScale;
+          var lipoD = 0.158 * packScale;
+          addBoxTo(lipoW, lipoH, lipoD, packMat, 0, by, bz);
+          addBoxTo(lipoW + 0.006, lipoH + 0.006, 0.030 * packScale, blackMat, 0, by, bz);
+          addBoxTo(lipoW * 0.62, 0.006, lipoD * 0.70, labelMat, 0, by + lipoH * 0.5 + 0.002, bz);
+          var lipoPlugZ = bz + lipoD * 0.54;
+          addCylTo(0.0035, 0.0035, 0.032 * packScale, 8, wireBlack, -0.012, by + 0.008, lipoPlugZ, Math.PI / 2, 0, 0);
+          addBoxTo(0.026 * packScale, 0.014 * packScale, 0.022 * packScale, blackMat, 0.012, by + 0.008, lipoPlugZ + 0.018 * packScale);
+        }
+
+        function addGpsModule(group, frameType) {
+          if (isGhost) return;
+          var mount = gpsMounts[frameType] || gpsMounts.racer;
+          var antennaScale = clampModuleScale(droneAppearance.gpsAntennaScale, 1.0);
+          var style = normalizeGpsStyle(droneAppearance.gpsVisualStyle);
+          var color = normalizeHexColor(droneAppearance.gpsColorHex, '#64748B');
+          var ringMat = new THREE.MeshStandardMaterial({ color: color, roughness: 0.35, metalness: 0.4 });
+          var tpuMat = new THREE.MeshStandardMaterial({ color: 0x0b0d10, roughness: 0.88, metalness: 0.05 });
+          var carbonMat = new THREE.MeshStandardMaterial({ color: 0x15181c, roughness: 0.5, metalness: 0.55 });
+          var whiteMat = new THREE.MeshStandardMaterial({ color: 0xe8edf2, roughness: 0.45, metalness: 0.2 });
+          var metalMat = new THREE.MeshStandardMaterial({ color: 0xc7d0d9, roughness: 0.2, metalness: 0.95 });
+          var ledMat = new THREE.MeshStandardMaterial({
+            color: 0x1cff6a,
+            emissive: 0x1cff6a,
+            emissiveIntensity: 2.2,
+            roughness: 0.25,
+            metalness: 0.1
+          });
+
+          function addBoxTo(w, h, d, mat, x, y, z, rx, ry, rz) {
+            var mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+            mesh.position.set(x, y, z);
+            if (rx) mesh.rotation.x = rx;
+            if (ry) mesh.rotation.y = ry;
+            if (rz) mesh.rotation.z = rz;
+            group.add(mesh);
+            return mesh;
+          }
+
+          function addCylTo(rTop, rBottom, h, seg, mat, x, y, z, rx, ry, rz) {
+            var mesh = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBottom, h, seg), mat);
+            mesh.position.set(x, y, z);
+            if (rx) mesh.rotation.x = rx;
+            if (ry) mesh.rotation.y = ry;
+            if (rz) mesh.rotation.z = rz;
+            group.add(mesh);
+            return mesh;
+          }
+
+          var gy = mount.y;
+          var gz = mount.z;
+
+          if (style === 'ceramic_fin') {
+            // Suporte traseiro inclinado em TPU + patch cerâmico quadrado + ponto metálico + LED.
+            addBoxTo(0.030, 0.060 * antennaScale, 0.016, tpuMat, 0, gy + 0.028 * antennaScale, gz, -0.45, 0, 0);
+            addBoxTo(0.062 * antennaScale, 0.008, 0.062 * antennaScale, ringMat, 0, gy + 0.058 * antennaScale, gz, -0.45, 0, 0);
+            addCylTo(0.010 * antennaScale, 0.010 * antennaScale, 0.006, 14, metalMat, 0, gy + 0.063 * antennaScale, gz, -0.45, 0, 0);
+            var finLed = new THREE.Mesh(new THREE.SphereGeometry(0.0065, 8, 8), ledMat);
+            finLed.position.set(0.026 * antennaScale, gy + 0.060 * antennaScale, gz - 0.008);
+            group.add(finLed);
+            return;
+          }
+
+          if (style === 'mast_puck') {
+            // Mastro vertical de fibra de carbono + puck circular com anel colorido + LED.
+            var mastH = 0.135 * antennaScale;
+            addCylTo(0.0065, 0.008, mastH, 10, carbonMat, 0, gy + mastH * 0.5, gz);
+            addCylTo(0.046 * antennaScale, 0.050 * antennaScale, 0.024 * antennaScale, 20, carbonMat, 0, gy + mastH + 0.010 * antennaScale, gz);
+            addCylTo(0.030 * antennaScale, 0.030 * antennaScale, 0.007, 18, ringMat, 0, gy + mastH + 0.024 * antennaScale, gz);
+            var mastLed = new THREE.Mesh(new THREE.SphereGeometry(0.007, 8, 8), ledMat);
+            mastLed.position.set(0, gy + mastH + 0.028 * antennaScale, gz - 0.020 * antennaScale);
+            group.add(mastLed);
+            return;
+          }
+
+          if (style === 'rtk_dual') {
+            // Torre reforçada + barra com cúpula RTK principal + antena secundária + LED brilhante.
+            var towerH = 0.105 * antennaScale;
+            [-0.018, 0.018].forEach(function (sx) {
+              addCylTo(0.0055, 0.0065, towerH, 8, carbonMat, sx, gy + towerH * 0.5, gz);
+            });
+            addBoxTo(0.080 * antennaScale, 0.012, 0.026, carbonMat, 0, gy + towerH, gz);
+            addCylTo(0.034 * antennaScale, 0.038 * antennaScale, 0.026 * antennaScale, 18, whiteMat, -0.018, gy + towerH + 0.018 * antennaScale, gz);
+            addCylTo(0.024 * antennaScale, 0.024 * antennaScale, 0.007, 16, ringMat, -0.018, gy + towerH + 0.033 * antennaScale, gz);
+            addCylTo(0.005 * antennaScale, 0.006 * antennaScale, 0.058 * antennaScale, 8, carbonMat, 0.034, gy + towerH + 0.030 * antennaScale, gz);
+            addCylTo(0.011 * antennaScale, 0.011 * antennaScale, 0.012, 12, ringMat, 0.034, gy + towerH + 0.062 * antennaScale, gz);
+            var rtkLed = new THREE.Mesh(new THREE.SphereGeometry(0.0085, 10, 10), ledMat);
+            rtkLed.position.set(-0.018, gy + towerH + 0.040 * antennaScale, gz);
+            group.add(rtkLed);
+            var rtkGlow = new THREE.PointLight(0x1cff6a, 0.35, 0.6, 2.0);
+            rtkGlow.position.copy(rtkLed.position);
+            group.add(rtkGlow);
+            return;
+          }
+
+          // 'integrated': placa/puck discreto rente ao chassi, sem mastro.
+          addBoxTo(0.070 * antennaScale, 0.010, 0.052 * antennaScale, tpuMat, 0, gy, gz);
+          addCylTo(0.026 * antennaScale, 0.028 * antennaScale, 0.012, 16, carbonMat, 0, gy + 0.010, gz);
+          addCylTo(0.020 * antennaScale, 0.020 * antennaScale, 0.004, 14, ringMat, 0, gy + 0.017, gz);
+          var intLed = new THREE.Mesh(new THREE.SphereGeometry(0.0055, 8, 8), ledMat);
+          intLed.position.set(0.028 * antennaScale, gy + 0.012, gz - 0.016);
+          group.add(intLed);
+        }
+
         function addCameraModule() {
           if (isGhost) return;
           var lensType = normalizeCameraLensType(droneAppearance.cameraLensType);
@@ -2225,12 +2495,9 @@
             { x: 0.225, z: 0.215, isFront: false, isRight: true, spinDir: -1 },
             { x: -0.225, z: 0.215, isFront: false, isRight: false, spinDir: 1 }
           ];
-          // Chassis alongado "bus"
+          // Chassis alongado "bus" (bateria/GPS são adicionados pelos módulos dedicados)
           addBox(0.145, 0.052, 0.37, bodyMat, 0, 0.032, 0);
           addBox(0.135, 0.012, 0.35, armMat, 0, 0.062, 0);
-          // Bateria LiPo montada no topo + cinta colorida
-          addBox(0.098, 0.062, 0.165, darkMat, 0, 0.098, 0.045);
-          addBox(0.106, 0.068, 0.032, accentMat, 0, 0.098, 0.045);
           if (!isGhost) {
             // Câmera de ação inclinada na frente
             addBox(0.078, 0.056, 0.046, darkMat, 0, 0.094, -0.128, -0.45, 0, 0);
@@ -2262,16 +2529,7 @@
           ];
           addBox(0.175, 0.064, 0.39, bodyMat, 0, 0.038, 0);
           addBox(0.075, 0.016, 0.34, accentMat, 0, 0.076, -0.01);
-          // Mastro GPS elevado na traseira
-          var gpsMast = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.008, 0.145, 8), motorMat);
-          gpsMast.position.set(0, 0.135, 0.155);
-          targetGroup.add(gpsMast);
-          var gpsPuck = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.048, 0.022, 16), bodyMat);
-          gpsPuck.position.set(0, 0.212, 0.155);
-          targetGroup.add(gpsPuck);
-          var gpsRing = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.008, 12), accentMat);
-          gpsRing.position.set(0, 0.226, 0.155);
-          targetGroup.add(gpsRing);
+          // GPS é adicionado por addGpsModule() (fonte única de verdade).
           if (!isGhost) {
             var lrCam = new THREE.Mesh(new THREE.SphereGeometry(0.036, 12, 12), darkMat);
             lrCam.position.set(0, 0.022, -0.205);
@@ -2415,6 +2673,10 @@
 
         // Módulo de câmera extra conforme o tipo de lente escolhido.
         addCameraModule();
+
+        // Bateria e GPS são a fonte única de verdade para todos os chassis.
+        addBatteryModule(targetGroup, fType);
+        addGpsModule(targetGroup, fType);
 
         var bellScale = clampBellScale(droneAppearance.bellScale);
         var motorHeight = motorH * bellScale;
@@ -2659,7 +2921,15 @@
           bladeCount: droneAppearance.bladeCount,
           ducted: !!droneAppearance.ducted,
           bellScale: droneAppearance.bellScale,
-          cameraLensType: droneAppearance.cameraLensType
+          cameraLensType: droneAppearance.cameraLensType,
+          batteryPartId: droneAppearance.batteryPartId,
+          batteryVisualStyle: droneAppearance.batteryVisualStyle,
+          batteryColorHex: droneAppearance.batteryColorHex,
+          batteryPackScale: droneAppearance.batteryPackScale,
+          gpsPartId: droneAppearance.gpsPartId,
+          gpsVisualStyle: droneAppearance.gpsVisualStyle,
+          gpsColorHex: droneAppearance.gpsColorHex,
+          gpsAntennaScale: droneAppearance.gpsAntennaScale
         };
 
         if (typeof data.frameType === 'string' && data.frameType.length > 0) {
@@ -2710,6 +2980,42 @@
         if (data.cameraLensType !== undefined && data.cameraLensType !== null) {
           droneAppearance.cameraLensType = normalizeCameraLensType(data.cameraLensType);
         }
+        if (typeof data.batteryPartId === 'string' && data.batteryPartId.length > 0) {
+          droneAppearance.batteryPartId = data.batteryPartId;
+        }
+        if (data.batteryVisualStyle !== undefined && data.batteryVisualStyle !== null) {
+          droneAppearance.batteryVisualStyle = normalizeBatteryStyle(data.batteryVisualStyle);
+        }
+        if (data.batteryColorHex !== undefined && data.batteryColorHex !== null) {
+          droneAppearance.batteryColorHex = normalizeHexColor(
+            data.batteryColorHex,
+            droneAppearance.batteryColorHex
+          );
+        }
+        if (data.batteryPackScale !== undefined && data.batteryPackScale !== null) {
+          droneAppearance.batteryPackScale = clampModuleScale(
+            data.batteryPackScale,
+            droneAppearance.batteryPackScale
+          );
+        }
+        if (typeof data.gpsPartId === 'string' && data.gpsPartId.length > 0) {
+          droneAppearance.gpsPartId = data.gpsPartId;
+        }
+        if (data.gpsVisualStyle !== undefined && data.gpsVisualStyle !== null) {
+          droneAppearance.gpsVisualStyle = normalizeGpsStyle(data.gpsVisualStyle);
+        }
+        if (data.gpsColorHex !== undefined && data.gpsColorHex !== null) {
+          droneAppearance.gpsColorHex = normalizeHexColor(
+            data.gpsColorHex,
+            droneAppearance.gpsColorHex
+          );
+        }
+        if (data.gpsAntennaScale !== undefined && data.gpsAntennaScale !== null) {
+          droneAppearance.gpsAntennaScale = clampModuleScale(
+            data.gpsAntennaScale,
+            droneAppearance.gpsAntennaScale
+          );
+        }
 
         var needsRebuild =
           previous.frameType !== currentFrameType ||
@@ -2718,7 +3024,15 @@
           previous.bladeCount !== droneAppearance.bladeCount ||
           previous.ducted !== !!droneAppearance.ducted ||
           previous.bellScale !== droneAppearance.bellScale ||
-          previous.cameraLensType !== droneAppearance.cameraLensType;
+          previous.cameraLensType !== droneAppearance.cameraLensType ||
+          previous.batteryPartId !== droneAppearance.batteryPartId ||
+          previous.batteryVisualStyle !== droneAppearance.batteryVisualStyle ||
+          previous.batteryColorHex !== droneAppearance.batteryColorHex ||
+          previous.batteryPackScale !== droneAppearance.batteryPackScale ||
+          previous.gpsPartId !== droneAppearance.gpsPartId ||
+          previous.gpsVisualStyle !== droneAppearance.gpsVisualStyle ||
+          previous.gpsColorHex !== droneAppearance.gpsColorHex ||
+          previous.gpsAntennaScale !== droneAppearance.gpsAntennaScale;
 
         if (needsRebuild) {
           rebuildDroneModels(currentFrameType);

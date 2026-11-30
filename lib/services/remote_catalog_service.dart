@@ -56,6 +56,8 @@ class RemoteCatalogPayload {
   final List<MotorPart> motors;
   final List<PropellerPart> propellers;
   final List<CameraPart> cameras;
+  final List<BatteryPart> batteries;
+  final List<GpsPart> gpsModules;
   final List<DecalStyle> decals;
   final List<RadioModel> radios;
 
@@ -68,6 +70,8 @@ class RemoteCatalogPayload {
     this.motors = const [],
     this.propellers = const [],
     this.cameras = const [],
+    this.batteries = const [],
+    this.gpsModules = const [],
     this.decals = const [],
     this.radios = const [],
   });
@@ -81,6 +85,8 @@ class RemoteCatalogPayload {
         'motors': motors.map((part) => part.toJson()).toList(),
         'propellers': propellers.map((part) => part.toJson()).toList(),
         'cameras': cameras.map((part) => part.toJson()).toList(),
+        'batteries': batteries.map((part) => part.toJson()).toList(),
+        'gpsModules': gpsModules.map((part) => part.toJson()).toList(),
         'decals': decals.map((part) => part.toJson()).toList(),
         'radios': radios.map((radio) => radio.toJson()).toList(),
       };
@@ -123,6 +129,11 @@ class RemoteCatalogPayload {
         PropellerPart.fromJson,
       ),
       cameras: parseList<CameraPart>(json['cameras'], CameraPart.fromJson),
+      batteries: parseList<BatteryPart>(
+        json['batteries'],
+        BatteryPart.fromJson,
+      ),
+      gpsModules: parseList<GpsPart>(json['gpsModules'], GpsPart.fromJson),
       decals: parseList<DecalStyle>(json['decals'], DecalStyle.fromJson),
       radios: parseList<RadioModel>(json['radios'], RadioModel.fromJson),
     );
@@ -156,11 +167,15 @@ class RemoteCatalogService {
     if (payload.motors.isNotEmpty ||
         payload.propellers.isNotEmpty ||
         payload.cameras.isNotEmpty ||
+        payload.batteries.isNotEmpty ||
+        payload.gpsModules.isNotEmpty ||
         payload.decals.isNotEmpty) {
       WorkshopPartsCatalog.applyOverrides(
         motors: payload.motors.isEmpty ? null : payload.motors,
         propellers: payload.propellers.isEmpty ? null : payload.propellers,
         cameras: payload.cameras.isEmpty ? null : payload.cameras,
+        batteries: payload.batteries.isEmpty ? null : payload.batteries,
+        gpsModules: payload.gpsModules.isEmpty ? null : payload.gpsModules,
         decals: payload.decals.isEmpty ? null : payload.decals,
       );
     }

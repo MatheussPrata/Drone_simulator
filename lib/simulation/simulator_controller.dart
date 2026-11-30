@@ -301,6 +301,8 @@ class SimulatorController extends ChangeNotifier {
         model: _selectedDroneModel,
       ),
     );
+    // Mantém a rejeição de vento do GPS equipado coerente após trocar peças.
+    _applyMapWind(activeMap);
   }
 
   // ── Getters de estado ──
@@ -394,6 +396,12 @@ class SimulatorController extends ChangeNotifier {
   CameraPart get activeCameraPart =>
       WorkshopPartsCatalog.cameraById(_droneTuning.cameraPartId) ??
       WorkshopPartsCatalog.defaultCameras.first;
+  BatteryPart get activeBatteryPart =>
+      WorkshopPartsCatalog.batteryById(_droneTuning.batteryPartId) ??
+      WorkshopPartsCatalog.defaultBatteries.first;
+  GpsPart get activeGpsPart =>
+      WorkshopPartsCatalog.gpsModuleById(_droneTuning.gpsPartId) ??
+      WorkshopPartsCatalog.defaultGpsModules.first;
   DecalStyle get activeDecalStyle =>
       WorkshopPartsCatalog.decalById(_droneTuning.decalId) ??
       WorkshopPartsCatalog.defaultDecals.first;
@@ -1650,10 +1658,12 @@ class SimulatorController extends ChangeNotifier {
           break;
       }
     }
+    final gpsWindRejection = activeGpsPart.windRejection.clamp(0.0, 0.6);
     sixDof.baseWindWorld =
         _windMultiplier == 1.0 ? base : base * _windMultiplier;
     sixDof.turbulenceIntensity =
-        _windMultiplier == 1.0 ? turb : turb * _windMultiplier;
+        (_windMultiplier == 1.0 ? turb : turb * _windMultiplier) *
+            (1.0 - gpsWindRejection);
     _windSpeedMps = sixDof.baseWindWorld.length;
     if (_windSpeedMps > 0.01) {
       _windDirectionDeg =
@@ -1663,6 +1673,27 @@ class SimulatorController extends ChangeNotifier {
                   360.0) %
               360.0;
     }
+  }
+
+  /// Severidade determinística (0.0..1.0) de degradação do GPS, considerando
+  /// vento, rajadas, chuva e o preset climático atual. Não usa aleatoriedade.
+  double _computeGpsFailureSeverity() {
+    final weather = _weatherProfile;
+    final windSeverity = (weather.baseWindMs / 12.0).clamp(0.0, 1.0);
+    final gustSeverity = weather.gustIntensity.clamp(0.0, 1.0);
+    final rainSeverity = weather.rainIntensity.clamp(0.0, 1.0);
+    final presetSeverity = switch (weather.preset) {
+      WeatherPreset.clear => 0.05,
+      WeatherPreset.windy => 0.45,
+      WeatherPreset.rainy => 0.55,
+      WeatherPreset.foggy => 0.25,
+      WeatherPreset.storm => 0.95,
+    };
+    final severity = 0.35 * windSeverity +
+        0.30 * gustSeverity +
+        0.20 * rainSeverity +
+        0.15 * presetSeverity;
+    return severity.clamp(0.0, 1.0);
   }
 
   void start() {
@@ -2228,9 +2259,14 @@ class SimulatorController extends ChangeNotifier {
     _updateRadioFailsafe(dt);
     _updateAutoManeuver(dt);
 
-    // Falhas realistas opcionais ("Modo Realista").
-    _isGpsLost =
-        _weatherProfile.realisticFailuresEnabled && _weatherProfile.gpsLossEnabled;
+    // Falhas realistas opcionais ("Modo Realista"). A severidade é determinística
+    // e o módulo de GPS equipado resiste enquanto ela não superar sua tolerância.
+    // gps_basic tem failureResistance == 0.0, mantendo o comportamento anterior.
+    final gpsFailureSeverity = _computeGpsFailureSeverity();
+    _isGpsLost = _weatherProfile.realisticFailuresEnabled &&
+        _weatherProfile.gpsLossEnabled &&
+        (activeGpsPart.failureResistance <= 0.0 ||
+            gpsFailureSeverity > activeGpsPart.failureResistance);
     if (_weatherProfile.realisticFailuresEnabled &&
         _weatherProfile.criticalBatteryRthEnabled &&
         _battery <= 15.0 &&
@@ -2294,9 +2330,11 @@ class SimulatorController extends ChangeNotifier {
         timeSec: _simulationTimeSec,
         corridorFactor: corridorFactor,
       );
+      final gpsWindRejection = activeGpsPart.windRejection.clamp(0.0, 0.6);
       final turbScale =
           (0.08 * _weatherProfile.gustIntensity + 0.18 * corridorFactor) *
-              _windMultiplier;
+              _windMultiplier *
+              (1.0 - gpsWindRejection);
       if (turbScale > 0.001) {
         externalTurbulenceForce = Vec3(
           (weatherWind.wx - sixDof.baseWindWorld.x) * turbScale,
@@ -2690,8 +2728,12 @@ class SimulatorController extends ChangeNotifier {
     if (_status == SimulatorStatus.flying ||
         _status == SimulatorStatus.hovering ||
         _status == SimulatorStatus.takingOff) {
+      // GPS de alta confiabilidade de RTH mantém o retorno automático mesmo
+      // com perda de GPS, em vez de executar apenas um pouso no local.
+      final gpsRthCapable =
+          !_isGpsLost || activeGpsPart.rthReliability >= 0.85;
       final canRth =
-          hasRadioCapability(RadioCapability.returnToHome) && !_isGpsLost;
+          hasRadioCapability(RadioCapability.returnToHome) && gpsRthCapable;
       if (canRth) {
         _status = SimulatorStatus.rth;
       } else {
@@ -2774,9 +2816,17 @@ class SimulatorController extends ChangeNotifier {
         final vx = _lastSnapshot?.velocity.x ?? 0.0;
         final vy = _lastSnapshot?.velocity.y ?? 0.0;
 
+        // Com GPS degradado, reduz a velocidade de cruzeiro conforme a precisão
+        // do módulo equipado para manter um retorno seguro e preciso.
+        final gpsRthDegraded =
+            _isGpsLost && activeGpsPart.rthReliability >= 0.85;
+        final rthMaxSpeed = gpsRthDegraded
+            ? (8.0 - activeGpsPart.positionAccuracyM).clamp(4.0, 8.0)
+            : 8.0;
+
         // Velocidade desejada proporcional à distância restante (com teto).
-        final desiredVx = (dx * 1.2).clamp(-8.0, 8.0);
-        final desiredVy = (dy * 1.2).clamp(-8.0, 8.0);
+        final desiredVx = (dx * 1.2).clamp(-rthMaxSpeed, rthMaxSpeed);
+        final desiredVy = (dy * 1.2).clamp(-rthMaxSpeed, rthMaxSpeed);
         final errVx = desiredVx - vx;
         final errVy = desiredVy - vy;
 

@@ -549,6 +549,11 @@ class QuadrotorPhysicsEngine {
     final standardCamera =
         WorkshopPartsCatalog.cameraById('cam_analog_std') ??
             WorkshopPartsCatalog.defaultCameras.first;
+    final battery =
+        WorkshopPartsCatalog.batteryById(effectiveTuning.batteryPartId) ??
+            WorkshopPartsCatalog.defaultBatteries.first;
+    final gps = WorkshopPartsCatalog.gpsModuleById(effectiveTuning.gpsPartId) ??
+        WorkshopPartsCatalog.defaultGpsModules.first;
 
     final tuningW = effectiveTuning.weightMultiplier.clamp(0.80, 1.30);
     final tuningB =
@@ -570,11 +575,19 @@ class QuadrotorPhysicsEngine {
     final cameraExtraMassKg =
         (camera.massGrams - standardCamera.massGrams) / 1000.0;
 
+    // Bateria e GPS stock têm massa 0 g e multiplicadores neutros, preservando
+    // exatamente os parâmetros físicos anteriores.
+    final extraMassKg =
+        cameraExtraMassKg + battery.massGrams / 1000.0 + gps.massGrams / 1000.0;
+
     final massScale = tuningW * modelMass * motorMass;
     final batteryScale = tuningB * modelBattery * partBattery;
+    final batteryPartScale =
+        (battery.capacityMultiplier / battery.dischargeMultiplier)
+            .clamp(0.30, 3.00);
 
     return DronePhysicsParams(
-      massKg: base.massKg * massScale + cameraExtraMassKg,
+      massKg: base.massKg * massScale + extraMassKg,
       gravity: base.gravity,
       armLengthM: base.armLengthM,
       rotorRadiusM: base.rotorRadiusM,
@@ -586,10 +599,11 @@ class QuadrotorPhysicsEngine {
       motorTimeConstantSec: base.motorTimeConstantSec,
       dragAreaCdA: base.dragAreaCdA,
       bladeFlappingDrag: base.bladeFlappingDrag,
-      angularDamping:
-          base.angularDamping * (1.0 + (stability - 1.0) * 0.50),
+      angularDamping: base.angularDamping * (1.0 + (stability - 1.0) * 0.50) +
+          (gps.stabilityMultiplier - 1.0) * 0.35,
       airDensitySeaLevel: base.airDensitySeaLevel,
-      batteryCapacityWh: base.batteryCapacityWh * batteryScale,
+      batteryCapacityWh:
+          base.batteryCapacityWh * batteryScale * batteryPartScale,
     );
   }
 

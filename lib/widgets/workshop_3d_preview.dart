@@ -136,6 +136,11 @@ class _Workshop3dPreviewState extends State<Workshop3dPreview> {
             WorkshopPartsCatalog.defaultPropellers.first;
     final camera = WorkshopPartsCatalog.cameraById(tuning.cameraPartId) ??
         WorkshopPartsCatalog.defaultCameras.first;
+    final batteryPart =
+        WorkshopPartsCatalog.batteryById(tuning.batteryPartId) ??
+            WorkshopPartsCatalog.defaultBatteries.first;
+    final gpsPart = WorkshopPartsCatalog.gpsModuleById(tuning.gpsPartId) ??
+        WorkshopPartsCatalog.defaultGpsModules.first;
 
     return {
       'frameType': model.frameType.name,
@@ -154,6 +159,14 @@ class _Workshop3dPreviewState extends State<Workshop3dPreview> {
       'ducted': propeller.ducted,
       'cameraPartId': tuning.cameraPartId,
       'cameraLensType': camera.lensType.name,
+      'batteryPartId': tuning.batteryPartId,
+      'batteryVisualStyle': batteryPart.visualStyle,
+      'batteryColorHex': batteryPart.defaultColorHex,
+      'batteryPackScale': batteryPart.packScale,
+      'gpsPartId': tuning.gpsPartId,
+      'gpsVisualStyle': gpsPart.visualStyle,
+      'gpsColorHex': gpsPart.defaultColorHex,
+      'gpsAntennaScale': gpsPart.antennaScale,
     };
   }
 
@@ -461,6 +474,11 @@ class _Workshop3dFallbackPainter extends CustomPainter {
             WorkshopPartsCatalog.defaultPropellers.first;
     final cameraPart = WorkshopPartsCatalog.cameraById(tuning.cameraPartId) ??
         WorkshopPartsCatalog.defaultCameras.first;
+    final batteryPart =
+        WorkshopPartsCatalog.batteryById(tuning.batteryPartId) ??
+            WorkshopPartsCatalog.defaultBatteries.first;
+    final gpsPart = WorkshopPartsCatalog.gpsModuleById(tuning.gpsPartId) ??
+        WorkshopPartsCatalog.defaultGpsModules.first;
     final accent = _hexToColor(tuning.decalAccentHex);
 
     canvas.drawOval(
@@ -485,7 +503,7 @@ class _Workshop3dFallbackPainter extends CustomPainter {
 
     for (var i = 0; i < points.length; i++) {
       final point = points[i];
-      final motorRadius = 15.0;
+      const motorRadius = 15.0;
       canvas.drawCircle(point, motorRadius, Paint()..color = motorColor);
       canvas.drawCircle(
         point,
@@ -552,11 +570,345 @@ class _Workshop3dFallbackPainter extends CustomPainter {
     _paintDecalPattern(canvas, decal.pattern, accent);
     canvas.restore();
 
+    _paintBattery(canvas, batteryPart);
+    _paintGpsModule(canvas, gpsPart);
     _paintCameraLens(canvas, cameraPart.lensType);
   }
 
+  void _paintBattery(Canvas canvas, BatteryPart battery) {
+    final packColor = _parseHexString(
+      battery.defaultColorHex,
+      const Color(0xFF1E293B),
+    );
+    final scale = battery.packScale.clamp(0.7, 1.5).toDouble();
+    final black = Paint()..color = const Color(0xFF0B0D10);
+    final metal = Paint()..color = const Color(0xFFC7D0D9);
+    final style = battery.visualStyle;
+
+    if (style == 'liion_cells') {
+      final cells = battery.cellCount >= 4 ? 4 : 3;
+      final cellW = 10.0 * scale;
+      final startX = -cellW * (cells - 1) / 2;
+      for (var c = 0; c < cells; c++) {
+        final x = startX + c * cellW;
+        final rect = Rect.fromCenter(
+          center: Offset(x, 8),
+          width: cellW * 0.82,
+          height: 50 * scale,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(rect, const Radius.circular(5)),
+          Paint()..color = packColor,
+        );
+        canvas.drawRect(
+          Rect.fromCenter(
+            center: rect.topCenter,
+            width: cellW * 0.82,
+            height: 3,
+          ),
+          metal,
+        );
+        canvas.drawRect(
+          Rect.fromCenter(
+            center: rect.bottomCenter,
+            width: cellW * 0.82,
+            height: 3,
+          ),
+          metal,
+        );
+      }
+      canvas.drawRect(
+        Rect.fromCenter(
+          center: const Offset(0, 8),
+          width: cellW * cells,
+          height: 8,
+        ),
+        black,
+      );
+      return;
+    }
+
+    final heavy = style == 'heavy_6s';
+    final race = style == 'race_pack';
+    final width = (heavy ? 46.0 : 34.0) * scale;
+    final height = (heavy ? 60.0 : 48.0) * scale;
+    final rect = Rect.fromCenter(
+      center: Offset(0, heavy ? 10 : 6),
+      width: width,
+      height: height,
+    );
+    final packRect = RRect.fromRectAndRadius(
+      rect,
+      Radius.circular(race ? 4 : 7),
+    );
+    final shellColor = race || heavy ? const Color(0xFF1B2026) : packColor;
+    canvas.drawRRect(packRect, Paint()..color = shellColor);
+    canvas.drawRRect(
+      packRect,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4
+        ..color = Colors.black.withOpacity(0.4),
+    );
+
+    if (race) {
+      final stripe = Rect.fromCenter(
+        center: rect.center,
+        width: width * 0.34,
+        height: height * 0.8,
+      );
+      canvas.save();
+      canvas.clipRRect(packRect);
+      canvas.drawRect(stripe, Paint()..color = packColor);
+      canvas.drawRect(
+        Rect.fromLTWH(rect.left, rect.top, width, height * 0.16),
+        Paint()..color = const Color(0xFF11151A).withOpacity(0.6),
+      );
+      canvas.restore();
+    } else if (heavy) {
+      canvas.drawRect(
+        Rect.fromCenter(
+          center: rect.center,
+          width: width * 0.30,
+          height: height * 0.82,
+        ),
+        Paint()..color = packColor,
+      );
+    }
+
+    final strapCount = heavy || race ? 2 : 1;
+    for (var i = 0; i < strapCount; i++) {
+      final y = strapCount == 1
+          ? rect.center.dy
+          : rect.top + height * (0.32 + i * 0.34);
+      canvas.drawRect(
+        Rect.fromCenter(
+          center: Offset(rect.center.dx, y),
+          width: width + 3,
+          height: heavy ? 8 : 6,
+        ),
+        black,
+      );
+    }
+
+    if (heavy) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(
+            center: Offset(rect.center.dx + width * 0.2, rect.bottom - 6),
+            width: 14,
+            height: 8,
+          ),
+          const Radius.circular(2),
+        ),
+        black,
+      );
+    }
+
+    if (style == 'compact_lipo') {
+      canvas.drawRect(
+        Rect.fromCenter(
+          center: Offset(rect.center.dx, rect.center.dy - height * 0.12),
+          width: width * 0.6,
+          height: 5,
+        ),
+        Paint()..color = const Color(0xFFE2E8F0),
+      );
+    }
+
+    if (race || heavy) {
+      final cableY = rect.bottom + 4;
+      final red = Paint()
+        ..color = const Color(0xFFD12B2B)
+        ..strokeWidth = 2
+        ..strokeCap = StrokeCap.round;
+      final blackWire = Paint()
+        ..color = const Color(0xFF141414)
+        ..strokeWidth = 2
+        ..strokeCap = StrokeCap.round;
+      canvas.drawLine(
+        Offset(rect.center.dx - 5, rect.bottom - 2),
+        Offset(rect.center.dx - 5, cableY + 6),
+        red,
+      );
+      canvas.drawLine(
+        Offset(rect.center.dx + 5, rect.bottom - 2),
+        Offset(rect.center.dx + 5, cableY + 6),
+        blackWire,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(
+            center: Offset(rect.center.dx, cableY + 9),
+            width: 16,
+            height: 8,
+          ),
+          const Radius.circular(2),
+        ),
+        Paint()..color = const Color(0xFFF5C518),
+      );
+    }
+  }
+
+  void _paintGpsModule(Canvas canvas, GpsPart gps) {
+    final gpsColor = _parseHexString(
+      gps.defaultColorHex,
+      const Color(0xFF64748B),
+    );
+    final scale = gps.antennaScale.clamp(0.8, 1.6).toDouble();
+    final black = Paint()..color = const Color(0xFF0B0D10);
+    final carbon = Paint()..color = const Color(0xFF15181C);
+    final white = Paint()..color = const Color(0xFFE8EDF2);
+    final metal = Paint()..color = const Color(0xFFC7D0D9);
+    final led = Paint()..color = const Color(0xFF1CFF6A);
+    final style = gps.visualStyle;
+    const base = Offset(0, 45);
+
+    if (style == 'ceramic_fin') {
+      final fin = Path()
+        ..moveTo(base.dx - 12 * scale, base.dy + 14)
+        ..lineTo(base.dx - 8 * scale, base.dy - 8 * scale)
+        ..lineTo(base.dx + 8 * scale, base.dy - 8 * scale)
+        ..lineTo(base.dx + 12 * scale, base.dy + 14)
+        ..close();
+      canvas.drawPath(fin, black);
+      final patch = Rect.fromCenter(
+        center: Offset(base.dx, base.dy - 6 * scale),
+        width: 20 * scale,
+        height: 10,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(patch, const Radius.circular(2)),
+        Paint()..color = gpsColor,
+      );
+      canvas.drawCircle(
+        Offset(base.dx, base.dy - 6 * scale),
+        3.2 * scale,
+        metal,
+      );
+      canvas.drawCircle(
+        Offset(base.dx + 9 * scale, base.dy - 2),
+        2.4,
+        led,
+      );
+      return;
+    }
+
+    if (style == 'mast_puck') {
+      final mastTop = base.dy + 32 * scale;
+      canvas.drawRect(
+        Rect.fromCenter(
+          center: Offset(base.dx, (base.dy + mastTop) / 2),
+          width: 4,
+          height: mastTop - base.dy,
+        ),
+        carbon,
+      );
+      canvas.drawCircle(
+        Offset(base.dx, mastTop),
+        13 * scale,
+        carbon,
+      );
+      canvas.drawCircle(
+        Offset(base.dx, mastTop),
+        8 * scale,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3
+          ..color = gpsColor,
+      );
+      canvas.drawCircle(
+        Offset(base.dx, mastTop + 2),
+        2.6,
+        led,
+      );
+      return;
+    }
+
+    if (style == 'rtk_dual') {
+      final towerTop = base.dy + 26 * scale;
+      for (final sx in <double>[-6, 6]) {
+        canvas.drawRect(
+          Rect.fromCenter(
+            center: Offset(base.dx + sx * scale, (base.dy + towerTop) / 2),
+            width: 3,
+            height: towerTop - base.dy,
+          ),
+          carbon,
+        );
+      }
+      canvas.drawRect(
+        Rect.fromCenter(
+          center: Offset(base.dx, towerTop),
+          width: 34 * scale,
+          height: 5,
+        ),
+        carbon,
+      );
+      canvas.drawCircle(
+        Offset(base.dx - 7 * scale, towerTop - 8 * scale),
+        11 * scale,
+        white,
+      );
+      canvas.drawCircle(
+        Offset(base.dx - 7 * scale, towerTop - 8 * scale),
+        6 * scale,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3
+          ..color = gpsColor,
+      );
+      canvas.drawRect(
+        Rect.fromCenter(
+          center: Offset(base.dx + 15 * scale, towerTop - 10 * scale),
+          width: 3,
+          height: 20 * scale,
+        ),
+        carbon,
+      );
+      canvas.drawCircle(
+        Offset(base.dx + 15 * scale, towerTop - 20 * scale),
+        4 * scale,
+        Paint()..color = gpsColor,
+      );
+      canvas.drawCircle(
+        Offset(base.dx - 7 * scale, towerTop - 6 * scale),
+        3,
+        led,
+      );
+      return;
+    }
+
+    // integrated
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(
+          center: base,
+          width: 24 * scale,
+          height: 10,
+        ),
+        const Radius.circular(3),
+      ),
+      black,
+    );
+    canvas.drawCircle(base, 8 * scale, carbon);
+    canvas.drawCircle(
+      base,
+      6 * scale,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..color = gpsColor,
+    );
+    canvas.drawCircle(
+      Offset(base.dx + 8 * scale, base.dy - 3),
+      2.2,
+      led,
+    );
+  }
+
   void _paintDecalPattern(Canvas canvas, DecalPattern pattern, Color accent) {
-    final rect = const Rect.fromLTWH(-24, -38, 48, 76);
+    const rect = Rect.fromLTWH(-24, -38, 48, 76);
     if (pattern == DecalPattern.none) return;
     final paint = Paint()
       ..color = accent
@@ -571,7 +923,7 @@ class _Workshop3dFallbackPainter extends CustomPainter {
         );
       }
     } else if (pattern == DecalPattern.carbon) {
-      final cell = 8.0;
+      const cell = 8.0;
       for (var y = rect.top; y < rect.bottom; y += cell) {
         for (var x = rect.left; x < rect.right; x += cell) {
           final even = (((x - rect.left) / cell).floor() +

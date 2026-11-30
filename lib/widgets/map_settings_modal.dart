@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/models/flight_map.dart';
 import 'package:drone_simulator/models/workshop.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
+import 'package:drone_simulator/ui/screens/workshop_screen.dart';
 
 /// Modal para configuração de camadas de mapa (Satélite / Ruas)
 /// e seleção de locais pré-definidos de decolagem (Home 0,0).
@@ -23,6 +26,37 @@ class MapSettingsModal extends StatelessWidget {
       isScrollControlled: true,
       builder: (ctx) => MapSettingsModal(controller: controller),
     );
+  }
+
+  /// Sincroniza modelo e tuning salvos na Oficina com o controlador em voo.
+  Future<void> _syncDroneFromRecords() async {
+    final savedModel = controller.records.selectedDroneModel;
+    if (savedModel.id != controller.selectedDroneModel.id) {
+      await controller.selectDroneModel(savedModel.id);
+    }
+    controller.setDroneTuning(
+      controller.records.tuningForModel(
+        controller.selectedDroneModel.id,
+        fallback: controller.droneTuning,
+      ),
+    );
+  }
+
+  Future<void> _openWorkshop(BuildContext context) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => WorkshopScreen(
+          records: controller.records,
+          initialTuning: controller.droneTuning,
+          onModelSelected: (model) {
+            unawaited(controller.selectDroneModel(model.id));
+          },
+          onTuningChanged: controller.setDroneTuning,
+        ),
+      ),
+    );
+    if (!context.mounted) return;
+    await _syncDroneFromRecords();
   }
 
   @override
@@ -86,7 +120,10 @@ class MapSettingsModal extends StatelessWidget {
                             color: Colors.white70, size: 20),
                         padding: EdgeInsets.zero,
                         constraints: const BoxConstraints(),
-                        onPressed: () => Navigator.of(context).pop(),
+                        onPressed: () {
+                          unawaited(_syncDroneFromRecords());
+                          Navigator.of(context).pop();
+                        },
                       ),
                     ],
                   ),
@@ -642,7 +679,80 @@ class MapSettingsModal extends StatelessWidget {
                             ),
                           ],
                         ),
+                        const SizedBox(height: 3),
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.battery_charging_full_rounded,
+                              size: 14,
+                              color: Colors.greenAccent,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                '${controller.activeBatteryPart.cellCount}S · '
+                                '${controller.activeBatteryPart.name}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.greenAccent,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.gps_fixed_rounded,
+                              size: 14,
+                              color: Colors.cyanAccent,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                controller.activeGpsPart.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.cyanAccent,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ],
+                    ),
+                  ),
+                  const SizedBox(height: 7),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 34,
+                    child: ElevatedButton.icon(
+                      key: const Key('modal_open_workshop_button'),
+                      onPressed: () => unawaited(_openWorkshop(context)),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.cyanAccent,
+                        foregroundColor: const Color(0xFF04131E),
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                      icon: const Icon(Icons.build_rounded, size: 16),
+                      label: const Text(
+                        'ABRIR OFICINA COMPLETA',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 7),

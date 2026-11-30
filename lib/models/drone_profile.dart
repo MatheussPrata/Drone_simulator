@@ -33,6 +33,8 @@ class DroneTuning {
   final String propellerPartId;
   final int propellerColorHex;
   final String cameraPartId;
+  final String batteryPartId;
+  final String gpsPartId;
 
   const DroneTuning({
     this.ledColorHex = '#00d4ff',
@@ -47,6 +49,8 @@ class DroneTuning {
     this.propellerPartId = 'prop_3blade_std',
     this.propellerColorHex = 0xFF263238,
     this.cameraPartId = 'cam_analog_std',
+    this.batteryPartId = 'battery_stock_3s',
+    this.gpsPartId = 'gps_basic',
   });
 
   static String _sanitizeHex(dynamic raw, String fallback) {
@@ -91,6 +95,8 @@ class DroneTuning {
     String? propellerPartId,
     int? propellerColorHex,
     String? cameraPartId,
+    String? batteryPartId,
+    String? gpsPartId,
   }) {
     return DroneTuning(
       ledColorHex: ledColorHex != null
@@ -128,6 +134,12 @@ class DroneTuning {
       cameraPartId: cameraPartId != null
           ? _sanitizeId(cameraPartId, this.cameraPartId)
           : this.cameraPartId,
+      batteryPartId: batteryPartId != null
+          ? _sanitizeId(batteryPartId, this.batteryPartId)
+          : this.batteryPartId,
+      gpsPartId: gpsPartId != null
+          ? _sanitizeId(gpsPartId, this.gpsPartId)
+          : this.gpsPartId,
     );
   }
 
@@ -144,6 +156,8 @@ class DroneTuning {
         'propellerPartId': propellerPartId,
         'propellerColorHex': propellerColorHex,
         'cameraPartId': cameraPartId,
+        'batteryPartId': batteryPartId,
+        'gpsPartId': gpsPartId,
       };
 
   factory DroneTuning.fromJson(Map<String, dynamic> json) {
@@ -166,6 +180,8 @@ class DroneTuning {
       propellerPartId: _sanitizeId(json['propellerPartId'], 'prop_3blade_std'),
       propellerColorHex: _sanitizeColor(json['propellerColorHex'], 0xFF263238),
       cameraPartId: _sanitizeId(json['cameraPartId'], 'cam_analog_std'),
+      batteryPartId: _sanitizeId(json['batteryPartId'], 'battery_stock_3s'),
+      gpsPartId: _sanitizeId(json['gpsPartId'], 'gps_basic'),
     );
   }
 
@@ -185,7 +201,9 @@ class DroneTuning {
           motorColorHex == other.motorColorHex &&
           propellerPartId == other.propellerPartId &&
           propellerColorHex == other.propellerColorHex &&
-          cameraPartId == other.cameraPartId;
+          cameraPartId == other.cameraPartId &&
+          batteryPartId == other.batteryPartId &&
+          gpsPartId == other.gpsPartId;
 
   @override
   int get hashCode => Object.hash(
@@ -201,6 +219,8 @@ class DroneTuning {
         propellerPartId,
         propellerColorHex,
         cameraPartId,
+        batteryPartId,
+        gpsPartId,
       );
 }
 

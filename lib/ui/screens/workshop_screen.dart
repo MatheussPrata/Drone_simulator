@@ -447,6 +447,8 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     final activeRadio = RadioCatalog.byId(_radioState.selectedRadioId) ??
         RadioCatalog.defaultRadios.first;
     final activeRange = _radioState.effectiveRangeFor(activeRadio.id);
+    final battery = _battery;
+    final gps = _gps;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -505,10 +507,63 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
                   ),
                 ],
               ),
+              const SizedBox(height: 2),
+              Row(
+                children: [
+                  Expanded(
+                    child: _buildPreviewChip(
+                      icon: Icons.battery_charging_full_rounded,
+                      label: '${battery.cellCount}S · ${battery.name}',
+                      color: Colors.greenAccent,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: _buildPreviewChip(
+                      icon: Icons.gps_fixed_rounded,
+                      label: gps.name,
+                      color: Colors.cyanAccent,
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildPreviewChip({
+    required IconData icon,
+    required String label,
+    required Color color,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.10),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color.withOpacity(0.40)),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 10, color: color),
+          const SizedBox(width: 3),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: color,
+                fontSize: 8,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1162,6 +1217,10 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
             WorkshopPartsCatalog.defaultPropellers.first;
     final camera = WorkshopPartsCatalog.cameraById(_tuning.cameraPartId) ??
         WorkshopPartsCatalog.defaultCameras.first;
+    final battery = WorkshopPartsCatalog.batteryById(_tuning.batteryPartId) ??
+        WorkshopPartsCatalog.defaultBatteries.first;
+    final gps = WorkshopPartsCatalog.gpsModuleById(_tuning.gpsPartId) ??
+        WorkshopPartsCatalog.defaultGpsModules.first;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.only(bottom: 6),
@@ -1242,6 +1301,62 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
                 ),
               ),
             ),
+          _sectionLabel('BATERIAS'),
+          for (final part in WorkshopPartsCatalog.batteries)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: _buildPartCard(
+                key: Key('workshop_battery_${part.id}'),
+                icon: Icons.battery_charging_full_rounded,
+                accentColor: _parseHex(
+                  part.defaultColorHex,
+                  fallback: Colors.greenAccent,
+                ),
+                title: part.name,
+                subtitle: '${part.cellCount}S · '
+                    'Auton. ${(part.capacityMultiplier * 100).round()}% · '
+                    'Desc. ${(part.dischargeMultiplier * 100).round()}% · '
+                    '${_signedGrams(part.massGrams)}',
+                equipped: battery.id == part.id,
+                owned: _state.isPartOwned(part.id) || _state.allDronesUnlocked,
+                price: part.priceCoins,
+                onTap: () => unawaited(
+                  _usePart(
+                    partId: part.id,
+                    price: part.priceCoins,
+                    apply: () => _tuning.copyWith(batteryPartId: part.id),
+                  ),
+                ),
+              ),
+            ),
+          _sectionLabel('MÓDULOS DE GPS'),
+          for (final part in WorkshopPartsCatalog.gpsModules)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: _buildPartCard(
+                key: Key('workshop_gps_${part.id}'),
+                icon: Icons.gps_fixed_rounded,
+                accentColor: _parseHex(
+                  part.defaultColorHex,
+                  fallback: Colors.cyanAccent,
+                ),
+                title: part.name,
+                subtitle: '±${_formatMeters(part.positionAccuracyM)}m · '
+                    'Estab. ${_signedPercent(part.stabilityMultiplier - 1)} · '
+                    'Vento ${_signedPercent(-part.windRejection)} · '
+                    'Anti-falha ${(part.failureResistance * 100).round()}%',
+                equipped: gps.id == part.id,
+                owned: _state.isPartOwned(part.id) || _state.allDronesUnlocked,
+                price: part.priceCoins,
+                onTap: () => unawaited(
+                  _usePart(
+                    partId: part.id,
+                    price: part.priceCoins,
+                    apply: () => _tuning.copyWith(gpsPartId: part.id),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -1256,22 +1371,23 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     required bool owned,
     required int price,
     required VoidCallback onTap,
+    Color? accentColor,
   }) {
+    final accent = accentColor ?? Colors.cyanAccent;
     final status = equipped
         ? 'EQUIPADO'
         : owned
             ? 'POSSUÍDO'
-            : 'COMPRAR ${price} 🪙';
+            : 'COMPRAR $price 🪙';
     final statusColor = equipped
-        ? Colors.cyanAccent
+        ? accent
         : owned
             ? Colors.greenAccent
             : Colors.amberAccent;
 
     return Material(
-      color: equipped
-          ? Colors.cyanAccent.withOpacity(0.10)
-          : Colors.white.withOpacity(0.03),
+      color:
+          equipped ? accent.withOpacity(0.10) : Colors.white.withOpacity(0.03),
       borderRadius: BorderRadius.circular(8),
       child: InkWell(
         key: key,
@@ -1283,7 +1399,7 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
             borderRadius: BorderRadius.circular(8),
             border: Border.all(
               color: equipped
-                  ? Colors.cyanAccent.withOpacity(0.55)
+                  ? accent.withOpacity(0.55)
                   : Colors.white.withOpacity(0.08),
             ),
           ),
@@ -1292,7 +1408,7 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
               Icon(
                 icon,
                 size: 15,
-                color: equipped ? Colors.cyanAccent : Colors.white54,
+                color: equipped ? accent : Colors.white54,
               ),
               const SizedBox(width: 6),
               Expanded(
@@ -1827,6 +1943,20 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     );
   }
 
+  BatteryPart get _battery =>
+      WorkshopPartsCatalog.batteryById(_tuning.batteryPartId) ??
+      WorkshopPartsCatalog.defaultBatteries.first;
+
+  GpsPart get _gps =>
+      WorkshopPartsCatalog.gpsModuleById(_tuning.gpsPartId) ??
+      WorkshopPartsCatalog.defaultGpsModules.first;
+
+  /// Massa extra da bateria/GPS reduz um pouco a resposta dinâmica.
+  double get _payloadMassFactor {
+    final extraKg = (_battery.massGrams + _gps.massGrams) / 1000.0;
+    return 1.0 / (1.0 + extraKg);
+  }
+
   double _effectiveSpeed(DroneModel model) {
     final motor = WorkshopPartsCatalog.motorById(_tuning.motorPartId) ??
         WorkshopPartsCatalog.defaultMotors.first;
@@ -1836,7 +1966,9 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     return (model.speedRating *
             model.thrustMultiplier *
             motor.thrustMultiplier *
-            propeller.thrustMultiplier /
+            propeller.thrustMultiplier *
+            math.max(0.60, _battery.dischargeMultiplier) *
+            _payloadMassFactor /
             math.max(0.70, _tuning.weightMultiplier))
         .clamp(0.0, 1.0)
         .toDouble();
@@ -1850,7 +1982,9 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
             WorkshopPartsCatalog.defaultPropellers.first;
     return (model.agilityRating *
             (0.85 + (motor.thrustMultiplier - 1.0) * 0.5) *
-            propeller.stabilityMultiplier /
+            propeller.stabilityMultiplier *
+            math.max(0.60, _battery.dischargeMultiplier) *
+            _payloadMassFactor /
             math.max(0.75, _tuning.weightMultiplier))
         .clamp(0.0, 1.0)
         .toDouble();
@@ -1865,8 +1999,13 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     return (model.batteryRating *
             model.batteryMultiplier *
             _tuning.batteryCapacityMultiplier *
+            _battery.capacityMultiplier *
             propeller.efficiencyMultiplier /
-            math.max(0.60, motor.batteryDrainMultiplier))
+            math.max(
+              0.60,
+              motor.batteryDrainMultiplier *
+                  math.max(0.50, _battery.dischargeMultiplier),
+            ))
         .clamp(0.0, 1.0)
         .toDouble();
   }
@@ -1878,7 +2017,9 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
         WorkshopPartsCatalog.propellerById(_tuning.propellerPartId) ??
             WorkshopPartsCatalog.defaultPropellers.first;
     return (model.stabilityRating *
-            propeller.stabilityMultiplier /
+            propeller.stabilityMultiplier *
+            _gps.stabilityMultiplier *
+            _payloadMassFactor /
             math.max(0.70, motor.massMultiplier * _tuning.weightMultiplier))
         .clamp(0.0, 1.0)
         .toDouble();
@@ -1887,6 +2028,17 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
   String _signedPercent(double value) {
     final percent = (value * 100).round();
     return '${percent >= 0 ? '+' : ''}$percent%';
+  }
+
+  String _signedGrams(double grams) {
+    final rounded = grams.round();
+    return '${rounded >= 0 ? '+' : ''}${rounded}g';
+  }
+
+  String _formatMeters(double value) {
+    if (value == value.roundToDouble()) return value.toStringAsFixed(0);
+    final fixed = value.toStringAsFixed(2);
+    return fixed.endsWith('0') ? fixed.substring(0, fixed.length - 1) : fixed;
   }
 
   Widget _buildStatBar(String label, double value, Color color) {

@@ -122,5 +122,20 @@
 - **UI (`home_menu_screen.dart`, `workshop_screen.dart`, `map_settings_modal.dart`):** saldo exibido via `coinsLabel` (`🪙 ∞` no APK Dev e saldo numérico no APK Normal); checagens de compra usam `canAfford`.
 - **Validação:** `flutter analyze --no-fatal-infos --no-fatal-warnings`: `No issues found!`; `flutter test`: **281 testes passando** (incluindo testes de sobreposição Normal↔Dev em [workshop_and_coins_test.dart](test/workshop_and_coins_test.dart)).
 
+### Concluído (Oficina — Peças de Bateria e Módulo de GPS)
+- **Modelos e catálogo ([workshop_parts.dart](lib/models/workshop_parts.dart), [drone_profile.dart](lib/models/drone_profile.dart)):**
+  - Criados `BatteryPart` (capacidade, descarga, massa, células, escala e estilo visual) e `GpsPart` (precisão, estabilidade, rejeição de vento, resistência a falhas, confiabilidade de RTH, massa e estilo de antena).
+  - `WorkshopPartsCatalog` ganhou 4 baterias e 4 módulos de GPS (stock, racing, heavy, Li-Ion / integrado, cerâmico, torre e RTK), com `batteryById`/`gpsModuleById`, `applyOverrides`/reset e inclusão em `allParts`, preços e peças gratuitas.
+  - `DroneTuning` recebeu `batteryPartId`/`gpsPartId`, persistidos por modelo com retrocompatibilidade (`battery_stock_3s`/`gps_basic`), igualdade/hash e backup.
+- **Funcional no voo ([quadrotor_physics_6dof.dart](lib/simulation/quadrotor_physics_6dof.dart), [simulator_controller.dart](lib/simulation/simulator_controller.dart)):**
+  - Física aplica massa extra e capacidade efetiva (`capacidade/descarga`) da bateria, além do amortecimento extra do GPS; peças stock mantêm os parâmetros originais.
+  - `SimulatorController` expõe `activeBatteryPart`/`activeGpsPart`, aplica rejeição de vento do GPS, reduz turbulência, calcula severidade determinística de falha e permite RTH com GPS perdido quando `rthReliability >= 0.85`.
+- **Visual na Oficina e em jogo ([workshop_screen.dart](lib/ui/screens/workshop_screen.dart), [workshop_3d_preview.dart](lib/widgets/workshop_3d_preview.dart), [world_3d_view.dart](lib/widgets/world_3d_view.dart), [index.html](assets/scene3d/index.html)):**
+  - Aba `PEÇAS` com seções `BATERIAS` e `MÓDULOS DE GPS`, cards de compra/equipamento, chips de resumo no preview e atributos de velocidade/agilidade/autonomia/estabilidade recalculados; indicadores também no [map_settings_modal.dart](lib/widgets/map_settings_modal.dart).
+  - Three.js ganhou `addBatteryModule`/`addGpsModule` com estilos próprios (compact_lipo, race_pack, heavy_6s, liion_cells / integrated, ceramic_fin, mast_puck, rtk_dual), montagem por tipo de frame e atualização via `setDroneAppearance`; o `CustomPainter` de fallback desenha bateria e GPS sem WebView.
+  - Payload de aparência enviado tanto pelo preview 3D da Oficina quanto pelo `World3dView` em jogo, mantendo o drone visualmente atualizado.
+- **Catálogo OTA ([catalog/workshop_catalog.json](catalog/workshop_catalog.json), [remote_catalog_service.dart](lib/services/remote_catalog_service.dart)):** `batteries` e `gpsModules` incluídos no schema/versionamento e aplicados em runtime com fallback seguro.
+- **Validação:** `flutter analyze --no-fatal-infos --no-fatal-warnings`: `No issues found!`; `flutter test`: **299 testes passando** (incluindo [battery_gps_parts_test.dart](test/battery_gps_parts_test.dart)).
+
 ### Próximo Passo Pendente
 - Expor um toggle de UI para `setInfiniteCoins` (Oficina/Configurações) alternando entre `🪙 ∞` e a economia real, e publicar/atualizar `catalog/workshop_catalog.json` na branch `main` do repositório configurado em `RemoteCatalogService.defaultUrl` para o catálogo OTA alcançar dispositivos reais e validar a sincronização em Android. Quando quiser ativar a obrigatoriedade de compra, basta alterar `WorkshopCatalog.kDefaultAllUnlocked = false` em `lib/models/workshop.dart` (ou usar `MODO LOJA` na Oficina). Novas entregas (ex.: gerar APK) dependem de solicitação.

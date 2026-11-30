@@ -24,6 +24,8 @@
       "motors",
       "propellers",
       "cameras",
+      "batteries",
+      "gpsModules",
       "decals",
       "radios"
     ]
@@ -322,6 +324,122 @@
       "noiseReduction": 0.4,
       "nightVisionBoost": 0.65,
       "massGrams": 40.0
+    }
+  ],
+  "batteries": [
+    {
+      "id": "battery_stock_3s",
+      "name": "LiPo 3S Padrão",
+      "description": "Bateria equilibrada que acompanha o drone de fábrica.",
+      "priceCoins": 0,
+      "capacityMultiplier": 1.0,
+      "massGrams": 0.0,
+      "dischargeMultiplier": 1.0,
+      "defaultColorHex": "#1E293B",
+      "packScale": 1.0,
+      "cellCount": 3,
+      "visualStyle": "compact_lipo"
+    },
+    {
+      "id": "battery_lipo_4s_race",
+      "name": "LiPo 4S Racing HV",
+      "description": "Descarga agressiva e resposta rápida para corridas.",
+      "priceCoins": 180,
+      "capacityMultiplier": 1.12,
+      "massGrams": 25.0,
+      "dischargeMultiplier": 1.15,
+      "defaultColorHex": "#F59E0B",
+      "packScale": 1.08,
+      "cellCount": 4,
+      "visualStyle": "race_pack"
+    },
+    {
+      "id": "battery_lipo_6s_pro",
+      "name": "LiPo 6S Heavy Pro",
+      "description": "Pacote robusto com alta capacidade para voos exigentes.",
+      "priceCoins": 360,
+      "capacityMultiplier": 1.38,
+      "massGrams": 75.0,
+      "dischargeMultiplier": 1.08,
+      "defaultColorHex": "#EF4444",
+      "packScale": 1.24,
+      "cellCount": 6,
+      "visualStyle": "heavy_6s"
+    },
+    {
+      "id": "battery_liion_lr",
+      "name": "Li-Ion Long Range",
+      "description": "Células de alta autonomia para travessias longas.",
+      "priceCoins": 520,
+      "capacityMultiplier": 1.72,
+      "massGrams": 95.0,
+      "dischargeMultiplier": 0.85,
+      "defaultColorHex": "#10B981",
+      "packScale": 1.32,
+      "cellCount": 4,
+      "visualStyle": "liion_cells"
+    }
+  ],
+  "gpsModules": [
+    {
+      "id": "gps_basic",
+      "name": "GPS Integrado",
+      "description": "Módulo básico embutido, com precisão modesta.",
+      "priceCoins": 0,
+      "positionAccuracyM": 3.2,
+      "stabilityMultiplier": 1.0,
+      "windRejection": 0.0,
+      "failureResistance": 0.0,
+      "rthReliability": 0.6,
+      "massGrams": 0.0,
+      "defaultColorHex": "#64748B",
+      "antennaScale": 1.0,
+      "visualStyle": "integrated"
+    },
+    {
+      "id": "gps_m10_mini",
+      "name": "GPS M10 Cerâmico",
+      "description": "Antena cerâmica compacta com melhor fixação de satélites.",
+      "priceCoins": 200,
+      "positionAccuracyM": 1.6,
+      "stabilityMultiplier": 1.12,
+      "windRejection": 0.18,
+      "failureResistance": 0.35,
+      "rthReliability": 0.8,
+      "massGrams": 14.0,
+      "defaultColorHex": "#D97706",
+      "antennaScale": 1.08,
+      "visualStyle": "ceramic_fin"
+    },
+    {
+      "id": "gps_mast_pro",
+      "name": "Torre GPS Pro",
+      "description": "Mastro elevado que reduz interferências e melhora o RTH.",
+      "priceCoins": 380,
+      "positionAccuracyM": 0.9,
+      "stabilityMultiplier": 1.24,
+      "windRejection": 0.35,
+      "failureResistance": 0.65,
+      "rthReliability": 0.92,
+      "massGrams": 28.0,
+      "defaultColorHex": "#38BDF8",
+      "antennaScale": 1.2,
+      "visualStyle": "mast_puck"
+    },
+    {
+      "id": "gps_rtk_dual",
+      "name": "RTK Dual-Band Pro",
+      "description": "Precisão centimétrica com dupla banda e RTH confiável.",
+      "priceCoins": 640,
+      "positionAccuracyM": 0.35,
+      "stabilityMultiplier": 1.36,
+      "windRejection": 0.52,
+      "failureResistance": 0.9,
+      "rthReliability": 0.99,
+      "massGrams": 42.0,
+      "defaultColorHex": "#FACC15",
+      "antennaScale": 1.3,
+      "visualStyle": "rtk_dual"
     }
   ],
   "decals": [

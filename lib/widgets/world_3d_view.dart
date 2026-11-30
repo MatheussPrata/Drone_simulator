@@ -334,6 +334,11 @@ class _World3dViewState extends State<World3dView> {
             WorkshopPartsCatalog.defaultPropellers.first;
     final camera = WorkshopPartsCatalog.cameraById(tuning.cameraPartId) ??
         WorkshopPartsCatalog.defaultCameras.first;
+    final batteryPart =
+        WorkshopPartsCatalog.batteryById(tuning.batteryPartId) ??
+            WorkshopPartsCatalog.defaultBatteries.first;
+    final gpsPart = WorkshopPartsCatalog.gpsModuleById(tuning.gpsPartId) ??
+        WorkshopPartsCatalog.defaultGpsModules.first;
 
     final appearanceKey = [
       tuning.ledColorHex,
@@ -352,6 +357,14 @@ class _World3dViewState extends State<World3dView> {
       propeller.ducted,
       tuning.cameraPartId,
       camera.lensType.name,
+      tuning.batteryPartId,
+      batteryPart.visualStyle,
+      batteryPart.defaultColorHex,
+      batteryPart.packScale,
+      tuning.gpsPartId,
+      gpsPart.visualStyle,
+      gpsPart.defaultColorHex,
+      gpsPart.antennaScale,
     ].join('|');
     if (_lastDroneAppearanceKey == appearanceKey) return;
     _lastDroneAppearanceKey = appearanceKey;
@@ -373,6 +386,14 @@ class _World3dViewState extends State<World3dView> {
       'ducted': propeller.ducted,
       'cameraPartId': tuning.cameraPartId,
       'cameraLensType': camera.lensType.name,
+      'batteryPartId': tuning.batteryPartId,
+      'batteryVisualStyle': batteryPart.visualStyle,
+      'batteryColorHex': batteryPart.defaultColorHex,
+      'batteryPackScale': batteryPart.packScale,
+      'gpsPartId': tuning.gpsPartId,
+      'gpsVisualStyle': gpsPart.visualStyle,
+      'gpsColorHex': gpsPart.defaultColorHex,
+      'gpsAntennaScale': gpsPart.antennaScale,
     }).replaceAll("'", "\\'");
     _webViewController!
         .runJavaScript("window.setDroneAppearance('$payload');")
