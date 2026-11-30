@@ -5,7 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:drone_simulator/models/control_settings.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/models/race_course.dart';
+import 'package:drone_simulator/models/radio.dart';
 import 'package:drone_simulator/models/workshop.dart';
+import 'package:drone_simulator/models/workshop_parts.dart';
 import 'package:drone_simulator/services/backup_service.dart';
 import 'package:drone_simulator/simulation/quadrotor_physics_6dof.dart';
 
@@ -405,6 +407,8 @@ class RecordsRepository {
   static const String controlSettingsStorageKey =
       'drone_simulator_control_settings_v1';
   static const String workshopStorageKey = 'drone_simulator_workshop_v1';
+  static const String remoteCatalogStorageKey =
+      'drone_simulator_remote_catalog_v1';
 
   final KeyValueStore _store;
   final Map<String, MapRecord> _records = {};
@@ -424,7 +428,10 @@ class RecordsRepository {
   Map<String, MapRecord> get allRecords => Map.unmodifiable(_records);
   AcroSettings get acroSettings => _acroSettings;
   bool get hasSavedAcroSettings => _hasSavedAcroSettings;
-  DroneTuning get droneTuning => _droneTuning;
+  DroneTuning get droneTuning => _workshopState.tuningForModel(
+        _workshopState.selectedDroneModelId,
+        fallback: _droneTuning,
+      );
   bool get hasSavedDroneTuning => _hasSavedDroneTuning;
   ControlSettings get controlSettings => _controlSettings;
   bool get hasSavedControlSettings => _hasSavedControlSettings;
@@ -500,6 +507,14 @@ class RecordsRepository {
         // JSON corrompido não impede o app de iniciar.
       }
     }
+    if (!_hasSavedDroneTuning) {
+      final selectedTuning =
+          _workshopState.tuningByModelId[_workshopState.selectedDroneModelId];
+      if (selectedTuning != null) {
+        _droneTuning = selectedTuning;
+        _hasSavedDroneTuning = true;
+      }
+    }
     _loaded = true;
   }
 
@@ -515,9 +530,45 @@ class RecordsRepository {
   Future<void> saveDroneTuning(DroneTuning tuning) async {
     _droneTuning = tuning;
     _hasSavedDroneTuning = true;
+    final modelId = _workshopState.selectedDroneModelId;
+    _workshopState = _workshopState.copyWith(
+      tuningByModelId: {
+        ..._workshopState.tuningByModelId,
+        modelId: tuning,
+      },
+    );
     await _store.setString(
       droneTuningStorageKey,
       jsonEncode(tuning.toJson()),
+    );
+    await _persistWorkshop();
+  }
+
+  Future<void> saveTuningForModel(String modelId, DroneTuning tuning) async {
+    if (modelId.isEmpty) return;
+    _workshopState = _workshopState.copyWith(
+      tuningByModelId: {
+        ..._workshopState.tuningByModelId,
+        modelId: tuning,
+      },
+    );
+    if (modelId == _workshopState.selectedDroneModelId) {
+      _droneTuning = tuning;
+      _hasSavedDroneTuning = true;
+      await _store.setString(
+        droneTuningStorageKey,
+        jsonEncode(tuning.toJson()),
+      );
+    }
+    await _persistWorkshop();
+  }
+
+  DroneTuning tuningForModel(String modelId, {DroneTuning? fallback}) {
+    final effectiveFallback = fallback ??
+        (modelId == _workshopState.selectedDroneModelId ? _droneTuning : null);
+    return _workshopState.tuningForModel(
+      modelId,
+      fallback: effectiveFallback,
     );
   }
 
@@ -569,6 +620,86 @@ class RecordsRepository {
     );
     await _persistWorkshop();
     return true;
+  }
+
+  /// Compra uma peça da oficina, desconta moedas e a registra como possuída.
+  Future<bool> purchasePart(String partId) async {
+    final price = WorkshopPartsCatalog.priceOf(partId);
+    if (price == null) return false;
+    if (_workshopState.isPartOwned(partId)) return false;
+    if (_workshopState.coins < price) return false;
+
+    final owned = Set<String>.from(_workshopState.ownedPartIds)..add(partId);
+    _workshopState = _workshopState.copyWith(
+      coins: _workshopState.coins - price,
+      ownedPartIds: owned,
+    );
+    await _persistWorkshop();
+    return true;
+  }
+
+  /// Compra um rádio, desconta moedas e o seleciona imediatamente.
+  Future<bool> purchaseRadio(String radioId) async {
+    final radio = RadioCatalog.byId(radioId);
+    if (radio == null) return false;
+    if (_workshopState.radioState.isOwned(radioId)) return false;
+    if (_workshopState.coins < radio.priceCoins) return false;
+
+    final owned = Set<String>.from(_workshopState.radioState.ownedRadioIds)
+      ..add(radioId);
+    _workshopState = _workshopState.copyWith(
+      coins: _workshopState.coins - radio.priceCoins,
+      radioState: _workshopState.radioState.copyWith(
+        ownedRadioIds: owned,
+        selectedRadioId: radioId,
+      ),
+    );
+    await _persistWorkshop();
+    return true;
+  }
+
+  /// Seleciona um rádio somente se ele estiver disponível.
+  Future<bool> selectRadio(String radioId) async {
+    final radio = RadioCatalog.byId(radioId);
+    if (radio == null) return false;
+    if (!_workshopState.radioState.isOwned(radioId)) return false;
+
+    _workshopState = _workshopState.copyWith(
+      radioState: _workshopState.radioState.copyWith(
+        selectedRadioId: radioId,
+      ),
+    );
+    await _persistWorkshop();
+    return true;
+  }
+
+  /// Aprimora o alcance de um rádio possuído, respeitando o saldo de moedas.
+  Future<bool> upgradeRadio(String radioId) async {
+    final radioState = _workshopState.radioState;
+    if (!radioState.canUpgrade(radioId, _workshopState.coins)) return false;
+    final cost = radioState.nextUpgradeCostFor(radioId);
+    if (cost == null) return false;
+
+    final levels = Map<String, int>.from(radioState.upgradeLevelByRadioId)
+      ..[radioId] = radioState.upgradeLevelFor(radioId) + 1;
+    _workshopState = _workshopState.copyWith(
+      coins: _workshopState.coins - cost,
+      radioState: radioState.copyWith(upgradeLevelByRadioId: levels),
+    );
+    await _persistWorkshop();
+    return true;
+  }
+
+  /// Guarda o último JSON de catálogo remoto recebido com sucesso.
+  Future<void> cacheRemoteCatalogJson(String rawJson) async {
+    await _store.setString(remoteCatalogStorageKey, rawJson);
+  }
+
+  /// Recupera o último catálogo remoto em cache, se existir.
+  Future<String?> loadCachedRemoteCatalogJson() async {
+    final raw = await _store.getString(remoteCatalogStorageKey);
+    if (raw == null || raw.isEmpty) return null;
+    return raw;
   }
 
   /// Alterna entre o modo preview (tudo liberado) e o modo loja.

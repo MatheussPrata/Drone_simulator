@@ -15,7 +15,8 @@ class MapSettingsModal extends StatelessWidget {
   });
 
   /// Exibe o modal como BottomSheet estilizado com tema DJI escuro
-  static Future<void> show(BuildContext context, SimulatorController controller) {
+  static Future<void> show(
+      BuildContext context, SimulatorController controller) {
     return showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
@@ -31,6 +32,9 @@ class MapSettingsModal extends StatelessWidget {
       builder: (context, _) {
         final isSat = controller.isSatellite;
         final currentMapId = controller.activeMap.id;
+        final activeRadio = controller.activeRadioModel;
+        final activeRadioRange = controller.radioMaxRangeM;
+        final activeRadioLevel = controller.activeRadioUpgradeLevel;
 
         return SafeArea(
           child: Container(
@@ -62,7 +66,8 @@ class MapSettingsModal extends StatelessWidget {
                     children: [
                       const Row(
                         children: [
-                          Icon(Icons.layers, color: Colors.cyanAccent, size: 20),
+                          Icon(Icons.layers,
+                              color: Colors.cyanAccent, size: 20),
                           SizedBox(width: 8),
                           Text(
                             'Camadas e Locais de Voo',
@@ -77,7 +82,8 @@ class MapSettingsModal extends StatelessWidget {
                       ),
                       IconButton(
                         key: const Key('modal_close_button'),
-                        icon: const Icon(Icons.close, color: Colors.white70, size: 20),
+                        icon: const Icon(Icons.close,
+                            color: Colors.white70, size: 20),
                         padding: EdgeInsets.zero,
                         constraints: const BoxConstraints(),
                         onPressed: () => Navigator.of(context).pop(),
@@ -304,7 +310,8 @@ class MapSettingsModal extends StatelessWidget {
                     children: DroneProfile.all.map((p) {
                       final selected = controller.activeProfile.type == p.type;
                       return ChoiceChip(
-                        label: Text(p.name, style: const TextStyle(fontSize: 11)),
+                        label:
+                            Text(p.name, style: const TextStyle(fontSize: 11)),
                         selected: selected,
                         selectedColor: Colors.orangeAccent.withOpacity(0.28),
                         onSelected: (_) => controller.selectDroneProfile(p),
@@ -423,7 +430,8 @@ class MapSettingsModal extends StatelessWidget {
                         width: 120,
                         child: Text(
                           'Expo: ${(controller.acroSettings.expo * 100).round()}%',
-                          style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+                          style: const TextStyle(
+                              color: Colors.white70, fontSize: 11.5),
                         ),
                       ),
                       Expanded(
@@ -445,12 +453,14 @@ class MapSettingsModal extends StatelessWidget {
                         width: 120,
                         child: Text(
                           'Uptilt FPV: ${controller.acroSettings.fpvUptiltDeg.round()}°',
-                          style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+                          style: const TextStyle(
+                              color: Colors.white70, fontSize: 11.5),
                         ),
                       ),
                       Expanded(
                         child: Slider(
-                          value: controller.acroSettings.fpvUptiltDeg.clamp(0.0, 30.0),
+                          value: controller.acroSettings.fpvUptiltDeg
+                              .clamp(0.0, 30.0),
                           min: 0.0,
                           max: 30.0,
                           activeColor: Colors.amberAccent,
@@ -546,7 +556,7 @@ class MapSettingsModal extends StatelessWidget {
                   ),
                   const SizedBox(height: 12),
                   const Text(
-                    'GARAGEM (LEDS & FOV FPV)',
+                    'OFICINA & GARAGEM (EM VOO)',
                     style: TextStyle(
                       color: Colors.cyanAccent,
                       fontSize: 11,
@@ -554,7 +564,145 @@ class MapSettingsModal extends StatelessWidget {
                       letterSpacing: 1.0,
                     ),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
+                  Container(
+                    key: const Key('modal_workshop_summary'),
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withOpacity(0.28),
+                      borderRadius: BorderRadius.circular(9),
+                      border: Border.all(color: Colors.white12),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.airplanemode_active_rounded,
+                              size: 14,
+                              color: Colors.cyanAccent,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                controller.selectedDroneModel.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            const Text(
+                              'DRONE ATIVO',
+                              style: TextStyle(
+                                color: Colors.cyanAccent,
+                                fontSize: 9,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.settings_input_antenna_rounded,
+                              size: 14,
+                              color: Colors.amberAccent,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                '${activeRadio.name} · '
+                                '${activeRadioRange.round()}m',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.amberAccent,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              'Nv $activeRadioLevel/${activeRadio.maxUpgradeLevel}',
+                              style: const TextStyle(
+                                color: Colors.white60,
+                                fontSize: 9,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 7),
+                  const Text(
+                    'BRAÇOS / CHASSI',
+                    style: TextStyle(
+                      color: Colors.white60,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (var i = 0; i < DroneTuning.armPalette.length; i++)
+                        GestureDetector(
+                          key: Key('modal_garage_arm_$i'),
+                          onTap: () => controller.setDroneTuning(
+                            controller.droneTuning.copyWith(
+                              armColorHex: DroneTuning.armPalette[i],
+                            ),
+                          ),
+                          child: Container(
+                            width: 22,
+                            height: 22,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: Color(
+                                int.parse(
+                                  'FF${DroneTuning.armPalette[i].substring(1)}',
+                                  radix: 16,
+                                ),
+                              ),
+                              border: Border.all(
+                                color: controller.droneTuning.armColorHex ==
+                                        DroneTuning.armPalette[i]
+                                    ? Colors.white
+                                    : Colors.white24,
+                                width: controller.droneTuning.armColorHex ==
+                                        DroneTuning.armPalette[i]
+                                    ? 2.2
+                                    : 1.0,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'LEDS',
+                    style: TextStyle(
+                      color: Colors.white60,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
                   Wrap(
                     spacing: 8,
                     runSpacing: 6,
@@ -568,8 +716,8 @@ class MapSettingsModal extends StatelessWidget {
                             ),
                           ),
                           child: Container(
-                            width: 24,
-                            height: 24,
+                            width: 22,
+                            height: 22,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
                               color: Color(
@@ -593,19 +741,22 @@ class MapSettingsModal extends StatelessWidget {
                         ),
                     ],
                   ),
+                  const SizedBox(height: 4),
                   Row(
                     children: [
                       SizedBox(
                         width: 120,
                         child: Text(
                           'FOV 3D: ${controller.droneTuning.cameraFovDeg.round()}°',
-                          style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+                          style: const TextStyle(
+                              color: Colors.white70, fontSize: 11.5),
                         ),
                       ),
                       Expanded(
                         child: Slider(
                           key: const Key('modal_garage_fov_slider'),
-                          value: controller.droneTuning.cameraFovDeg.clamp(55.0, 105.0),
+                          value: controller.droneTuning.cameraFovDeg
+                              .clamp(55.0, 105.0),
                           min: 55.0,
                           max: 105.0,
                           activeColor: Colors.cyanAccent,
@@ -746,8 +897,7 @@ class MapSettingsModal extends StatelessWidget {
                     min: ControlSettings.minJoystickSizeScale,
                     max: ControlSettings.maxJoystickSizeScale,
                     onChanged: (v) => controller.updateControlSettings(
-                      controller.controlSettings
-                          .copyWith(joystickSizeScale: v),
+                      controller.controlSettings.copyWith(joystickSizeScale: v),
                     ),
                   ),
                   _compactSlider(
@@ -952,7 +1102,8 @@ class MapSettingsModal extends StatelessWidget {
               : Colors.white.withOpacity(0.04),
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
-            color: isSelected ? Colors.cyanAccent : Colors.white.withOpacity(0.15),
+            color:
+                isSelected ? Colors.cyanAccent : Colors.white.withOpacity(0.15),
             width: isSelected ? 1.5 : 1.0,
           ),
         ),
@@ -1021,7 +1172,8 @@ class MapSettingsModal extends StatelessWidget {
               : Colors.white.withOpacity(0.03),
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
-            color: isSelected ? Colors.cyanAccent : Colors.white.withOpacity(0.12),
+            color:
+                isSelected ? Colors.cyanAccent : Colors.white.withOpacity(0.12),
             width: isSelected ? 1.5 : 1.0,
           ),
         ),

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/models/workshop.dart';
+import 'package:drone_simulator/models/workshop_parts.dart';
 
 /// Modos de voo reais suportados pelo controlador em cascata.
 enum FlightControlMode {
@@ -535,29 +536,58 @@ class QuadrotorPhysicsEngine {
     }
 
     if (tuning == null && model == null) return base;
-    final tuningW = tuning?.weightMultiplier.clamp(0.80, 1.30) ?? 1.0;
-    final tuningB = tuning?.batteryCapacityMultiplier.clamp(0.75, 1.50) ?? 1.0;
+
+    final effectiveTuning = tuning ?? const DroneTuning();
+    final motor = WorkshopPartsCatalog.motorById(effectiveTuning.motorPartId) ??
+        WorkshopPartsCatalog.defaultMotors.first;
+    final propeller =
+        WorkshopPartsCatalog.propellerById(effectiveTuning.propellerPartId) ??
+            WorkshopPartsCatalog.defaultPropellers.first;
+    final camera =
+        WorkshopPartsCatalog.cameraById(effectiveTuning.cameraPartId) ??
+            WorkshopPartsCatalog.defaultCameras.first;
+    final standardCamera =
+        WorkshopPartsCatalog.cameraById('cam_analog_std') ??
+            WorkshopPartsCatalog.defaultCameras.first;
+
+    final tuningW = effectiveTuning.weightMultiplier.clamp(0.80, 1.30);
+    final tuningB =
+        effectiveTuning.batteryCapacityMultiplier.clamp(0.75, 1.50);
     final modelMass = model?.massMultiplier.clamp(0.60, 2.00) ?? 1.0;
     final modelThrust = model?.thrustMultiplier.clamp(0.60, 2.00) ?? 1.0;
     final modelBattery = model?.batteryMultiplier.clamp(0.50, 2.00) ?? 1.0;
 
-    final massScale = tuningW * modelMass;
-    final batteryScale = tuningB * modelBattery;
+    final motorMass = motor.massMultiplier.clamp(0.50, 2.00);
+    final partThrust =
+        (motor.thrustMultiplier * propeller.thrustMultiplier).clamp(0.30, 3.00);
+    final partBattery =
+        (propeller.efficiencyMultiplier / motor.batteryDrainMultiplier)
+            .clamp(0.30, 3.00);
+    final stability = propeller.stabilityMultiplier.clamp(0.50, 2.00);
+
+    // Massa extra em relação à câmera padrão: mantém o peso original quando o
+    // conjunto stock/default está equipado (compatível com os testes de física).
+    final cameraExtraMassKg =
+        (camera.massGrams - standardCamera.massGrams) / 1000.0;
+
+    final massScale = tuningW * modelMass * motorMass;
+    final batteryScale = tuningB * modelBattery * partBattery;
 
     return DronePhysicsParams(
-      massKg: base.massKg * massScale,
+      massKg: base.massKg * massScale + cameraExtraMassKg,
       gravity: base.gravity,
       armLengthM: base.armLengthM,
       rotorRadiusM: base.rotorRadiusM,
       inertia: base.inertia * massScale,
       rotorInertia: base.rotorInertia,
       maxMotorRadPerSec: base.maxMotorRadPerSec,
-      maxTotalThrustN: base.maxTotalThrustN * modelThrust,
+      maxTotalThrustN: base.maxTotalThrustN * modelThrust * partThrust,
       torqueToThrustRatio: base.torqueToThrustRatio,
       motorTimeConstantSec: base.motorTimeConstantSec,
       dragAreaCdA: base.dragAreaCdA,
       bladeFlappingDrag: base.bladeFlappingDrag,
-      angularDamping: base.angularDamping,
+      angularDamping:
+          base.angularDamping * (1.0 + (stability - 1.0) * 0.50),
       airDensitySeaLevel: base.airDensitySeaLevel,
       batteryCapacityWh: base.batteryCapacityWh * batteryScale,
     );

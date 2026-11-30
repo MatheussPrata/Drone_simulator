@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:drone_simulator/main.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/models/flight_map.dart';
+import 'package:drone_simulator/models/radio.dart';
 import 'package:drone_simulator/models/workshop.dart';
 import 'package:drone_simulator/services/records_repository.dart';
+import 'package:drone_simulator/services/remote_catalog_service.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
 import 'package:drone_simulator/ui/screens/workshop_screen.dart';
 import 'package:drone_simulator/widgets/game_hud_overlay.dart';
@@ -65,16 +69,40 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
     setState(() {
       _selectedModel = _records.selectedDroneModel;
       _selectedProfile = _selectedModel.profile;
+      _droneTuning = _records.tuningForModel(
+        _selectedModel.id,
+        fallback: _droneTuning,
+      );
       if (_records.hasSavedAcroSettings) {
         _acroSettings = _records.acroSettings;
-      }
-      if (_records.hasSavedDroneTuning) {
-        _droneTuning = _records.droneTuning;
       }
       if (_records.hasSavedControlSettings) {
         _controlSettings = _records.controlSettings;
       }
     });
+    unawaited(_applyCachedRemoteCatalog());
+  }
+
+  /// Aplica silenciosamente o último catálogo remoto em cache local, se houver.
+  Future<void> _applyCachedRemoteCatalog() async {
+    try {
+      final raw = await _records.loadCachedRemoteCatalogJson();
+      if (raw == null || raw.isEmpty) return;
+      final payload = RemoteCatalogService.decodePayload(raw);
+      RemoteCatalogService().applyPayloadToCatalogs(payload);
+      if (!mounted) return;
+      setState(() {
+        _selectedModel = WorkshopCatalog.byId(_selectedModel.id) ??
+            _records.selectedDroneModel;
+        _selectedProfile = _selectedModel.profile;
+        _droneTuning = _records.tuningForModel(
+          _selectedModel.id,
+          fallback: _droneTuning,
+        );
+      });
+    } catch (_) {
+      // Cache ausente ou inválido não deve impedir a home de abrir.
+    }
   }
 
   Future<void> _openWorkshop() async {
@@ -82,7 +110,10 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
       MaterialPageRoute<void>(
         builder: (_) => WorkshopScreen(
           records: _records,
-          initialTuning: _droneTuning,
+          initialTuning: _records.tuningForModel(
+            _selectedModel.id,
+            fallback: _droneTuning,
+          ),
           onModelSelected: (model) {
             if (!mounted) return;
             setState(() {
@@ -101,9 +132,10 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
     setState(() {
       _selectedModel = _records.selectedDroneModel;
       _selectedProfile = _selectedModel.profile;
-      if (_records.hasSavedDroneTuning) {
-        _droneTuning = _records.droneTuning;
-      }
+      _droneTuning = _records.tuningForModel(
+        _selectedModel.id,
+        fallback: _droneTuning,
+      );
     });
   }
 
@@ -159,7 +191,10 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
           initialCourseDifficulty: _selectedDifficulty,
           initialCourseDirection: _selectedDirection,
           initialMissionId: _selectedMissionId,
-          initialDroneTuning: _droneTuning,
+          initialDroneTuning: _records.tuningForModel(
+            _selectedModel.id,
+            fallback: _droneTuning,
+          ),
           initialWeatherProfile: _weatherProfile,
           initialAudioEnabled: _audioEnabled,
           initialHapticsEnabled: _hapticsEnabled,
@@ -169,244 +204,6 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
       ),
     );
     await _loadRecords();
-  }
-
-  void _openGarageSheet() {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) {
-          void applyTuning(DroneTuning updated) {
-            setState(() => _droneTuning = updated);
-            setSheetState(() {});
-            _records.saveDroneTuning(updated);
-          }
-
-          return SafeArea(
-            child: Container(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.of(ctx).size.height - 28,
-              ),
-              margin: const EdgeInsets.all(14),
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: const Color(0xFF141B24).withOpacity(0.97),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.cyanAccent.withOpacity(0.6)),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'Garagem & Tuning do Drone',
-                        style: TextStyle(
-                          color: Colors.cyanAccent,
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      IconButton(
-                        key: const Key('garage_sheet_close_button'),
-                        onPressed: () => Navigator.of(ctx).pop(),
-                        icon: const Icon(Icons.close, color: Colors.white70),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Flexible(
-                    child: SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Cor dos LEDs e Faixa',
-                            style:
-                                TextStyle(color: Colors.white70, fontSize: 11.5),
-                          ),
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 6,
-                            children: [
-                              for (var i = 0;
-                                  i < DroneTuning.ledPalette.length;
-                                  i++)
-                                GestureDetector(
-                                  key: Key('garage_led_$i'),
-                                  onTap: () => applyTuning(
-                                    _droneTuning.copyWith(
-                                      ledColorHex: DroneTuning.ledPalette[i],
-                                    ),
-                                  ),
-                                  child: Container(
-                                    width: 26,
-                                    height: 26,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: Color(
-                                        int.parse(
-                                          'FF${DroneTuning.ledPalette[i].substring(1)}',
-                                          radix: 16,
-                                        ),
-                                      ),
-                                      border: Border.all(
-                                        color: _droneTuning.ledColorHex ==
-                                                DroneTuning.ledPalette[i]
-                                            ? Colors.white
-                                            : Colors.white24,
-                                        width: _droneTuning.ledColorHex ==
-                                                DroneTuning.ledPalette[i]
-                                            ? 2.4
-                                            : 1.0,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          const Text(
-                            'Cor dos Braços',
-                            style:
-                                TextStyle(color: Colors.white70, fontSize: 11.5),
-                          ),
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 6,
-                            children: [
-                              for (var i = 0;
-                                  i < DroneTuning.armPalette.length;
-                                  i++)
-                                GestureDetector(
-                                  key: Key('garage_arm_$i'),
-                                  onTap: () => applyTuning(
-                                    _droneTuning.copyWith(
-                                      armColorHex: DroneTuning.armPalette[i],
-                                    ),
-                                  ),
-                                  child: Container(
-                                    width: 26,
-                                    height: 26,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: Color(
-                                        int.parse(
-                                          'FF${DroneTuning.armPalette[i].substring(1)}',
-                                          radix: 16,
-                                        ),
-                                      ),
-                                      border: Border.all(
-                                        color: _droneTuning.armColorHex ==
-                                                DroneTuning.armPalette[i]
-                                            ? Colors.cyanAccent
-                                            : Colors.white24,
-                                        width: _droneTuning.armColorHex ==
-                                                DroneTuning.armPalette[i]
-                                            ? 2.4
-                                            : 1.0,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          _sliderRow(
-                            sliderKey: const Key('garage_fov_slider'),
-                            label: 'FOV Câmera',
-                            valueText: '${_droneTuning.cameraFovDeg.round()}°',
-                            value: _droneTuning.cameraFovDeg,
-                            min: 55.0,
-                            max: 105.0,
-                            onChanged: (v) => applyTuning(
-                              _droneTuning.copyWith(cameraFovDeg: v),
-                            ),
-                          ),
-                          Wrap(
-                            spacing: 6,
-                            children: [
-                              _presetChip(
-                                label: 'Cine 64°',
-                                selected:
-                                    (_droneTuning.cameraFovDeg - 64.0).abs() < 2.0,
-                                onTap: () => applyTuning(
-                                  _droneTuning.copyWith(cameraFovDeg: 64.0),
-                                ),
-                              ),
-                              _presetChip(
-                                label: 'FPV 82°',
-                                selected:
-                                    (_droneTuning.cameraFovDeg - 82.0).abs() < 2.0,
-                                onTap: () => applyTuning(
-                                  _droneTuning.copyWith(cameraFovDeg: 82.0),
-                                ),
-                              ),
-                              _presetChip(
-                                label: 'Wide 98°',
-                                selected:
-                                    (_droneTuning.cameraFovDeg - 98.0).abs() < 2.0,
-                                onTap: () => applyTuning(
-                                  _droneTuning.copyWith(cameraFovDeg: 98.0),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          _sliderRow(
-                            sliderKey: const Key('garage_weight_slider'),
-                            label: 'Peso Frame',
-                            valueText:
-                                '${(_droneTuning.weightMultiplier * 100).round()}%',
-                            value: _droneTuning.weightMultiplier,
-                            min: 0.80,
-                            max: 1.30,
-                            onChanged: (v) => applyTuning(
-                              _droneTuning.copyWith(weightMultiplier: v),
-                            ),
-                          ),
-                          _sliderRow(
-                            sliderKey: const Key('garage_battery_slider'),
-                            label: 'Bateria',
-                            valueText:
-                                '${(_droneTuning.batteryCapacityMultiplier * 100).round()}%',
-                            value: _droneTuning.batteryCapacityMultiplier,
-                            min: 0.75,
-                            max: 1.50,
-                            onChanged: (v) => applyTuning(
-                              _droneTuning.copyWith(
-                                batteryCapacityMultiplier: v,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: TextButton.icon(
-                              key: const Key('btn_garage_reset'),
-                              onPressed: () => applyTuning(const DroneTuning()),
-                              icon: const Icon(Icons.restore, size: 15),
-                              label: const Text('Restaurar Padrão'),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
   }
 
   void _openControlsAndBackupSheet() {
@@ -605,8 +402,8 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                             value: _weatherProfile.realisticFailuresEnabled,
                             activeColor: Colors.orangeAccent,
                             onChanged: (v) => applyWeather(
-                              _weatherProfile
-                                  .copyWith(realisticFailuresEnabled: v),
+                              _weatherProfile.copyWith(
+                                  realisticFailuresEnabled: v),
                             ),
                           ),
                           if (_weatherProfile.realisticFailuresEnabled) ...[
@@ -626,7 +423,8 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                               ),
                             ),
                             SwitchListTile(
-                              key: const Key('home_critical_battery_rth_switch'),
+                              key:
+                                  const Key('home_critical_battery_rth_switch'),
                               dense: true,
                               contentPadding: EdgeInsets.zero,
                               title: const Text(
@@ -637,8 +435,8 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                               value: _weatherProfile.criticalBatteryRthEnabled,
                               activeColor: Colors.redAccent,
                               onChanged: (v) => applyWeather(
-                                _weatherProfile
-                                    .copyWith(criticalBatteryRthEnabled: v),
+                                _weatherProfile.copyWith(
+                                    criticalBatteryRthEnabled: v),
                               ),
                             ),
                           ],
@@ -776,7 +574,8 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                                     gamepadButtonOverrides: const {},
                                   ),
                                 ),
-                                icon: const Icon(Icons.sports_esports, size: 14),
+                                icon:
+                                    const Icon(Icons.sports_esports, size: 14),
                                 label: const Text(
                                   'Restaurar Botões Gamepad',
                                   style: TextStyle(fontSize: 11),
@@ -848,8 +647,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                               style:
                                   TextStyle(color: Colors.white, fontSize: 12),
                             ),
-                            value:
-                                _controlSettings.visualEffects.fpvLensEffect,
+                            value: _controlSettings.visualEffects.fpvLensEffect,
                             activeColor: Colors.cyanAccent,
                             onChanged: (v) => applyControls(
                               _controlSettings.copyWith(
@@ -867,8 +665,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                               style:
                                   TextStyle(color: Colors.white, fontSize: 12),
                             ),
-                            value:
-                                _controlSettings.visualEffects.trailsEnabled,
+                            value: _controlSettings.visualEffects.trailsEnabled,
                             activeColor: Colors.cyanAccent,
                             onChanged: (v) => applyControls(
                               _controlSettings.copyWith(
@@ -998,8 +795,8 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                               _presetChip(
                                 key: const Key('acro_preset_smooth'),
                                 label: 'Suave (135°/s)',
-                                selected:
-                                    _acroSettings.preset == AcroRatePreset.smooth,
+                                selected: _acroSettings.preset ==
+                                    AcroRatePreset.smooth,
                                 onTap: () => applyAcro(
                                   AcroSettings.forPreset(
                                     AcroRatePreset.smooth,
@@ -1256,7 +1053,8 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                   height: 38,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: Colors.cyanAccent.withOpacity(0.6)),
+                    border:
+                        Border.all(color: Colors.cyanAccent.withOpacity(0.6)),
                     boxShadow: [
                       BoxShadow(
                         color: Colors.cyanAccent.withOpacity(0.18),
@@ -1338,18 +1136,19 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                   key: const Key('btn_workshop'),
                   onPressed: _openWorkshop,
                   icon: const Icon(
-                    Icons.precision_manufacturing_rounded,
+                    Icons.build_rounded,
                     size: 15,
                     color: Colors.amberAccent,
                   ),
                   style: OutlinedButton.styleFrom(
-                    side: BorderSide(color: Colors.amberAccent.withOpacity(0.65)),
+                    side:
+                        BorderSide(color: Colors.amberAccent.withOpacity(0.65)),
                     backgroundColor: Colors.amberAccent.withOpacity(0.10),
                     padding:
                         const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                   ),
                   label: const Text(
-                    'Oficina',
+                    'OFICINA & GARAGEM',
                     style: TextStyle(
                       color: Colors.amberAccent,
                       fontSize: 11.5,
@@ -1373,26 +1172,6 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                     _audioEnabled ? Icons.volume_up : Icons.volume_off,
                     color: _audioEnabled ? Colors.cyanAccent : Colors.white38,
                     size: 19,
-                  ),
-                ),
-                const SizedBox(width: 4),
-                OutlinedButton.icon(
-                  key: const Key('btn_home_garage'),
-                  onPressed: _openGarageSheet,
-                  icon: const Icon(Icons.build_circle_outlined,
-                      size: 15, color: Colors.cyanAccent),
-                  style: OutlinedButton.styleFrom(
-                    side: BorderSide(color: Colors.cyanAccent.withOpacity(0.55)),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                  ),
-                  label: const Text(
-                    'Garagem',
-                    style: TextStyle(
-                      color: Colors.cyanAccent,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.bold,
-                    ),
                   ),
                 ),
                 const SizedBox(width: 5),
@@ -1420,9 +1199,11 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                 OutlinedButton.icon(
                   key: const Key('btn_home_acro_config'),
                   onPressed: _openAcroSheet,
-                  icon: const Icon(Icons.tune, size: 15, color: Colors.amberAccent),
+                  icon: const Icon(Icons.tune,
+                      size: 15, color: Colors.amberAccent),
                   style: OutlinedButton.styleFrom(
-                    side: BorderSide(color: Colors.amberAccent.withOpacity(0.55)),
+                    side:
+                        BorderSide(color: Colors.amberAccent.withOpacity(0.55)),
                     padding:
                         const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                   ),
@@ -1470,7 +1251,9 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
-          color: selected ? Colors.cyanAccent.withOpacity(0.22) : Colors.transparent,
+          color: selected
+              ? Colors.cyanAccent.withOpacity(0.22)
+              : Colors.transparent,
           borderRadius: BorderRadius.circular(7),
         ),
         child: Row(
@@ -1498,7 +1281,8 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
       (
         mode: SimulatorMode.freeFlight,
         title: 'Voo Livre',
-        subtitle: 'Exploração livre, pouso em prédios, RTH e treino sem relógio.',
+        subtitle:
+            'Exploração livre, pouso em prédios, RTH e treino sem relógio.',
         icon: Icons.flight,
         color: Colors.cyanAccent,
       ),
@@ -1512,7 +1296,8 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
       (
         mode: SimulatorMode.timeAttack,
         title: 'Time Attack',
-        subtitle: 'Contra o relógio infinito: cada portal adiciona segundos extras.',
+        subtitle:
+            'Contra o relógio infinito: cada portal adiciona segundos extras.',
         icon: Icons.timer,
         color: Colors.orangeAccent,
       ),
@@ -1533,7 +1318,8 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
       (
         mode: SimulatorMode.training,
         title: 'Escola de Voo',
-        subtitle: '5 exercícios guiados: Hover, Curva, Portal, Flip Acro e Telhado.',
+        subtitle:
+            '5 exercícios guiados: Hover, Curva, Portal, Flip Acro e Telhado.',
         icon: Icons.school_rounded,
         color: Colors.lightBlueAccent,
       ),
@@ -1572,8 +1358,8 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                   borderRadius: BorderRadius.circular(10),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 160),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 10, vertical: 5),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: BoxDecoration(
                       color: selected
                           ? item.color.withOpacity(0.16)
@@ -1631,6 +1417,10 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
   }
 
   Widget _buildSetupColumn() {
+    final radioState = _records.workshopState.radioState;
+    final radio = RadioCatalog.byId(radioState.selectedRadioId) ??
+        RadioCatalog.defaultRadios.first;
+    final radioRange = radioState.effectiveRangeFor(radio.id);
     return Container(
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
@@ -1698,31 +1488,73 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                       child: Row(
                         children: [
                           const Icon(
-                            Icons.precision_manufacturing_rounded,
-                            size: 13,
+                            Icons.build_rounded,
+                            size: 14,
                             color: Colors.amberAccent,
                           ),
-                          const SizedBox(width: 5),
+                          const SizedBox(width: 6),
                           Expanded(
-                            child: Text(
-                              _selectedModel.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w700,
-                              ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  _selectedModel.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.settings_input_antenna_rounded,
+                                      size: 10,
+                                      color: Colors.cyanAccent,
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Expanded(
+                                      child: Text(
+                                        '${radio.name} · ${radioRange.round()}m',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Colors.cyanAccent,
+                                          fontSize: 9,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ),
                           ),
                           const SizedBox(width: 6),
-                          Text(
-                            'Oficina (${WorkshopCatalog.all.length} modelos)',
-                            style: const TextStyle(
-                              color: Colors.amberAccent,
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w800,
-                            ),
+                          const Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'OFICINA &',
+                                style: TextStyle(
+                                  color: Colors.amberAccent,
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              Text(
+                                'GARAGEM 3D',
+                                style: TextStyle(
+                                  color: Colors.amberAccent,
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -1808,8 +1640,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                         _variantChip(
                           key: const Key('course_diff_pro'),
                           label: 'Pro',
-                          selected:
-                              _selectedDifficulty == CourseDifficulty.pro,
+                          selected: _selectedDifficulty == CourseDifficulty.pro,
                           color: Colors.redAccent,
                           onTap: () => setState(
                               () => _selectedDifficulty = CourseDifficulty.pro),
@@ -1993,11 +1824,14 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
   Widget _medalBadge(MedalTier medal) {
     switch (medal) {
       case MedalTier.gold:
-        return const Icon(Icons.emoji_events, color: Colors.amberAccent, size: 15);
+        return const Icon(Icons.emoji_events,
+            color: Colors.amberAccent, size: 15);
       case MedalTier.silver:
-        return const Icon(Icons.emoji_events, color: Color(0xFFD0D8E0), size: 15);
+        return const Icon(Icons.emoji_events,
+            color: Color(0xFFD0D8E0), size: 15);
       case MedalTier.bronze:
-        return const Icon(Icons.emoji_events, color: Color(0xFFCD7F32), size: 15);
+        return const Icon(Icons.emoji_events,
+            color: Color(0xFFCD7F32), size: 15);
       case MedalTier.none:
         return const SizedBox.shrink();
     }

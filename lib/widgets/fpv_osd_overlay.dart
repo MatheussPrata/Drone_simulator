@@ -169,38 +169,99 @@ class _FpvOsdOverlayState extends State<FpvOsdOverlay> {
     final curX = ctrl != null ? ctrl.x : widget.droneX;
     final curY = ctrl != null ? ctrl.y : widget.droneY;
     final curZ = ctrl != null ? ctrl.z : widget.droneZ;
-    final cameraMode = widget.cameraMode ?? ctrl?.cameraMode ?? CameraViewMode.fpv;
+    final cameraMode =
+        widget.cameraMode ?? ctrl?.cameraMode ?? CameraViewMode.fpv;
     final isThirdPerson = cameraMode == CameraViewMode.thirdPerson;
     final effectiveShowLadder = widget.showHorizonLadder && !isThirdPerson;
 
     return IgnorePointer(
-      child: CustomPaint(
-        size: Size.infinite,
-        painter: FpvOsdPainter(
-          yaw: curYaw,
-          visualPitch: curPitch,
-          visualRoll: curRoll,
-          gimbalPitch: curGimbal,
-          fpvUptiltDeg: curUptilt,
-          verticalSpeedMs: curVerticalSpeed,
-          altitudeAgl: curAgl,
-          nextGateX: activeGate?.x ?? activeCheckpoint?.x ?? widget.nextGateX,
-          nextGateY: activeGate?.y ?? activeCheckpoint?.y ?? widget.nextGateY,
-          nextGateZ: activeGate?.z ?? activeCheckpoint?.z ?? widget.nextGateZ,
-          nextGateNumber: activeGate != null
-              ? (ctrl!.raceGateIndex + 1)
-              : (activeCheckpoint != null
-                  ? (activeCheckpoint.index + 1)
-                  : widget.nextGateNumber),
-          nextTargetPrefix: activeCheckpoint != null ? 'W' : 'G',
-          droneX: curX,
-          droneY: curY,
-          droneZ: curZ,
-          homeX: widget.homeX,
-          homeY: widget.homeY,
-          showHorizonLadder: effectiveShowLadder,
-          showTopCompass: widget.showTopCompass,
-          showHomeMarker: widget.showHomeMarker,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          CustomPaint(
+            size: Size.infinite,
+            painter: FpvOsdPainter(
+              yaw: curYaw,
+              visualPitch: curPitch,
+              visualRoll: curRoll,
+              gimbalPitch: curGimbal,
+              fpvUptiltDeg: curUptilt,
+              verticalSpeedMs: curVerticalSpeed,
+              altitudeAgl: curAgl,
+              nextGateX:
+                  activeGate?.x ?? activeCheckpoint?.x ?? widget.nextGateX,
+              nextGateY:
+                  activeGate?.y ?? activeCheckpoint?.y ?? widget.nextGateY,
+              nextGateZ:
+                  activeGate?.z ?? activeCheckpoint?.z ?? widget.nextGateZ,
+              nextGateNumber: activeGate != null
+                  ? (ctrl!.raceGateIndex + 1)
+                  : (activeCheckpoint != null
+                      ? (activeCheckpoint.index + 1)
+                      : widget.nextGateNumber),
+              nextTargetPrefix: activeCheckpoint != null ? 'W' : 'G',
+              droneX: curX,
+              droneY: curY,
+              droneZ: curZ,
+              homeX: widget.homeX,
+              homeY: widget.homeY,
+              showHorizonLadder: effectiveShowLadder,
+              showTopCompass: widget.showTopCompass,
+              showHomeMarker: widget.showHomeMarker,
+            ),
+          ),
+          if (ctrl != null) _buildRadioOsd(ctrl),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRadioOsd(SimulatorController ctrl) {
+    final failsafe = ctrl.isRadioFailsafeActive;
+    final weak = ctrl.isRadioSignalWeak;
+    final percent = (ctrl.radioSignalStrength * 100).round().clamp(0, 100);
+    final range = ctrl.radioMaxRangeM.round();
+    final color = failsafe
+        ? const Color(0xFFFF5252)
+        : (weak ? const Color(0xFFFFC107) : const Color(0xFF00E5FF));
+    final prefix = failsafe ? 'RX LOSS' : (weak ? 'LOW RSSI' : 'TX');
+    final data = failsafe ? 'FAILSAFE · ${range}m' : '$percent% · ${range}m';
+
+    return Align(
+      alignment: Alignment.topLeft,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 12, top: 114),
+        child: Container(
+          key: const Key('osd_radio_status'),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+          decoration: BoxDecoration(
+            color: Colors.black.withOpacity(0.62),
+            borderRadius: BorderRadius.circular(5),
+            border: Border.all(color: color.withOpacity(0.65)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                failsafe
+                    ? Icons.warning_amber_rounded
+                    : Icons.settings_input_antenna_rounded,
+                size: 11,
+                color: color,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                '$prefix $data',
+                style: TextStyle(
+                  color: color,
+                  fontSize: 8.5,
+                  fontWeight: FontWeight.w800,
+                  fontFamily: 'monospace',
+                  letterSpacing: 0.3,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -285,7 +346,8 @@ class FpvOsdPainter extends CustomPainter {
 
     // ── 3. Marcador H Flutuante (Aponta sempre para a origem 0,0) ──
     if (showHomeMarker) {
-      _drawFloatingHomeMarker(canvas, size, cx, cy, distToHome, homeRelativeAngle);
+      _drawFloatingHomeMarker(
+          canvas, size, cx, cy, distToHome, homeRelativeAngle);
     }
 
     // ── 4. Seta lateral para próximo portal quando fora do campo de visão ──
@@ -295,7 +357,8 @@ class FpvOsdPainter extends CustomPainter {
   }
 
   /// Desenha a fita de bússola horizontal superior no estilo HUD aeronáutico/DJI
-  void _drawTopCompassTape(Canvas canvas, Size size, double cx, double homeBearing) {
+  void _drawTopCompassTape(
+      Canvas canvas, Size size, double cx, double homeBearing) {
     const double compassTop = 64.0; // Logo abaixo da barra de telemetria
     const double tapeWidth = 320.0;
     const double tapeHeight = 32.0;
@@ -317,12 +380,16 @@ class FpvOsdPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.0;
 
-    canvas.drawRRect(RRect.fromRectAndRadius(tapeRect, const Radius.circular(6)), bgPaint);
-    canvas.drawRRect(RRect.fromRectAndRadius(tapeRect, const Radius.circular(6)), borderPaint);
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(tapeRect, const Radius.circular(6)), bgPaint);
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(tapeRect, const Radius.circular(6)),
+        borderPaint);
 
     // Salva o canvas com clipping para a janela da fita da bússola
     canvas.save();
-    canvas.clipRRect(RRect.fromRectAndRadius(tapeRect, const Radius.circular(6)));
+    canvas
+        .clipRRect(RRect.fromRectAndRadius(tapeRect, const Radius.circular(6)));
 
     final tickPaint = Paint()
       ..color = const Color(0xBB00E5FF)
@@ -369,7 +436,9 @@ class FpvOsdPainter extends CustomPainter {
           text: TextSpan(
             text: label,
             style: TextStyle(
-              color: isCardinal ? const Color(0xFFFFD54F) : const Color(0xDD00E5FF),
+              color: isCardinal
+                  ? const Color(0xFFFFD54F)
+                  : const Color(0xDD00E5FF),
               fontSize: isCardinal ? 10 : 8,
               fontWeight: FontWeight.bold,
               fontFamily: 'monospace',
@@ -399,7 +468,8 @@ class FpvOsdPainter extends CustomPainter {
       final hMarkerPaint = Paint()
         ..color = const Color(0xFFFFC107)
         ..style = PaintingStyle.fill;
-      canvas.drawCircle(Offset(homeTapeX, compassTop + tapeHeight - 14), 6.5, hMarkerPaint);
+      canvas.drawCircle(
+          Offset(homeTapeX, compassTop + tapeHeight - 14), 6.5, hMarkerPaint);
 
       final hText = TextPainter(
         text: const TextSpan(
@@ -413,7 +483,10 @@ class FpvOsdPainter extends CustomPainter {
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      hText.paint(canvas, Offset(homeTapeX - hText.width / 2.0, compassTop + tapeHeight - 14 - hText.height / 2.0));
+      hText.paint(
+          canvas,
+          Offset(homeTapeX - hText.width / 2.0,
+              compassTop + tapeHeight - 14 - hText.height / 2.0));
     }
 
     canvas.restore();
@@ -433,7 +506,8 @@ class FpvOsdPainter extends CustomPainter {
     // Caixa de leitura digital do Heading atual (ex: 045° N)
     final yawNormalized = (yaw % 360.0 + 360.0) % 360.0;
     final cardinal = FpvOsdMath.headingToCardinal(yawNormalized);
-    final headingString = '${yawNormalized.toStringAsFixed(0).padLeft(3, '0')}° $cardinal';
+    final headingString =
+        '${yawNormalized.toStringAsFixed(0).padLeft(3, '0')}° $cardinal';
 
     final textHeading = TextPainter(
       text: TextSpan(
@@ -454,9 +528,16 @@ class FpvOsdPainter extends CustomPainter {
       width: textHeading.width + 12,
       height: 16,
     );
-    canvas.drawRRect(RRect.fromRectAndRadius(headingBoxRect, const Radius.circular(3)), bgPaint);
-    canvas.drawRRect(RRect.fromRectAndRadius(headingBoxRect, const Radius.circular(3)), borderPaint);
-    textHeading.paint(canvas, Offset(cx - textHeading.width / 2.0, compassTop + tapeHeight + 14 - textHeading.height / 2.0));
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(headingBoxRect, const Radius.circular(3)),
+        bgPaint);
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(headingBoxRect, const Radius.circular(3)),
+        borderPaint);
+    textHeading.paint(
+        canvas,
+        Offset(cx - textHeading.width / 2.0,
+            compassTop + tapeHeight + 14 - textHeading.height / 2.0));
   }
 
   /// Desenha o retículo de mira de horizonte artificial e escada de graus de inclinação
@@ -469,7 +550,12 @@ class FpvOsdPainter extends CustomPainter {
 
     // Círculo central com ponto
     canvas.drawCircle(Offset(cx, cy), 5.0, hudPaint);
-    canvas.drawCircle(Offset(cx, cy), 1.0, Paint()..color = const Color(0xFF00E5FF)..style = PaintingStyle.fill);
+    canvas.drawCircle(
+        Offset(cx, cy),
+        1.0,
+        Paint()
+          ..color = const Color(0xFF00E5FF)
+          ..style = PaintingStyle.fill);
 
     // Asas da mira de horizonte
     canvas.drawLine(Offset(cx - 36, cy), Offset(cx - 14, cy), hudPaint);
@@ -487,7 +573,8 @@ class FpvOsdPainter extends CustomPainter {
       ..color = const Color(0xAA00E5FF)
       ..strokeWidth = 1.4;
     final ladderDashPaint = Paint()
-      ..color = const Color(0x99FFAB40) // Tom alaranjado para graus negativos de solo
+      ..color =
+          const Color(0x99FFAB40) // Tom alaranjado para graus negativos de solo
       ..strokeWidth = 1.4;
 
     // Escala de pixels por grau de inclinação vertical (calibrado com fov 60°)
@@ -523,12 +610,16 @@ class FpvOsdPainter extends CustomPainter {
         final double hookLen = isPositive ? 5.0 : -5.0;
 
         // Barra esquerda
-        canvas.drawLine(Offset(-gap - barW, yOffset), Offset(-gap, yOffset), paintToUse);
-        canvas.drawLine(Offset(-gap - barW, yOffset), Offset(-gap - barW, yOffset + hookLen), paintToUse);
+        canvas.drawLine(
+            Offset(-gap - barW, yOffset), Offset(-gap, yOffset), paintToUse);
+        canvas.drawLine(Offset(-gap - barW, yOffset),
+            Offset(-gap - barW, yOffset + hookLen), paintToUse);
 
         // Barra direita
-        canvas.drawLine(Offset(gap, yOffset), Offset(gap + barW, yOffset), paintToUse);
-        canvas.drawLine(Offset(gap + barW, yOffset), Offset(gap + barW, yOffset + hookLen), paintToUse);
+        canvas.drawLine(
+            Offset(gap, yOffset), Offset(gap + barW, yOffset), paintToUse);
+        canvas.drawLine(Offset(gap + barW, yOffset),
+            Offset(gap + barW, yOffset + hookLen), paintToUse);
 
         // Rótulo numérico do degrau
         final degStr = deg.abs().toInt().toString();
@@ -536,7 +627,9 @@ class FpvOsdPainter extends CustomPainter {
           text: TextSpan(
             text: degStr,
             style: TextStyle(
-              color: isPositive ? const Color(0xCC00E5FF) : const Color(0xCCFFAB40),
+              color: isPositive
+                  ? const Color(0xCC00E5FF)
+                  : const Color(0xCCFFAB40),
               fontSize: 8.5,
               fontWeight: FontWeight.bold,
               fontFamily: 'monospace',
@@ -545,8 +638,12 @@ class FpvOsdPainter extends CustomPainter {
           textDirection: TextDirection.ltr,
         )..layout();
 
-        textDeg.paint(canvas, Offset(-gap - barW - textDeg.width - 4, yOffset - textDeg.height / 2.0));
-        textDeg.paint(canvas, Offset(gap + barW + 4, yOffset - textDeg.height / 2.0));
+        textDeg.paint(
+            canvas,
+            Offset(-gap - barW - textDeg.width - 4,
+                yOffset - textDeg.height / 2.0));
+        textDeg.paint(
+            canvas, Offset(gap + barW + 4, yOffset - textDeg.height / 2.0));
       }
     }
 
@@ -614,9 +711,14 @@ class FpvOsdPainter extends CustomPainter {
       final screenY = horizonY.clamp(cy - 120.0, cy + 120.0);
 
       // Ícone flutuante Home [H]
-      final padRect = Rect.fromCenter(center: Offset(screenX, screenY), width: 38, height: 26);
-      canvas.drawRRect(RRect.fromRectAndRadius(padRect, const Radius.circular(6)), markerBgPaint);
-      canvas.drawRRect(RRect.fromRectAndRadius(padRect, const Radius.circular(6)), markerBorderPaint);
+      final padRect = Rect.fromCenter(
+          center: Offset(screenX, screenY), width: 38, height: 26);
+      canvas.drawRRect(
+          RRect.fromRectAndRadius(padRect, const Radius.circular(6)),
+          markerBgPaint);
+      canvas.drawRRect(
+          RRect.fromRectAndRadius(padRect, const Radius.circular(6)),
+          markerBorderPaint);
 
       // Letra H em destaque dourado
       final hText = TextPainter(
@@ -641,7 +743,8 @@ class FpvOsdPainter extends CustomPainter {
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      hText.paint(canvas, Offset(screenX - hText.width / 2.0, screenY - hText.height / 2.0));
+      hText.paint(canvas,
+          Offset(screenX - hText.width / 2.0, screenY - hText.height / 2.0));
 
       // Linha guia vertical sutil até o chão
       canvas.drawLine(
@@ -677,8 +780,12 @@ class FpvOsdPainter extends CustomPainter {
         width: 38,
         height: 22,
       );
-      canvas.drawRRect(RRect.fromRectAndRadius(edgeBox, const Radius.circular(4)), markerBgPaint);
-      canvas.drawRRect(RRect.fromRectAndRadius(edgeBox, const Radius.circular(4)), markerBorderPaint..strokeWidth = 1.0);
+      canvas.drawRRect(
+          RRect.fromRectAndRadius(edgeBox, const Radius.circular(4)),
+          markerBgPaint);
+      canvas.drawRRect(
+          RRect.fromRectAndRadius(edgeBox, const Radius.circular(4)),
+          markerBorderPaint..strokeWidth = 1.0);
 
       final edgeText = TextPainter(
         text: TextSpan(
@@ -692,7 +799,10 @@ class FpvOsdPainter extends CustomPainter {
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      edgeText.paint(canvas, Offset(edgeBox.center.dx - edgeText.width / 2.0, edgeBox.center.dy - edgeText.height / 2.0));
+      edgeText.paint(
+          canvas,
+          Offset(edgeBox.center.dx - edgeText.width / 2.0,
+              edgeBox.center.dy - edgeText.height / 2.0));
     }
   }
 
@@ -712,7 +822,8 @@ class FpvOsdPainter extends CustomPainter {
     );
     if (relAngle.abs() <= 37.5) return;
 
-    final dist = sqrt(pow(gx - droneX, 2) + pow(gy - droneY, 2) + pow(gz - droneZ, 2));
+    final dist =
+        sqrt(pow(gx - droneX, 2) + pow(gy - droneY, 2) + pow(gz - droneZ, 2));
     final isRight = relAngle > 0;
     final edgeX = isRight ? (size.width - 34.0) : 34.0;
     final edgeY = cy - 34.0;
@@ -733,7 +844,8 @@ class FpvOsdPainter extends CustomPainter {
     arrowPath.close();
     canvas.drawPath(arrowPath, gateGlowPaint);
 
-    final label = '$nextTargetPrefix${nextGateNumber ?? ''} ${dist.toStringAsFixed(0)}m';
+    final label =
+        '$nextTargetPrefix${nextGateNumber ?? ''} ${dist.toStringAsFixed(0)}m';
     final tp = TextPainter(
       text: TextSpan(
         text: label,
@@ -763,7 +875,10 @@ class FpvOsdPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.0,
     );
-    tp.paint(canvas, Offset(box.center.dx - tp.width / 2.0, box.center.dy - tp.height / 2.0));
+    tp.paint(
+        canvas,
+        Offset(
+            box.center.dx - tp.width / 2.0, box.center.dy - tp.height / 2.0));
   }
 
   @override

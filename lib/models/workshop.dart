@@ -1,5 +1,7 @@
 import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/models/race_course.dart';
+import 'package:drone_simulator/models/radio.dart';
+import 'package:drone_simulator/models/workshop_parts.dart';
 
 /// Tipo de chassi/estrutura do drone disponível na Oficina.
 enum DroneFrameType {
@@ -61,7 +63,9 @@ class DroneModel {
 class WorkshopCatalog {
   static const bool kDefaultAllUnlocked = true;
 
-  static const List<DroneModel> all = [
+  static bool defaultAllUnlocked = kDefaultAllUnlocked;
+
+  static const List<DroneModel> defaultAll = [
     DroneModel(
       id: 'mini_scout',
       name: 'Mini Scout 249g',
@@ -205,55 +209,90 @@ class WorkshopCatalog {
     ),
   ];
 
-  static final Set<String> defaultOwnedIds = Set<String>.unmodifiable({
-    for (final model in all)
-      if (model.unlockedByDefault) model.id,
-  });
+  static List<DroneModel> _all = defaultAll;
+
+  static List<DroneModel> get all => _all;
+
+  static Set<String> get defaultOwnedIds => Set<String>.unmodifiable({
+        for (final model in _all)
+          if (model.unlockedByDefault) model.id,
+      });
+
+  static void applyOverrides(List<DroneModel> drones) {
+    if (drones.isNotEmpty) {
+      _all = List<DroneModel>.unmodifiable(drones);
+    }
+  }
+
+  static void resetToDefaults() {
+    _all = defaultAll;
+    defaultAllUnlocked = kDefaultAllUnlocked;
+  }
 
   static DroneModel? byId(String id) {
-    for (final model in all) {
+    for (final model in _all) {
       if (model.id == id) return model;
     }
     return null;
   }
 
   static DroneModel defaultForProfile(DroneProfileType type) {
-    for (final model in all) {
+    for (final model in _all) {
       if (model.profile.type == type) return model;
     }
-    return all.first;
+    return _all.first;
   }
 }
 
-/// Estado imutável da Oficina: moedas, drones possuídos e seleção.
+/// Estado imutável da Oficina: moedas, drones possuídos, peças, tuning e rádio.
 class WorkshopState {
   final int coins;
   final Set<String> ownedDroneIds;
   final String selectedDroneModelId;
   final bool allDronesUnlocked;
   final Set<String> rewardedTrainingIds;
+  final Set<String> ownedPartIds;
+  final Map<String, DroneTuning> tuningByModelId;
+  final RadioState radioState;
+  final double? globalCameraFovDeg;
 
   WorkshopState({
     int coins = 0,
     Set<String> ownedDroneIds = const {},
     String selectedDroneModelId = 'fpv_racer',
-    this.allDronesUnlocked = WorkshopCatalog.kDefaultAllUnlocked,
+    bool? allDronesUnlocked,
     Set<String> rewardedTrainingIds = const {},
+    Set<String> ownedPartIds = const {},
+    Map<String, DroneTuning> tuningByModelId = const {},
+    RadioState? radioState,
+    double? globalCameraFovDeg,
   })  : coins = coins < 0 ? 0 : coins,
+        allDronesUnlocked =
+            allDronesUnlocked ?? WorkshopCatalog.defaultAllUnlocked,
         ownedDroneIds = _normalizeOwned(ownedDroneIds),
         selectedDroneModelId = _normalizeSelection(
           selectedDroneModelId,
-          allDronesUnlocked,
+          allDronesUnlocked ?? WorkshopCatalog.defaultAllUnlocked,
           _normalizeOwned(ownedDroneIds),
         ),
         rewardedTrainingIds = Set<String>.unmodifiable({
           for (final id in rewardedTrainingIds)
             if (id.isNotEmpty) id,
-        });
+        }),
+        ownedPartIds = Set<String>.unmodifiable({
+          ...WorkshopPartsCatalog.freePartIds,
+          for (final id in ownedPartIds)
+            if (id.isNotEmpty) id,
+        }),
+        tuningByModelId = Map<String, DroneTuning>.unmodifiable({
+          for (final entry in tuningByModelId.entries)
+            if (entry.key.isNotEmpty) entry.key: entry.value,
+        }),
+        radioState = radioState ?? RadioState.initial(),
+        globalCameraFovDeg = globalCameraFovDeg?.clamp(55.0, 105.0).toDouble();
 
   factory WorkshopState.initial() => WorkshopState(
         selectedDroneModelId: 'fpv_racer',
-        allDronesUnlocked: WorkshopCatalog.kDefaultAllUnlocked,
       );
 
   static Set<String> _normalizeOwned(Set<String> ids) {
@@ -300,6 +339,15 @@ class WorkshopState {
   bool canPurchase(DroneModel model) =>
       !isOwned(model.id) && coins >= model.priceCoins;
 
+  bool isPartOwned(String partId) =>
+      ownedPartIds.contains(partId) ||
+      WorkshopPartsCatalog.freePartIds.contains(partId);
+
+  bool canUsePart(String partId) => isPartOwned(partId);
+
+  DroneTuning tuningForModel(String modelId, {DroneTuning? fallback}) =>
+      tuningByModelId[modelId] ?? fallback ?? const DroneTuning();
+
   DroneModel get selectedModel =>
       WorkshopCatalog.byId(selectedDroneModelId) ??
       WorkshopCatalog.defaultForProfile(DroneProfileType.fpvRacer);
@@ -310,6 +358,11 @@ class WorkshopState {
     String? selectedDroneModelId,
     bool? allDronesUnlocked,
     Set<String>? rewardedTrainingIds,
+    Set<String>? ownedPartIds,
+    Map<String, DroneTuning>? tuningByModelId,
+    RadioState? radioState,
+    double? globalCameraFovDeg,
+    bool clearGlobalCameraFovDeg = false,
   }) {
     return WorkshopState(
       coins: coins ?? this.coins,
@@ -317,16 +370,31 @@ class WorkshopState {
       selectedDroneModelId: selectedDroneModelId ?? this.selectedDroneModelId,
       allDronesUnlocked: allDronesUnlocked ?? this.allDronesUnlocked,
       rewardedTrainingIds: rewardedTrainingIds ?? this.rewardedTrainingIds,
+      ownedPartIds: ownedPartIds ?? this.ownedPartIds,
+      tuningByModelId: tuningByModelId ?? this.tuningByModelId,
+      radioState: radioState ?? this.radioState,
+      globalCameraFovDeg: clearGlobalCameraFovDeg
+          ? null
+          : (globalCameraFovDeg ?? this.globalCameraFovDeg),
     );
   }
 
-  Map<String, dynamic> toJson() => {
-        'coins': coins,
-        'ownedDroneIds': ownedDroneIds.toList()..sort(),
-        'selectedDroneModelId': selectedDroneModelId,
-        'allDronesUnlocked': allDronesUnlocked,
-        'rewardedTrainingIds': rewardedTrainingIds.toList()..sort(),
-      };
+  Map<String, dynamic> toJson() {
+    final tuningKeys = tuningByModelId.keys.toList()..sort();
+    return {
+      'coins': coins,
+      'ownedDroneIds': ownedDroneIds.toList()..sort(),
+      'selectedDroneModelId': selectedDroneModelId,
+      'allDronesUnlocked': allDronesUnlocked,
+      'rewardedTrainingIds': rewardedTrainingIds.toList()..sort(),
+      'ownedPartIds': ownedPartIds.toList()..sort(),
+      'tuningByModelId': {
+        for (final id in tuningKeys) id: tuningByModelId[id]!.toJson(),
+      },
+      'radioState': radioState.toJson(),
+      'globalCameraFovDeg': globalCameraFovDeg,
+    };
+  }
 
   factory WorkshopState.fromJson(Map<String, dynamic> json) {
     final rawCoins = json['coins'];
@@ -334,6 +402,21 @@ class WorkshopState {
     final rawSelected = json['selectedDroneModelId'];
     final rawUnlocked = json['allDronesUnlocked'];
     final rawTraining = json['rewardedTrainingIds'];
+    final rawParts = json['ownedPartIds'];
+    final rawTuning = json['tuningByModelId'];
+    final rawRadio = json['radioState'];
+    final rawGlobalFov = json['globalCameraFovDeg'];
+
+    final tuning = <String, DroneTuning>{};
+    if (rawTuning is Map) {
+      for (final entry in rawTuning.entries) {
+        if (entry.key is String && entry.value is Map) {
+          tuning[entry.key as String] = DroneTuning.fromJson(
+            Map<String, dynamic>.from(entry.value as Map),
+          );
+        }
+      }
+    }
 
     return WorkshopState(
       coins: rawCoins is num ? rawCoins.toInt() : 0,
@@ -347,12 +430,22 @@ class WorkshopState {
           : 'fpv_racer',
       allDronesUnlocked: rawUnlocked is bool
           ? rawUnlocked
-          : WorkshopCatalog.kDefaultAllUnlocked,
+          : WorkshopCatalog.defaultAllUnlocked,
       rewardedTrainingIds: <String>{
         if (rawTraining is List)
           for (final id in rawTraining)
             if (id is String && id.isNotEmpty) id,
       },
+      ownedPartIds: <String>{
+        if (rawParts is List)
+          for (final id in rawParts)
+            if (id is String && id.isNotEmpty) id,
+      },
+      tuningByModelId: tuning,
+      radioState: rawRadio is Map
+          ? RadioState.fromJson(Map<String, dynamic>.from(rawRadio))
+          : RadioState.initial(),
+      globalCameraFovDeg: rawGlobalFov is num ? rawGlobalFov.toDouble() : null,
     );
   }
 
@@ -364,9 +457,29 @@ class WorkshopState {
     return true;
   }
 
+  static bool _tuningMapEquals(
+    Map<String, DroneTuning> a,
+    Map<String, DroneTuning> b,
+  ) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      final otherValue = b[entry.key];
+      if (otherValue == null || otherValue != entry.value) return false;
+    }
+    return true;
+  }
+
   int _setHash(Set<String> values) {
     final sorted = values.toList()..sort();
     return Object.hashAll(sorted);
+  }
+
+  int _tuningMapHash(Map<String, DroneTuning> values) {
+    final keys = values.keys.toList()..sort();
+    return Object.hashAll([
+      for (final key in keys) key,
+      for (final key in keys) values[key],
+    ]);
   }
 
   @override
@@ -377,16 +490,24 @@ class WorkshopState {
           coins == other.coins &&
           selectedDroneModelId == other.selectedDroneModelId &&
           allDronesUnlocked == other.allDronesUnlocked &&
+          globalCameraFovDeg == other.globalCameraFovDeg &&
+          radioState == other.radioState &&
           _setEquals(ownedDroneIds, other.ownedDroneIds) &&
-          _setEquals(rewardedTrainingIds, other.rewardedTrainingIds);
+          _setEquals(rewardedTrainingIds, other.rewardedTrainingIds) &&
+          _setEquals(ownedPartIds, other.ownedPartIds) &&
+          _tuningMapEquals(tuningByModelId, other.tuningByModelId);
 
   @override
   int get hashCode => Object.hash(
         coins,
         selectedDroneModelId,
         allDronesUnlocked,
+        globalCameraFovDeg,
+        radioState,
         _setHash(ownedDroneIds),
         _setHash(rewardedTrainingIds),
+        _setHash(ownedPartIds),
+        _tuningMapHash(tuningByModelId),
       );
 }
 

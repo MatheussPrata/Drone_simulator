@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'package:drone_simulator/models/radio.dart';
 import 'package:drone_simulator/services/records_repository.dart';
 import 'package:drone_simulator/simulation/freestyle_manager.dart';
 import 'package:drone_simulator/simulation/race_manager.dart';
@@ -36,7 +37,8 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
 
   SimulatorController get controller => widget.controller;
   VoidCallback? get onOpenHomeMenu => widget.onOpenHomeMenu;
-  static String formatTime(double seconds) => GameHudOverlay.formatTime(seconds);
+  static String formatTime(double seconds) =>
+      GameHudOverlay.formatTime(seconds);
 
   @override
   Widget build(BuildContext context) {
@@ -64,6 +66,17 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
         final hasTopAlertBadges = controller.isGpsLost ||
             controller.isCriticalBatteryFailsafe ||
             (isRace && penaltySeconds > 0.0);
+        final hasRadioActions =
+            controller.hasRadioCapability(RadioCapability.flip360) ||
+                controller.hasRadioCapability(RadioCapability.barrelRoll) ||
+                controller.hasRadioCapability(RadioCapability.powerFlip) ||
+                controller.hasRadioCapability(RadioCapability.dualRates) ||
+                controller.hasRadioCapability(RadioCapability.autoHover);
+        final showRadioActions = hasRadioActions &&
+            !replaying &&
+            !crashed &&
+            !finished &&
+            !controller.isPaused;
 
         return Stack(
           children: [
@@ -172,6 +185,24 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
                   child: _buildFinishCard(context),
                 ),
               ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 6,
+              child: IgnorePointer(
+                ignoring: !showRadioActions,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _buildRadioSignalBadge(),
+                    if (showRadioActions) ...[
+                      const SizedBox(height: 4),
+                      _buildRadioActionsBar(),
+                    ],
+                  ],
+                ),
+              ),
+            ),
           ],
         );
       },
@@ -207,6 +238,216 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildRadioSignalBadge() {
+    final failsafe = controller.isRadioFailsafeActive;
+    final weak = controller.isRadioSignalWeak;
+    final percent =
+        (controller.radioSignalStrength * 100).round().clamp(0, 100);
+    final distance = controller.radioDistanceM;
+    final range = controller.radioMaxRangeM;
+    final color = failsafe
+        ? Colors.redAccent
+        : (weak ? Colors.amberAccent : Colors.greenAccent);
+    final label = failsafe
+        ? 'FAILSAFE RÁDIO'
+        : '$percent% · ${distance.toStringAsFixed(0)}/'
+            '${range.toStringAsFixed(0)}m';
+
+    return IgnorePointer(
+      child: Container(
+        key: const Key('hud_radio_signal_badge'),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: Colors.black.withOpacity(0.74),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: color.withOpacity(0.80)),
+          boxShadow: [
+            BoxShadow(
+              color: color.withOpacity(0.18),
+              blurRadius: 8,
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              failsafe
+                  ? Icons.wifi_off_rounded
+                  : Icons.settings_input_antenna_rounded,
+              size: 12,
+              color: color,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: TextStyle(
+                color: color,
+                fontSize: 9,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.4,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRadioActionsBar() {
+    final cooldown = controller.autoManeuverCooldownS;
+    final active = controller.activeAutoManeuver;
+    final buttons = <Widget>[];
+
+    String maneuverLabel(String base, AutoManeuverType type) {
+      if (active == type) return '$base ON';
+      if (cooldown > 0.0) return '$base ${cooldown.toStringAsFixed(1)}s';
+      return base;
+    }
+
+    if (controller.hasRadioCapability(RadioCapability.flip360)) {
+      buttons.add(
+        _radioActionButton(
+          key: const Key('btn_radio_flip'),
+          icon: Icons.flip_rounded,
+          label: maneuverLabel('FLIP', AutoManeuverType.flipForward),
+          active: active == AutoManeuverType.flipForward,
+          enabled: cooldown <= 0.0 && active == null,
+          onTap: () => controller.triggerAutoManeuver(
+            AutoManeuverType.flipForward,
+          ),
+        ),
+      );
+    }
+    if (controller.hasRadioCapability(RadioCapability.barrelRoll)) {
+      buttons.add(
+        _radioActionButton(
+          key: const Key('btn_radio_roll'),
+          icon: Icons.threesixty_rounded,
+          label: maneuverLabel('ROLL', AutoManeuverType.barrelRollRight),
+          active: active == AutoManeuverType.barrelRollRight,
+          enabled: cooldown <= 0.0 && active == null,
+          onTap: () => controller.triggerAutoManeuver(
+            AutoManeuverType.barrelRollRight,
+          ),
+        ),
+      );
+    }
+    if (controller.hasRadioCapability(RadioCapability.powerFlip)) {
+      buttons.add(
+        _radioActionButton(
+          key: const Key('btn_radio_power_flip'),
+          icon: Icons.bolt_rounded,
+          label: maneuverLabel('P-FLIP', AutoManeuverType.powerFlip),
+          active: active == AutoManeuverType.powerFlip,
+          enabled: cooldown <= 0.0 && active == null,
+          onTap: () => controller.triggerAutoManeuver(
+            AutoManeuverType.powerFlip,
+          ),
+        ),
+      );
+    }
+    if (controller.hasRadioCapability(RadioCapability.dualRates)) {
+      buttons.add(
+        _radioActionButton(
+          key: const Key('btn_radio_turbo'),
+          icon: Icons.speed_rounded,
+          label: controller.dualRatesActive ? 'TURBO ON' : 'TURBO',
+          active: controller.dualRatesActive,
+          enabled: true,
+          onTap: () => controller.toggleDualRates(),
+        ),
+      );
+    }
+    if (controller.hasRadioCapability(RadioCapability.autoHover)) {
+      buttons.add(
+        _radioActionButton(
+          key: const Key('btn_radio_hover'),
+          icon: Icons.vertical_align_center_rounded,
+          label: controller.autoHoverActive ? 'HOVER ON' : 'HOVER',
+          active: controller.autoHoverActive,
+          enabled: true,
+          onTap: () => controller.toggleAutoHover(),
+        ),
+      );
+    }
+
+    if (buttons.isEmpty) return const SizedBox.shrink();
+
+    final children = <Widget>[];
+    for (var i = 0; i < buttons.length; i++) {
+      if (i > 0) children.add(const SizedBox(width: 4));
+      children.add(buttons[i]);
+    }
+
+    return Container(
+      key: const Key('hud_radio_actions_bar'),
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.62),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.cyanAccent.withOpacity(0.35)),
+      ),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(mainAxisSize: MainAxisSize.min, children: children),
+      ),
+    );
+  }
+
+  Widget _radioActionButton({
+    required Key key,
+    required IconData icon,
+    required String label,
+    required bool active,
+    required bool enabled,
+    required VoidCallback onTap,
+  }) {
+    final color = active
+        ? Colors.amberAccent
+        : (enabled ? Colors.cyanAccent : Colors.white38);
+    return Material(
+      key: key,
+      color: active
+          ? Colors.amberAccent.withOpacity(0.18)
+          : Colors.black.withOpacity(0.45),
+      borderRadius: BorderRadius.circular(7),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(7),
+        onTap: enabled ? onTap : null,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(
+              color: active
+                  ? Colors.amberAccent
+                  : (enabled
+                      ? Colors.cyanAccent.withOpacity(0.55)
+                      : Colors.white12),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 12, color: color),
+              const SizedBox(width: 3),
+              Text(
+                label,
+                style: TextStyle(
+                  color: color,
+                  fontSize: 8.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.2,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -375,10 +616,10 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
                     SliderTheme(
                       data: SliderTheme.of(context).copyWith(
                         trackHeight: 3,
-                        thumbShape: const RoundSliderThumbShape(
-                            enabledThumbRadius: 6),
-                        overlayShape: const RoundSliderOverlayShape(
-                            overlayRadius: 12),
+                        thumbShape:
+                            const RoundSliderThumbShape(enabledThumbRadius: 6),
+                        overlayShape:
+                            const RoundSliderOverlayShape(overlayRadius: 12),
                       ),
                       child: Slider(
                         key: const Key('replay_progress_slider'),
@@ -431,9 +672,8 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
                 const SizedBox(width: 6),
                 _replayActionButton(
                   key: const Key('btn_replay_camera'),
-                  icon: isThirdPerson
-                      ? Icons.accessibility_new
-                      : Icons.videocam,
+                  icon:
+                      isThirdPerson ? Icons.accessibility_new : Icons.videocam,
                   label: isThirdPerson ? '3ªP' : 'FPV',
                   color: Colors.lightGreenAccent,
                   onTap: controller.toggleCameraMode,
@@ -544,7 +784,8 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
               _metric('PONTOS', '${controller.raceScore.round()} pts',
                   Colors.amberAccent),
               _divider(),
-              _metric('PRÓXIMO',
+              _metric(
+                  'PRÓXIMO',
                   '${controller.raceDistanceToGate.toStringAsFixed(0)} m',
                   Colors.greenAccent),
               if (combo > 1) ...[
@@ -577,8 +818,7 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                _metric(
-                    'TEMPO', formatTime(fs.remainingSeconds), Colors.white),
+                _metric('TEMPO', formatTime(fs.remainingSeconds), Colors.white),
                 _divider(),
                 _metric('MANOBRAS', '${fs.tricksCount}', Colors.purpleAccent),
                 _divider(),
@@ -674,10 +914,11 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
 
   Widget _buildMissionPanel(MissionManager mm) {
     final cp = mm.activeCheckpoint;
-    final cpNumber =
-        (mm.currentCheckpointIndex + 1).clamp(1, math.max(1, mm.totalCheckpoints));
+    final cpNumber = (mm.currentCheckpointIndex + 1)
+        .clamp(1, math.max(1, mm.totalCheckpoints));
     final dist = cp != null
-        ? mm.distanceToActiveCheckpoint(controller.x, controller.y, controller.z)
+        ? mm.distanceToActiveCheckpoint(
+            controller.x, controller.y, controller.z)
         : 0.0;
     final auto = mm.autopilotEnabled;
 
@@ -721,7 +962,8 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
             ),
             const SizedBox(width: 10),
             _divider(),
-            _metric('ALVO', '$cpNumber/${mm.totalCheckpoints}', Colors.tealAccent),
+            _metric(
+                'ALVO', '$cpNumber/${mm.totalCheckpoints}', Colors.tealAccent),
             _divider(),
             _metric('DIST', '${dist.toStringAsFixed(0)} m', Colors.greenAccent),
             _divider(),
@@ -739,14 +981,13 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
                 style: OutlinedButton.styleFrom(
                   foregroundColor: auto ? Colors.tealAccent : Colors.white70,
                   side: BorderSide(
-                    color: auto
-                        ? Colors.tealAccent
-                        : Colors.white24,
+                    color: auto ? Colors.tealAccent : Colors.white24,
                   ),
                   backgroundColor: auto
                       ? Colors.tealAccent.withOpacity(0.16)
                       : Colors.transparent,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   minimumSize: const Size(0, 30),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
@@ -850,7 +1091,8 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
                 ),
                 label: const Text(
                   'RESPAWN NO PORTAL',
-                  style: TextStyle(fontWeight: FontWeight.bold, letterSpacing: 0.9),
+                  style: TextStyle(
+                      fontWeight: FontWeight.bold, letterSpacing: 0.9),
                 ),
               ),
             ),
@@ -1064,7 +1306,9 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
                     ? 'Desafio concluído: ${fs.challenge!.title}'
                     : 'Desafio pendente: ${fs.challenge!.title}',
                 style: TextStyle(
-                  color: fs.challengeCompleted ? Colors.greenAccent : Colors.white70,
+                  color: fs.challengeCompleted
+                      ? Colors.greenAccent
+                      : Colors.white70,
                   fontSize: 12.5,
                 ),
               ),
@@ -1148,8 +1392,7 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
               height: 34,
               child: OutlinedButton.icon(
                 key: const Key('btn_toggle_blackbox'),
-                onPressed: () =>
-                    setState(() => _showBlackbox = !_showBlackbox),
+                onPressed: () => setState(() => _showBlackbox = !_showBlackbox),
                 icon: Icon(
                   _showBlackbox ? Icons.expand_less : Icons.show_chart_rounded,
                   size: 16,
@@ -1203,8 +1446,8 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
                 ),
                 label: const Text(
                   'ASSISTIR REPLAY',
-                  style: TextStyle(
-                      fontWeight: FontWeight.bold, letterSpacing: 1),
+                  style:
+                      TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1),
                 ),
               ),
             ),
@@ -1226,8 +1469,7 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
               ),
               label: const Text(
                 'JOGAR NOVAMENTE',
-                style:
-                    TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1),
+                style: TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1),
               ),
             ),
           ),

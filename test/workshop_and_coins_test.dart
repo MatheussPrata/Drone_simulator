@@ -24,7 +24,8 @@ void main() {
       expect(frameTypes.length, DroneFrameType.values.length);
     });
 
-    test('Por padrão (allDronesUnlocked: true) todos os 8 modelos estão liberados',
+    test(
+        'Por padrão (allDronesUnlocked: true) todos os 8 modelos estão liberados',
         () {
       final state = WorkshopState.initial();
       expect(state.allDronesUnlocked, isTrue);
@@ -37,7 +38,8 @@ void main() {
       }
     });
 
-    test('No modo loja (allDronesUnlocked: false) apenas modelos padrão ficam liberados',
+    test(
+        'No modo loja (allDronesUnlocked: false) apenas modelos padrão ficam liberados',
         () {
       final state = WorkshopState.initial().copyWith(allDronesUnlocked: false);
       expect(state.allDronesUnlocked, isFalse);
@@ -150,7 +152,8 @@ void main() {
       expect(repo.selectedDroneModel.id, 'mini_scout');
     });
 
-    test('exportBackupJson / importBackupJson faz round-trip completo da Oficina',
+    test(
+        'exportBackupJson / importBackupJson faz round-trip completo da Oficina',
         () async {
       final source = RecordsRepository(store: InMemoryKeyValueStore());
       await source.loadAll();
@@ -170,8 +173,8 @@ void main() {
       expect(target.workshopState.ownedDroneIds,
           equals(source.workshopState.ownedDroneIds));
       expect(target.selectedDroneModel.id, 'pro_cine');
-      expect(target.workshopState.rewardedTrainingIds,
-          contains('hover_control'));
+      expect(
+          target.workshopState.rewardedTrainingIds, contains('hover_control'));
     });
   });
 
@@ -206,13 +209,17 @@ void main() {
       );
       expect(
         hexParams.batteryCapacityWh,
-        closeTo(baseParams.batteryCapacityWh * heavyHex.batteryMultiplier, 1e-6),
+        closeTo(
+            baseParams.batteryCapacityWh * heavyHex.batteryMultiplier, 1e-6),
       );
 
       expect(hexParams.massKg, greaterThan(baseParams.massKg));
-      expect(hexParams.maxTotalThrustN, greaterThan(baseParams.maxTotalThrustN));
-      expect(lrParams.batteryCapacityWh, greaterThan(baseParams.batteryCapacityWh));
-      expect(lrParams.batteryCapacityWh, greaterThan(hexParams.batteryCapacityWh));
+      expect(
+          hexParams.maxTotalThrustN, greaterThan(baseParams.maxTotalThrustN));
+      expect(lrParams.batteryCapacityWh,
+          greaterThan(baseParams.batteryCapacityWh));
+      expect(
+          lrParams.batteryCapacityWh, greaterThan(hexParams.batteryCapacityWh));
     });
 
     test('CoinRewardCalculator calcula recompensas coerentes por modo', () {
@@ -301,7 +308,8 @@ void main() {
   });
 
   group('4. Asset 3D (assets/scene3d/index.html)', () {
-    test('contém todos os 8 frameTypes, setDroneModel e rebuildDroneModels', () {
+    test('contém todos os 8 frameTypes, setDroneModel e rebuildDroneModels',
+        () {
       final html = File('assets/scene3d/index.html').readAsStringSync();
 
       for (final frameType in const [
@@ -317,7 +325,8 @@ void main() {
         expect(
           html,
           contains(frameType),
-          reason: 'assets/scene3d/index.html deve suportar frameType "$frameType"',
+          reason:
+              'assets/scene3d/index.html deve suportar frameType "$frameType"',
         );
       }
 
@@ -360,14 +369,17 @@ void main() {
       expect(find.text('500'), findsOneWidget);
 
       // Verifica que os 8 cards existem na lista (rolando até os últimos).
-      final listFinder = find.byType(Scrollable).first;
+      final droneList = find.byType(ListView).first;
+      Future<void> revealCard(Finder card, Offset step) async {
+        if (card.evaluate().isEmpty) {
+          await tester.dragUntilVisible(card, droneList, step);
+          await tester.pumpAndSettle();
+        }
+      }
+
       for (final model in WorkshopCatalog.all) {
         final cardFinder = find.byKey(Key('workshop_drone_card_${model.id}'));
-        await tester.scrollUntilVisible(
-          cardFinder,
-          120,
-          scrollable: listFinder,
-        );
+        await revealCard(cardFinder, const Offset(0, -120));
         expect(cardFinder, findsOneWidget);
       }
       expect(tester.takeException(), isNull);
@@ -380,11 +392,7 @@ void main() {
 
       // Rola de volta para o topo e seleciona cine_whoop (custa 250 moedas).
       final cineCard = find.byKey(const Key('workshop_drone_card_cine_whoop'));
-      await tester.scrollUntilVisible(
-        cineCard,
-        -120,
-        scrollable: listFinder,
-      );
+      await revealCard(cineCard, const Offset(0, 120));
       await tester.tap(cineCard);
       await tester.pumpAndSettle();
 

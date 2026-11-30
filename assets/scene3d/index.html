@@ -1060,9 +1060,11 @@
       }
 
       // ── Heliponto Home (0, 0, 0) com "H" Amarelo e Balizamento ──
+      var helipadGroupRef = null;
       function createHelipad() {
         var helipadGroup = new THREE.Group();
         helipadGroup.position.set(0, 0.03, 0);
+        helipadGroupRef = helipadGroup;
 
         var padGeo = new THREE.CylinderGeometry(7.0, 7.2, 0.08, 36);
         var padMat = new THREE.MeshStandardMaterial({
@@ -1595,9 +1597,11 @@
       // ── Barreira Geofence e Zonas No-Fly ──
       var nfzGroup = new THREE.Group();
       scene.add(nfzGroup);
+      var geofenceSafetyGroup = null;
 
       function buildGeofenceAndNoFlyZones() {
         var safetyGroup = new THREE.Group();
+        geofenceSafetyGroup = safetyGroup;
 
         var fenceRadius = 500.0;
         var fenceHeight = 240.0;
@@ -1686,10 +1690,25 @@
       var dronePropellers = [];
       var droneAccentMat = null;
       var droneArmMat = null;
+      var droneMotorMat = null;
+      var dronePropMat = null;
+      var droneDecalMat = null;
       var droneLedMats = [];
       var currentFrameType = 'racer';
       var currentLedColor = '#00d4ff';
       var currentArmColor = '#181a1c';
+
+      var droneAppearance = {
+        decalId: 'none',
+        decalPattern: 'none',
+        decalAccentHex: '#00e5ff',
+        motorColorHex: '#90a4ae',
+        bellScale: 1.0,
+        propellerColorHex: '#263238',
+        bladeCount: 3,
+        ducted: false,
+        cameraLensType: 'analog'
+      };
 
       var VALID_FRAME_TYPES = {
         mini: true,
@@ -1702,11 +1721,197 @@
         xclass: true
       };
 
+      var VALID_DECAL_PATTERNS = {
+        none: true,
+        stripes: true,
+        carbon: true,
+        cyber: true,
+        hazard: true,
+        camo: true,
+        lightning: true
+      };
+
+      var VALID_CAMERA_LENS_TYPES = {
+        analog: true,
+        action4k: true,
+        cinemaGimbal: true,
+        starlight: true
+      };
+
       function normalizeFrameType(frameType) {
         if (typeof frameType === 'string' && VALID_FRAME_TYPES[frameType]) {
           return frameType;
         }
         return 'racer';
+      }
+
+      // Converte números ARGB, strings "#RRGGBB" ou "0xAARRGGBB" em CSS hex.
+      function normalizeHexColor(value, fallback) {
+        if (typeof value === 'number' && isFinite(value)) {
+          return '#' + ('000000' + (value & 0xFFFFFF).toString(16)).slice(-6);
+        }
+        if (typeof value === 'string') {
+          var v = value.trim();
+          if (v.charAt(0) === '#' && (v.length === 7 || v.length === 4)) return v;
+          if (v.indexOf('0x') === 0 || v.indexOf('0X') === 0) {
+            var parsed = parseInt(v.substring(2), 16);
+            if (!isNaN(parsed)) {
+              return '#' + ('000000' + (parsed & 0xFFFFFF).toString(16)).slice(-6);
+            }
+          }
+          if (/^[0-9a-fA-F]{6}$/.test(v)) return '#' + v.toLowerCase();
+        }
+        return fallback;
+      }
+
+      function clampBellScale(value) {
+        var n = Number(value);
+        if (!isFinite(n) || n <= 0) return 1.0;
+        return Math.max(0.6, Math.min(1.6, n));
+      }
+
+      function normalizeBladeCount(value) {
+        var n = Math.round(Number(value));
+        if (!isFinite(n)) return 3;
+        return Math.max(2, Math.min(4, n));
+      }
+
+      function normalizeCameraLensType(value) {
+        if (typeof value === 'string' && VALID_CAMERA_LENS_TYPES[value]) {
+          return value;
+        }
+        return 'analog';
+      }
+
+      // ── Adesivos Procedurais Offline (CanvasTexture, zero CDN) ──
+      var decalTextureCache = {};
+
+      function createDecalTexture(pattern, baseHex, accentHex) {
+        if (!pattern || pattern === 'none' || !VALID_DECAL_PATTERNS[pattern]) {
+          return null;
+        }
+        var base = normalizeHexColor(baseHex, '#1d2124');
+        var accent = normalizeHexColor(accentHex, '#00e5ff');
+        var cacheKey = pattern + '|' + base + '|' + accent;
+        if (decalTextureCache[cacheKey]) return decalTextureCache[cacheKey];
+
+        var size = 256;
+        var canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        var ctx = canvas.getContext('2d');
+        if (!ctx) return null;
+
+        ctx.fillStyle = base;
+        ctx.fillRect(0, 0, size, size);
+
+        if (pattern === 'stripes') {
+          ctx.save();
+          ctx.translate(size / 2, size / 2);
+          ctx.rotate(-Math.PI / 4);
+          ctx.fillStyle = accent;
+          for (var s = -size; s < size * 2; s += 46) {
+            ctx.fillRect(s, -size, 22, size * 2);
+          }
+          ctx.restore();
+        } else if (pattern === 'carbon') {
+          var cell = 16;
+          for (var cy = 0; cy < size; cy += cell) {
+            for (var cx = 0; cx < size; cx += cell) {
+              var even = ((cx / cell) + (cy / cell)) % 2 === 0;
+              ctx.fillStyle = even ? base : accent;
+              ctx.globalAlpha = even ? 1.0 : 0.42;
+              ctx.fillRect(cx, cy, cell, cell);
+            }
+          }
+          ctx.globalAlpha = 1.0;
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 1;
+          for (var gy = 0; gy <= size; gy += cell) {
+            ctx.beginPath();
+            ctx.moveTo(0, gy);
+            ctx.lineTo(size, gy);
+            ctx.stroke();
+          }
+        } else if (pattern === 'cyber') {
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 2;
+          ctx.globalAlpha = 0.75;
+          for (var g = 0; g <= size; g += 32) {
+            ctx.beginPath();
+            ctx.moveTo(g, 0);
+            ctx.lineTo(g, size);
+            ctx.moveTo(0, g);
+            ctx.lineTo(size, g);
+            ctx.stroke();
+          }
+          ctx.globalAlpha = 1.0;
+          ctx.lineWidth = 4;
+          for (var k = 0; k < 8; k++) {
+            var px = 24 + ((k * 53) % (size - 48));
+            var py = 24 + ((k * 91) % (size - 48));
+            ctx.strokeStyle = accent;
+            ctx.beginPath();
+            ctx.moveTo(px, py);
+            ctx.lineTo(px + 26, py);
+            ctx.lineTo(px + 26, py + 26);
+            ctx.stroke();
+            ctx.fillStyle = accent;
+            ctx.fillRect(px - 3, py - 3, 6, 6);
+            ctx.fillRect(px + 23, py + 23, 6, 6);
+          }
+        } else if (pattern === 'hazard') {
+          ctx.save();
+          ctx.translate(size / 2, size / 2);
+          ctx.rotate(-Math.PI / 4);
+          ctx.fillStyle = accent;
+          for (var h = -size; h < size * 2; h += 64) {
+            ctx.fillRect(h, -size, 32, size * 2);
+          }
+          ctx.restore();
+          ctx.fillStyle = 'rgba(0,0,0,0.22)';
+          ctx.fillRect(0, size * 0.44, size, size * 0.12);
+        } else if (pattern === 'camo') {
+          var blobs = [
+            [42, 60, 58], [150, 40, 44], [210, 120, 62],
+            [80, 168, 70], [184, 204, 48], [120, 118, 36],
+            [36, 218, 42], [230, 236, 34]
+          ];
+          ctx.fillStyle = accent;
+          for (var b = 0; b < blobs.length; b++) {
+            ctx.beginPath();
+            ctx.ellipse(blobs[b][0], blobs[b][1], blobs[b][2], blobs[b][2] * 0.62, b * 0.7, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else if (pattern === 'lightning') {
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 5;
+          ctx.globalAlpha = 0.55;
+          for (var l = 0; l < 3; l++) {
+            ctx.beginPath();
+            var ox = 24 + l * 70;
+            ctx.moveTo(ox, 8);
+            ctx.lineTo(ox + 42, 62);
+            ctx.lineTo(ox + 14, 112);
+            ctx.lineTo(ox + 58, 170);
+            ctx.lineTo(ox + 30, 248);
+            ctx.stroke();
+          }
+          ctx.globalAlpha = 1.0;
+          ctx.fillStyle = accent;
+          for (var q = 0; q < 14; q++) {
+            ctx.fillRect(16 + ((q * 37) % 224), 16 + ((q * 73) % 224), 5, 5);
+          }
+        }
+
+        var texture = new THREE.CanvasTexture(canvas);
+        texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
+        texture.needsUpdate = true;
+        if (renderer && renderer.capabilities && renderer.capabilities.getMaxAnisotropy) {
+          texture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+        }
+        decalTextureCache[cacheKey] = texture;
+        return texture;
       }
 
       function clearDroneGroup(group, preserveObj) {
@@ -1745,10 +1950,13 @@
           : new THREE.MeshStandardMaterial({ color: 0x181a1c, roughness: 0.6, metalness: 0.5 });
         var motorMat = isGhost
           ? bodyMat
-          : new THREE.MeshStandardMaterial({ color: 0x8a929a, roughness: 0.25, metalness: 0.85 });
+          : new THREE.MeshStandardMaterial({ color: normalizeHexColor(droneAppearance.motorColorHex, '#8a929a'), roughness: 0.25, metalness: 0.85 });
         var propMat = isGhost
           ? new THREE.MeshBasicMaterial({ color: 0x80f8ff, transparent: true, opacity: 0.35 })
-          : new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.3, metalness: 0.2, transparent: true, opacity: 0.85 });
+          : new THREE.MeshStandardMaterial({ color: normalizeHexColor(droneAppearance.propellerColorHex, '#151515'), roughness: 0.3, metalness: 0.2, transparent: true, opacity: 0.85 });
+        var bellRingMat = isGhost
+          ? bodyMat
+          : new THREE.MeshStandardMaterial({ color: 0xd8e2ec, roughness: 0.18, metalness: 0.95 });
         var darkMat = isGhost
           ? bodyMat
           : new THREE.MeshStandardMaterial({ color: 0x111316, roughness: 0.75, metalness: 0.25 });
@@ -1759,9 +1967,27 @@
           ? new THREE.MeshBasicMaterial({ color: 0x00f0ff, transparent: true, opacity: 0.32, side: THREE.DoubleSide })
           : new THREE.MeshStandardMaterial({ color: 0x2c323a, roughness: 0.45, metalness: 0.35, side: THREE.DoubleSide });
 
+        var decalTexture = isGhost
+          ? null
+          : createDecalTexture(
+              droneAppearance.decalPattern,
+              '#1d2124',
+              droneAppearance.decalAccentHex
+            );
+        var decalMat = decalTexture
+          ? new THREE.MeshStandardMaterial({
+              map: decalTexture,
+              roughness: 0.52,
+              metalness: 0.22
+            })
+          : null;
+
         if (!isGhost) {
           droneAccentMat = accentMat;
           droneArmMat = armMat;
+          droneMotorMat = motorMat;
+          dronePropMat = propMat;
+          droneDecalMat = decalMat;
           droneLedMats = [];
         }
 
@@ -1791,6 +2017,94 @@
           });
         }
 
+        var cameraMounts = {
+          mini: { y: 0.058, z: -0.138 },
+          cinewhoop: { y: 0.082, z: -0.145 },
+          cinema: { y: 0.145, z: -0.075 },
+          racer: { y: 0.074, z: -0.138 },
+          freestyle: { y: 0.104, z: -0.142 },
+          longrange: { y: 0.072, z: -0.205 },
+          hexacopter: { y: 0.102, z: -0.105 },
+          xclass: { y: 0.122, z: -0.195 }
+        };
+        var camMount = cameraMounts[fType] || cameraMounts.racer;
+
+        function addCameraModule() {
+          if (isGhost) return;
+          var lensType = normalizeCameraLensType(droneAppearance.cameraLensType);
+          if (lensType === 'analog') {
+            // Micro lente simples já é criada pela geometria base do chassi.
+            return;
+          }
+          if (lensType === 'action4k') {
+            addBox(0.092, 0.052, 0.056, darkMat, 0, camMount.y + 0.016, camMount.z);
+            addBox(0.072, 0.010, 0.044, accentMat, 0, camMount.y + 0.045, camMount.z);
+            var actionBarrel = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.022, 0.024, 0.020, 14),
+              motorMat
+            );
+            actionBarrel.rotation.x = Math.PI / 2;
+            actionBarrel.position.set(0, camMount.y + 0.016, camMount.z - 0.036);
+            targetGroup.add(actionBarrel);
+            var actionLens = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.017, 0.017, 0.010, 14),
+              lensMat
+            );
+            actionLens.rotation.x = Math.PI / 2;
+            actionLens.position.set(0, camMount.y + 0.016, camMount.z - 0.049);
+            targetGroup.add(actionLens);
+            return;
+          }
+          if (lensType === 'cinemaGimbal') {
+            addBox(0.078, 0.020, 0.060, darkMat, 0, camMount.y - 0.020, camMount.z);
+            addBox(0.020, 0.070, 0.026, darkMat, -0.044, camMount.y - 0.050, camMount.z - 0.012);
+            addBox(0.020, 0.070, 0.026, darkMat, 0.044, camMount.y - 0.050, camMount.z - 0.012);
+            addBox(0.084, 0.078, 0.086, darkMat, 0, camMount.y - 0.060, camMount.z - 0.018);
+            var cinemaBarrel = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.034, 0.036, 0.046, 16),
+              motorMat
+            );
+            cinemaBarrel.rotation.x = Math.PI / 2;
+            cinemaBarrel.position.set(0, camMount.y - 0.060, camMount.z - 0.068);
+            targetGroup.add(cinemaBarrel);
+            var cinemaLens = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.028, 0.028, 0.014, 16),
+              lensMat
+            );
+            cinemaLens.rotation.x = Math.PI / 2;
+            cinemaLens.position.set(0, camMount.y - 0.060, camMount.z - 0.092);
+            targetGroup.add(cinemaLens);
+            return;
+          }
+          if (lensType === 'starlight') {
+            var starlightMat = new THREE.MeshStandardMaterial({
+              color: 0x0a3a24,
+              emissive: 0x2bff9a,
+              emissiveIntensity: 1.8,
+              roughness: 0.22,
+              metalness: 0.65
+            });
+            addBox(0.070, 0.046, 0.052, darkMat, 0, camMount.y + 0.006, camMount.z);
+            var nvBarrel = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.019, 0.021, 0.024, 16),
+              motorMat
+            );
+            nvBarrel.rotation.x = Math.PI / 2;
+            nvBarrel.position.set(0, camMount.y + 0.006, camMount.z - 0.034);
+            targetGroup.add(nvBarrel);
+            var nvLens = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.016, 0.016, 0.012, 16),
+              starlightMat
+            );
+            nvLens.rotation.x = Math.PI / 2;
+            nvLens.position.set(0, camMount.y + 0.006, camMount.z - 0.048);
+            targetGroup.add(nvLens);
+            var nvGlow = new THREE.PointLight(0x2bff9a, 0.45, 1.2, 2.0);
+            nvGlow.position.set(0, camMount.y + 0.006, camMount.z - 0.060);
+            targetGroup.add(nvGlow);
+          }
+        }
+
         var motorOffsets = [];
         var armW = 0.034;
         var armH = 0.022;
@@ -1802,6 +2116,10 @@
         var ledR = 0.018;
         var doubleArms = false;
         var ductRadius = 0;
+        var decalW = 0.13;
+        var decalD = 0.21;
+        var decalY = 0.105;
+        var decalZ = 0;
 
         if (fType === 'mini') {
           // Quadricóptero compacto (escala ~0.78), braços finos, corpo minimalista sem skids pesados
@@ -2069,7 +2387,39 @@
           }
         }
 
-        var tipY = armY + motorH * 0.55;
+        // Dutos opcionais para hélices "ducted" quando o chassi não é cinewhoop.
+        if (droneAppearance.ducted && ductRadius <= 0) {
+          ductRadius = Math.max(0.105, propLen * 0.46);
+        }
+
+        // Adesivo procedural aplicado sobre o topo/canopy do chassi.
+        if (decalMat) {
+          var decalPlates = {
+            mini: [0.100, 0.180, 0.062, 0.000],
+            cinewhoop: [0.115, 0.210, 0.068, 0.000],
+            cinema: [0.180, 0.290, 0.110, 0.010],
+            racer: [0.110, 0.200, 0.100, -0.010],
+            freestyle: [0.125, 0.310, 0.072, 0.000],
+            longrange: [0.115, 0.290, 0.082, -0.010],
+            hexacopter: [0.150, 0.150, 0.114, 0.000],
+            xclass: [0.180, 0.370, 0.112, 0.000]
+          };
+          var decalPlate = decalPlates[fType] || decalPlates.racer;
+          var decalMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(decalPlate[0], 0.006, decalPlate[1]),
+            decalMat
+          );
+          decalMesh.position.set(0, decalPlate[2], decalPlate[3]);
+          targetGroup.add(decalMesh);
+        }
+
+        // Módulo de câmera extra conforme o tipo de lente escolhido.
+        addCameraModule();
+
+        var bellScale = clampBellScale(droneAppearance.bellScale);
+        var motorHeight = motorH * bellScale;
+        var bladeCount = normalizeBladeCount(droneAppearance.bladeCount);
+        var tipY = armY + motorHeight * 0.55;
         var builtTips = [];
 
         motorOffsets.forEach(function (m) {
@@ -2093,14 +2443,41 @@
             targetGroup.add(armMesh);
           }
 
-          var motorY = armY + motorH * 0.35;
-          var motorMesh = new THREE.Mesh(new THREE.CylinderGeometry(motorR, motorR, motorH, 14), motorMat);
+          var motorY = armY + motorHeight * 0.35;
+          var motorMesh = new THREE.Mesh(new THREE.CylinderGeometry(motorR, motorR, motorHeight, 14), motorMat);
           motorMesh.position.set(m.x, motorY, m.z);
           targetGroup.add(motorMesh);
 
+          if (bellScale > 1.05) {
+            var bellRing = new THREE.Mesh(
+              new THREE.TorusGeometry(motorR * 0.92, 0.007, 10, 20),
+              bellRingMat
+            );
+            bellRing.rotation.x = Math.PI / 2;
+            bellRing.position.set(m.x, motorY + motorHeight * 0.26, m.z);
+            targetGroup.add(bellRing);
+            var bellRingTop = new THREE.Mesh(
+              new THREE.TorusGeometry(motorR * 0.82, 0.005, 8, 18),
+              bellRingMat
+            );
+            bellRingTop.rotation.x = Math.PI / 2;
+            bellRingTop.position.set(m.x, motorY + motorHeight * 0.44, m.z);
+            targetGroup.add(bellRingTop);
+          }
+
           var propHub = new THREE.Group();
-          propHub.position.set(m.x, motorY + motorH * 0.5 + 0.008, m.z);
-          propHub.add(new THREE.Mesh(new THREE.BoxGeometry(propW, 0.004, propLen), propMat));
+          propHub.position.set(m.x, motorY + motorHeight * 0.5 + 0.008, m.z);
+          for (var bladeIdx = 0; bladeIdx < bladeCount; bladeIdx++) {
+            var bladePivot = new THREE.Group();
+            bladePivot.rotation.y = (Math.PI * 2 / bladeCount) * bladeIdx;
+            var bladeMesh = new THREE.Mesh(
+              new THREE.BoxGeometry(propW, 0.004, propLen * 0.5),
+              propMat
+            );
+            bladeMesh.position.z = propLen * 0.25;
+            bladePivot.add(bladeMesh);
+            propHub.add(bladePivot);
+          }
           propHub.add(new THREE.Mesh(new THREE.CylinderGeometry(motorR * 0.38, motorR * 0.38, 0.015, 8), motorMat));
           targetGroup.add(propHub);
           propsOut.push({ hub: propHub, dir: m.spinDir });
@@ -2229,6 +2606,12 @@
         if (typeof currentArmColor === 'string' && droneArmMat) {
           droneArmMat.color.set(currentArmColor);
         }
+        if (droneMotorMat) {
+          droneMotorMat.color.set(normalizeHexColor(droneAppearance.motorColorHex, '#90a4ae'));
+        }
+        if (dronePropMat) {
+          dronePropMat.color.set(normalizeHexColor(droneAppearance.propellerColorHex, '#263238'));
+        }
       }
 
       function rebuildDroneModels(frameType) {
@@ -2268,21 +2651,84 @@
           }
         }
         if (!data || typeof data !== 'object') return;
+
+        var previous = {
+          frameType: currentFrameType,
+          decalPattern: droneAppearance.decalPattern,
+          decalAccentHex: droneAppearance.decalAccentHex,
+          bladeCount: droneAppearance.bladeCount,
+          ducted: !!droneAppearance.ducted,
+          bellScale: droneAppearance.bellScale,
+          cameraLensType: droneAppearance.cameraLensType
+        };
+
         if (typeof data.frameType === 'string' && data.frameType.length > 0) {
-          var nextType = normalizeFrameType(data.frameType);
-          if (nextType !== currentFrameType) {
-            rebuildDroneModels(nextType);
-          }
+          currentFrameType = normalizeFrameType(data.frameType);
         }
-        if (typeof data.ledColor === 'string') {
-          currentLedColor = data.ledColor;
+        if (typeof data.ledColor === 'string' || typeof data.ledColor === 'number') {
+          currentLedColor = normalizeHexColor(data.ledColor, currentLedColor);
         }
-        if (typeof data.armColor === 'string') {
-          currentArmColor = data.armColor;
+        if (typeof data.armColor === 'string' || typeof data.armColor === 'number') {
+          currentArmColor = normalizeHexColor(data.armColor, currentArmColor);
         }
-        applyCurrentColorsToDrone();
-        if (typeof data.baseFov === 'number') {
-          droneState.baseFovDeg = Math.max(55, Math.min(105, data.baseFov));
+        if (typeof data.decalId === 'string' && data.decalId.length > 0) {
+          droneAppearance.decalId = data.decalId;
+        }
+        if (typeof data.decalPattern === 'string' && VALID_DECAL_PATTERNS[data.decalPattern]) {
+          droneAppearance.decalPattern = data.decalPattern;
+        } else if (typeof data.decalId === 'string' && VALID_DECAL_PATTERNS[data.decalId]) {
+          droneAppearance.decalPattern = data.decalId;
+        }
+        if (data.decalAccentHex !== undefined && data.decalAccentHex !== null) {
+          droneAppearance.decalAccentHex = normalizeHexColor(
+            data.decalAccentHex,
+            droneAppearance.decalAccentHex
+          );
+        }
+        if (data.motorColorHex !== undefined && data.motorColorHex !== null) {
+          droneAppearance.motorColorHex = normalizeHexColor(
+            data.motorColorHex,
+            droneAppearance.motorColorHex
+          );
+        }
+        if (data.bellScale !== undefined && data.bellScale !== null) {
+          droneAppearance.bellScale = clampBellScale(data.bellScale);
+        }
+        if (data.propellerColorHex !== undefined && data.propellerColorHex !== null) {
+          droneAppearance.propellerColorHex = normalizeHexColor(
+            data.propellerColorHex,
+            droneAppearance.propellerColorHex
+          );
+        }
+        if (data.bladeCount !== undefined && data.bladeCount !== null) {
+          droneAppearance.bladeCount = normalizeBladeCount(data.bladeCount);
+        }
+        if (data.ducted !== undefined && data.ducted !== null) {
+          droneAppearance.ducted =
+            data.ducted === true || data.ducted === 'true' || data.ducted === 1;
+        }
+        if (data.cameraLensType !== undefined && data.cameraLensType !== null) {
+          droneAppearance.cameraLensType = normalizeCameraLensType(data.cameraLensType);
+        }
+
+        var needsRebuild =
+          previous.frameType !== currentFrameType ||
+          previous.decalPattern !== droneAppearance.decalPattern ||
+          previous.decalAccentHex !== droneAppearance.decalAccentHex ||
+          previous.bladeCount !== droneAppearance.bladeCount ||
+          previous.ducted !== !!droneAppearance.ducted ||
+          previous.bellScale !== droneAppearance.bellScale ||
+          previous.cameraLensType !== droneAppearance.cameraLensType;
+
+        if (needsRebuild) {
+          rebuildDroneModels(currentFrameType);
+        } else {
+          applyCurrentColorsToDrone();
+        }
+
+        var fov = Number(data.baseFov);
+        if (isFinite(fov)) {
+          droneState.baseFovDeg = Math.max(55, Math.min(105, fov));
         }
       };
 
@@ -3151,6 +3597,588 @@
         }
       };
 
+      // ── Modo Estúdio / Preview Orbital (Workshop 3D) ──
+      var workshopPreview = { enabled: false, subject: 'drone' };
+      var workshopOrbit = {
+        azimuth: 0.72,
+        polar: 1.14,
+        radius: 1.45,
+        autoRotate: true,
+        dragging: false,
+        lastX: 0,
+        lastY: 0
+      };
+      var workshopPointers = {};
+      var workshopPinchDistance = 0;
+      var workshopPinchRadius = 1.45;
+      var workshopVisibilityCache = [];
+      var workshopBannerWasVisible = true;
+      var workshopNeonMat = null;
+
+      var radioConfig = {
+        bodyColorHex: '#37474f',
+        accentColorHex: '#00e5ff',
+        tier: 1,
+        antennaStyle: 'stubby',
+        upgradeLevel: 1
+      };
+      var radioConfigKey = '';
+      var radioStickPivots = [];
+
+      var radioPreviewGroup = new THREE.Group();
+      radioPreviewGroup.visible = false;
+      scene.add(radioPreviewGroup);
+
+      var workshopStageGroup = new THREE.Group();
+      workshopStageGroup.visible = false;
+      scene.add(workshopStageGroup);
+
+      function buildWorkshopStage() {
+        var baseMat = new THREE.MeshStandardMaterial({
+          color: 0x0c141c,
+          roughness: 0.38,
+          metalness: 0.72
+        });
+        var topMat = new THREE.MeshStandardMaterial({
+          color: 0x101b25,
+          roughness: 0.24,
+          metalness: 0.85
+        });
+        var base = new THREE.Mesh(new THREE.CylinderGeometry(1.08, 1.18, 0.08, 48), baseMat);
+        base.position.y = 0.04;
+        base.receiveShadow = true;
+        workshopStageGroup.add(base);
+
+        var top = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 1.04, 0.022, 48), topMat);
+        top.position.y = 0.09;
+        top.receiveShadow = true;
+        workshopStageGroup.add(top);
+
+        workshopNeonMat = new THREE.MeshBasicMaterial({
+          color: 0x00e5ff,
+          transparent: true,
+          opacity: 0.85
+        });
+        var rim = new THREE.Mesh(new THREE.TorusGeometry(1.0, 0.018, 10, 64), workshopNeonMat);
+        rim.rotation.x = Math.PI / 2;
+        rim.position.y = 0.104;
+        workshopStageGroup.add(rim);
+
+        var innerRim = new THREE.Mesh(new THREE.TorusGeometry(0.64, 0.010, 8, 48), workshopNeonMat);
+        innerRim.rotation.x = Math.PI / 2;
+        innerRim.position.y = 0.106;
+        workshopStageGroup.add(innerRim);
+
+        var grid = new THREE.GridHelper(2.6, 26, 0x00e5ff, 0x15566a);
+        grid.position.y = 0.108;
+        grid.material.transparent = true;
+        grid.material.opacity = 0.34;
+        workshopStageGroup.add(grid);
+
+        var glowDisc = new THREE.Mesh(
+          new THREE.CircleGeometry(1.02, 48),
+          new THREE.MeshBasicMaterial({
+            color: 0x03232e,
+            transparent: true,
+            opacity: 0.55,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false
+          })
+        );
+        glowDisc.rotation.x = -Math.PI / 2;
+        glowDisc.position.y = 0.112;
+        workshopStageGroup.add(glowDisc);
+
+        var keyLight = new THREE.SpotLight(0xffffff, 6.5, 14, Math.PI / 4.2, 0.45, 1.25);
+        keyLight.position.set(2.4, 3.2, 2.3);
+        keyLight.castShadow = true;
+        keyLight.shadow.mapSize.width = 1024;
+        keyLight.shadow.mapSize.height = 1024;
+        keyLight.target.position.set(0, 0.3, 0);
+        workshopStageGroup.add(keyLight);
+        workshopStageGroup.add(keyLight.target);
+
+        var fillLight = new THREE.PointLight(0x39d0ff, 2.3, 8, 1.6);
+        fillLight.position.set(-2.3, 1.5, 1.8);
+        workshopStageGroup.add(fillLight);
+
+        var rimLight = new THREE.PointLight(0xff5ea8, 2.6, 8, 1.6);
+        rimLight.position.set(0.4, 2.1, -2.7);
+        workshopStageGroup.add(rimLight);
+      }
+      buildWorkshopStage();
+
+      function buildRadioMesh(radioConfig) {
+        var targetGroup = radioPreviewGroup;
+        var config = radioConfig || {
+          bodyColorHex: '#37474f',
+          accentColorHex: '#00e5ff',
+          tier: 1,
+          antennaStyle: 'stubby',
+          upgradeLevel: 1
+        };
+        clearDroneGroup(targetGroup, null);
+        radioStickPivots = [];
+
+        var bodyColor = normalizeHexColor(config.bodyColorHex, '#37474f');
+        var accentColor = normalizeHexColor(config.accentColorHex, '#00e5ff');
+        var tier = Math.max(1, Math.min(4, Math.round(Number(config.tier) || 1)));
+        var upgradeLevel = Math.max(1, Math.min(3, Math.round(Number(config.upgradeLevel) || 1)));
+        var antennaStyle = typeof config.antennaStyle === 'string' ? config.antennaStyle : 'stubby';
+
+        var bodyMat = new THREE.MeshStandardMaterial({ color: bodyColor, roughness: 0.45, metalness: 0.35 });
+        var darkMat = new THREE.MeshStandardMaterial({ color: 0x0b0f14, roughness: 0.6, metalness: 0.42 });
+        var accentMat = new THREE.MeshStandardMaterial({
+          color: accentColor,
+          roughness: 0.28,
+          metalness: 0.6,
+          emissive: new THREE.Color(accentColor),
+          emissiveIntensity: 0.28
+        });
+        var metalMat = new THREE.MeshStandardMaterial({ color: 0xc7d4e0, roughness: 0.2, metalness: 0.95 });
+        var screenMat = new THREE.MeshStandardMaterial({
+          color: 0x04141d,
+          emissive: new THREE.Color(accentColor),
+          emissiveIntensity: 1.4,
+          roughness: 0.25,
+          metalness: 0.5
+        });
+        var signalMat = new THREE.MeshBasicMaterial({
+          color: accentColor,
+          transparent: true,
+          opacity: 0.72
+        });
+
+        var bodyGroup = new THREE.Group();
+        bodyGroup.rotation.x = -0.08;
+        targetGroup.add(bodyGroup);
+
+        function addRadioBox(w, h, d, mat, x, y, z, rx, ry, rz) {
+          var mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+          mesh.position.set(x, y, z);
+          if (rx) mesh.rotation.x = rx;
+          if (ry) mesh.rotation.y = ry;
+          if (rz) mesh.rotation.z = rz;
+          bodyGroup.add(mesh);
+          return mesh;
+        }
+
+        function addRadioCyl(rt, rb, h, mat, x, y, z, rx, ry, rz) {
+          var mesh = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, 18), mat);
+          mesh.position.set(x, y, z);
+          if (rx) mesh.rotation.x = rx;
+          if (ry) mesh.rotation.y = ry;
+          if (rz) mesh.rotation.z = rz;
+          bodyGroup.add(mesh);
+          return mesh;
+        }
+
+        // Carcaça ergonômica central + empunhaduras laterais.
+        addRadioBox(0.46, 0.30, 0.16, bodyMat, 0, 0.19, 0);
+        addRadioBox(0.50, 0.052, 0.14, darkMat, 0, 0.356, 0);
+        addRadioBox(0.44, 0.032, 0.13, accentMat, 0, 0.035, 0);
+        addRadioCyl(0.056, 0.062, 0.27, bodyMat, -0.235, 0.17, 0.005);
+        addRadioCyl(0.056, 0.062, 0.27, bodyMat, 0.235, 0.17, 0.005);
+        addRadioBox(0.40, 0.23, 0.012, darkMat, 0, 0.20, -0.086);
+        // Tela OLED emissiva central.
+        addRadioBox(0.26, 0.11, 0.010, darkMat, 0, 0.252, -0.094);
+        addRadioBox(0.215, 0.078, 0.012, screenMat, 0, 0.252, -0.100);
+        addRadioBox(0.32, 0.006, 0.010, accentMat, 0, 0.168, -0.094);
+
+        // Dois gimbals com sticks metálicos animados no preview.
+        [-0.13, 0.13].forEach(function (gx, idx) {
+          var housing = addRadioCyl(0.052, 0.052, 0.028, darkMat, gx, 0.105, -0.088, Math.PI / 2);
+          housing.castShadow = true;
+          var gimbalRing = new THREE.Mesh(new THREE.TorusGeometry(0.046, 0.008, 8, 22), accentMat);
+          gimbalRing.position.set(gx, 0.105, -0.102);
+          bodyGroup.add(gimbalRing);
+
+          var stickPivot = new THREE.Group();
+          stickPivot.position.set(gx, 0.105, -0.105);
+          bodyGroup.add(stickPivot);
+
+          var shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.012, 0.09, 10), metalMat);
+          shaft.rotation.x = Math.PI / 2;
+          shaft.position.set(0, 0, -0.045);
+          stickPivot.add(shaft);
+
+          var knob = new THREE.Mesh(new THREE.SphereGeometry(0.024, 12, 12), metalMat);
+          knob.position.set(0, 0, -0.092);
+          stickPivot.add(knob);
+
+          radioStickPivots.push({ pivot: stickPivot, phase: idx * 1.7 });
+        });
+
+        // Switches superiores: mais alavancas conforme o tier do rádio.
+        var switchCount = Math.max(2, Math.min(6, tier + 1));
+        for (var sw = 0; sw < switchCount; sw++) {
+          var sx = -0.16 + (switchCount > 1 ? (0.32 / (switchCount - 1)) * sw : 0);
+          addRadioCyl(0.014, 0.016, 0.022, darkMat, sx, 0.382, -0.015);
+          addRadioBox(0.012, 0.058, 0.012, metalMat, sx, 0.415, -0.015, sw % 2 === 0 ? 0.38 : -0.42, 0, 0);
+          addRadioBox(0.020, 0.012, 0.020, accentMat, sx, 0.443, -0.023, sw % 2 === 0 ? 0.38 : -0.42, 0, 0);
+        }
+
+        // Antena modular conforme estilo e nível de upgrade (1..3).
+        var antMount = new THREE.Group();
+        antMount.position.set(0.16, 0.36, 0.02);
+        bodyGroup.add(antMount);
+
+        var heightScale = 1.0 + (upgradeLevel - 1) * 0.28;
+
+        function addAntennaRod(height, radius, rotZ, xOff, zOff) {
+          var pivot = new THREE.Group();
+          pivot.position.set(xOff || 0, 0, zOff || 0);
+          pivot.rotation.z = rotZ || 0;
+          var rod = new THREE.Mesh(
+            new THREE.CylinderGeometry(radius, radius * 1.08, height, 9),
+            metalMat
+          );
+          rod.position.y = height * 0.5;
+          pivot.add(rod);
+          antMount.add(pivot);
+          return { pivot: pivot, rod: rod, height: height };
+        }
+
+        var mainRod = null;
+        if (antennaStyle === 'dipole') {
+          mainRod = addAntennaRod(0.22 * heightScale, 0.009, -0.08, 0, 0);
+          addAntennaRod(0.13 * heightScale, 0.008, 0.55, 0.028, 0);
+          var dipoleCap = new THREE.Mesh(new THREE.SphereGeometry(0.013, 10, 10), metalMat);
+          dipoleCap.position.set(0, 0.22 * heightScale + 0.01, 0);
+          antMount.add(dipoleCap);
+        } else if (antennaStyle === 'crossfireT') {
+          mainRod = addAntennaRod(0.20 * heightScale, 0.009, -0.06, 0, 0);
+          var tBar = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.014, 0.014), metalMat);
+          tBar.position.set(0, 0.205 * heightScale, 0);
+          antMount.add(tBar);
+          var tipLeft = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 8), accentMat);
+          tipLeft.position.set(-0.08, 0.205 * heightScale, 0);
+          antMount.add(tipLeft);
+          var tipRight = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 8), accentMat);
+          tipRight.position.set(0.08, 0.205 * heightScale, 0);
+          antMount.add(tipRight);
+        } else if (antennaStyle === 'dualElrs') {
+          mainRod = addAntennaRod(0.19 * heightScale, 0.010, -0.34, -0.035, 0);
+          addAntennaRod(0.19 * heightScale, 0.010, 0.34, 0.035, 0);
+        } else {
+          mainRod = addAntennaRod(0.11 * heightScale, 0.014, -0.12, 0, 0);
+          var stubbyCap = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 12), metalMat);
+          stubbyCap.position.set(0, 0.112 * heightScale, 0);
+          antMount.add(stubbyCap);
+        }
+
+        // Anéis de sinal emissivos adicionais por nível de upgrade.
+        var ringCount = upgradeLevel + 1;
+        for (var rIdx = 0; rIdx < ringCount; rIdx++) {
+          var signalRing = new THREE.Mesh(
+            new THREE.TorusGeometry(0.040 + rIdx * 0.012, 0.005, 8, 24),
+            signalMat
+          );
+          signalRing.rotation.x = Math.PI / 2;
+          signalRing.position.set(0, 0.035 + rIdx * 0.045, 0);
+          antMount.add(signalRing);
+        }
+
+        if (mainRod) mainRod.rod.castShadow = true;
+        bodyGroup.traverse(function (child) {
+          if (child.isMesh) {
+            child.castShadow = true;
+            child.receiveShadow = true;
+          }
+        });
+      }
+
+      function hideWorkshopWorld() {
+        workshopVisibilityCache = [];
+        var worldObjects = [
+          ground, gridHelper, waterMesh, waterZoneGroup, obstaclesGroup,
+          scenarioPropsGroup, nfzGroup, geofenceSafetyGroup, helipadGroupRef,
+          raceGroup, missionGroup, ghostGroup, landingMarkerGroup, rainMesh,
+          windPoints
+        ];
+        for (var i = 0; i < worldObjects.length; i++) {
+          var obj = worldObjects[i];
+          if (obj && obj.visible !== undefined) {
+            workshopVisibilityCache.push({ obj: obj, visible: obj.visible });
+            obj.visible = false;
+          }
+        }
+        // Reforça explicitamente a ocultação do cenário e do HUD 3D de corrida.
+        ground.visible = false;
+        gridHelper.visible = false;
+        obstaclesGroup.visible = false;
+        scenarioPropsGroup.visible = false;
+        raceGroup.visible = false;
+        missionGroup.visible = false;
+        ghostGroup.visible = false;
+        waterMesh.visible = false;
+        for (var t = 0; t < droneArmTrails.length; t++) {
+          var trailLine = droneArmTrails[t].line;
+          if (trailLine) {
+            workshopVisibilityCache.push({ obj: trailLine, visible: trailLine.visible });
+            trailLine.visible = false;
+          }
+        }
+        if (ghostTrail && ghostTrail.line) {
+          workshopVisibilityCache.push({ obj: ghostTrail.line, visible: ghostTrail.line.visible });
+          ghostTrail.line.visible = false;
+        }
+        if (guideArrow) {
+          workshopVisibilityCache.push({ obj: guideArrow, visible: guideArrow.visible });
+          guideArrow.visible = false;
+        }
+        if (crashLed) crashLed.visible = false;
+        if (mapBannerEl) {
+          workshopBannerWasVisible = mapBannerEl.style.display !== 'none';
+          mapBannerEl.style.display = 'none';
+        }
+      }
+
+      function restoreWorkshopWorld() {
+        for (var i = 0; i < workshopVisibilityCache.length; i++) {
+          var record = workshopVisibilityCache[i];
+          if (record && record.obj) record.obj.visible = record.visible;
+        }
+        workshopVisibilityCache = [];
+        if (mapBannerEl && workshopBannerWasVisible) {
+          mapBannerEl.style.display = '';
+        }
+        applyLightingAndTheme();
+      }
+
+      window.resetWorkshopCamera = function () {
+        var isRadio = workshopPreview.subject === 'radio';
+        workshopOrbit.azimuth = isRadio ? 0.68 : 0.78;
+        workshopOrbit.polar = isRadio ? 1.20 : 1.12;
+        workshopOrbit.radius = isRadio ? 1.05 : 1.45;
+        workshopOrbit.dragging = false;
+      };
+
+      window.setWorkshopAutoRotate = function (enabled) {
+        workshopOrbit.autoRotate = !!enabled;
+      };
+
+      window.setWorkshopPreviewMode = function (payload) {
+        var data = payload;
+        if (typeof data === 'string') {
+          try {
+            data = JSON.parse(data);
+          } catch (e) {
+            return;
+          }
+        }
+        if (!data || typeof data !== 'object') return;
+
+        var wasEnabled = workshopPreview.enabled;
+        var previousSubject = workshopPreview.subject;
+
+        if (typeof data.subject === 'string' &&
+            (data.subject === 'drone' || data.subject === 'radio')) {
+          workshopPreview.subject = data.subject;
+        }
+        if (typeof data.autoRotate === 'boolean') {
+          workshopOrbit.autoRotate = data.autoRotate;
+        }
+        if (data.drone && typeof data.drone === 'object') {
+          window.setDroneAppearance(data.drone);
+        }
+        if (data.radio && typeof data.radio === 'object') {
+          var nextConfig = {
+            bodyColorHex: normalizeHexColor(data.radio.bodyColorHex, radioConfig.bodyColorHex),
+            accentColorHex: normalizeHexColor(data.radio.accentColorHex, radioConfig.accentColorHex),
+            tier: Math.max(1, Math.min(4, Math.round(Number(data.radio.tier) || 1))),
+            antennaStyle: typeof data.radio.antennaStyle === 'string'
+              ? data.radio.antennaStyle
+              : 'stubby',
+            upgradeLevel: Math.max(1, Math.min(3, Math.round(Number(data.radio.upgradeLevel) || 1)))
+          };
+          var nextKey = JSON.stringify(nextConfig);
+          if (nextKey !== radioConfigKey) {
+            radioConfig = nextConfig;
+            radioConfigKey = nextKey;
+            buildRadioMesh(radioConfig);
+          }
+        }
+
+        var enabled = !!data.enabled;
+        if (enabled) {
+          if (!wasEnabled) hideWorkshopWorld();
+          workshopPreview.enabled = true;
+          workshopStageGroup.visible = true;
+
+          if (workshopPreview.subject === 'radio') {
+            if (radioPreviewGroup.children.length === 0) {
+              buildRadioMesh(radioConfig);
+              radioConfigKey = JSON.stringify(radioConfig);
+            }
+            radioPreviewGroup.position.set(0, 0.10, 0);
+            radioPreviewGroup.visible = true;
+            droneGroup.visible = false;
+          } else {
+            radioPreviewGroup.visible = false;
+            droneGroup.visible = true;
+            droneGroup.position.set(0, 0.32, 0);
+            droneGroup.rotation.set(0.08, 0, 0, 'YXZ');
+            crashLed.visible = false;
+          }
+
+          scene.background = new THREE.Color(0x05080d);
+          if (scene.fog) {
+            scene.fog.color.setHex(0x05080d);
+            scene.fog.density = 0.018;
+          }
+
+          if (data.resetCamera === true || !wasEnabled ||
+              previousSubject !== workshopPreview.subject) {
+            window.resetWorkshopCamera();
+          }
+        } else {
+          workshopPreview.enabled = false;
+          workshopStageGroup.visible = false;
+          radioPreviewGroup.visible = false;
+          droneGroup.visible = false;
+          restoreWorkshopWorld();
+        }
+      };
+
+      // Controle orbital interativo por toque/mouse diretamente no canvas.
+      var workshopCanvas = renderer.domElement;
+      workshopCanvas.style.touchAction = 'none';
+
+      function workshopPointerCount() {
+        return Object.keys(workshopPointers).length;
+      }
+
+      function workshopPinchCurrentDistance() {
+        var ids = Object.keys(workshopPointers);
+        if (ids.length < 2) return 0;
+        var a = workshopPointers[ids[0]];
+        var b = workshopPointers[ids[1]];
+        return Math.hypot(a.x - b.x, a.y - b.y);
+      }
+
+      workshopCanvas.addEventListener('pointerdown', function (event) {
+        if (!workshopPreview.enabled) return;
+        workshopPointers[event.pointerId] = { x: event.clientX, y: event.clientY };
+        workshopOrbit.dragging = true;
+        workshopOrbit.lastX = event.clientX;
+        workshopOrbit.lastY = event.clientY;
+        if (workshopPointerCount() === 2) {
+          workshopPinchDistance = workshopPinchCurrentDistance();
+          workshopPinchRadius = workshopOrbit.radius;
+        }
+        if (workshopCanvas.setPointerCapture) {
+          try { workshopCanvas.setPointerCapture(event.pointerId); } catch (e) {}
+        }
+        event.preventDefault();
+      }, { passive: false });
+
+      workshopCanvas.addEventListener('pointermove', function (event) {
+        if (!workshopPreview.enabled) return;
+        if (!workshopPointers[event.pointerId]) return;
+        workshopPointers[event.pointerId] = { x: event.clientX, y: event.clientY };
+
+        if (workshopPointerCount() >= 2) {
+          var dist = workshopPinchCurrentDistance();
+          if (workshopPinchDistance > 0 && dist > 0) {
+            workshopOrbit.radius = Math.max(
+              0.55,
+              Math.min(4.0, workshopPinchRadius * (workshopPinchDistance / dist))
+            );
+          }
+        } else if (workshopOrbit.dragging) {
+          var dx = event.clientX - workshopOrbit.lastX;
+          var dy = event.clientY - workshopOrbit.lastY;
+          workshopOrbit.azimuth -= dx * 0.006;
+          workshopOrbit.polar = Math.max(
+            0.28,
+            Math.min(1.48, workshopOrbit.polar - dy * 0.005)
+          );
+          workshopOrbit.lastX = event.clientX;
+          workshopOrbit.lastY = event.clientY;
+        }
+        event.preventDefault();
+      }, { passive: false });
+
+      function endWorkshopPointer(event) {
+        if (workshopPointers[event.pointerId]) {
+          delete workshopPointers[event.pointerId];
+        }
+        if (workshopPointerCount() === 0) {
+          workshopOrbit.dragging = false;
+        }
+        if (workshopPointerCount() < 2) {
+          workshopPinchDistance = 0;
+        }
+        if (workshopCanvas.releasePointerCapture) {
+          try { workshopCanvas.releasePointerCapture(event.pointerId); } catch (e) {}
+        }
+      }
+
+      workshopCanvas.addEventListener('pointerup', endWorkshopPointer);
+      workshopCanvas.addEventListener('pointercancel', endWorkshopPointer);
+      workshopCanvas.addEventListener('pointerleave', function (event) {
+        if (workshopPreview.enabled) endWorkshopPointer(event);
+      });
+
+      workshopCanvas.addEventListener('wheel', function (event) {
+        if (!workshopPreview.enabled) return;
+        event.preventDefault();
+        var factor = event.deltaY > 0 ? 1.08 : 0.92;
+        workshopOrbit.radius = Math.max(0.55, Math.min(4.0, workshopOrbit.radius * factor));
+      }, { passive: false });
+
+      function updateWorkshopPreviewScene(now, dt) {
+        for (var i = 0; i < dronePropellers.length; i++) {
+          dronePropellers[i].hub.rotation.y +=
+            (3.4 + (i % 4) * 0.35) * dronePropellers[i].dir * dt;
+        }
+
+        for (var s = 0; s < radioStickPivots.length; s++) {
+          var stick = radioStickPivots[s];
+          if (!stick || !stick.pivot) continue;
+          stick.pivot.rotation.x = Math.sin(now * 0.0016 + stick.phase) * 0.10;
+          stick.pivot.rotation.z = Math.cos(now * 0.0013 + stick.phase) * 0.08;
+        }
+
+        if (workshopOrbit.autoRotate && !workshopOrbit.dragging) {
+          workshopOrbit.azimuth += dt * 0.42;
+        }
+
+        var isRadio = workshopPreview.subject === 'radio';
+        if (isRadio) {
+          droneGroup.visible = false;
+          radioPreviewGroup.visible = true;
+        } else {
+          radioPreviewGroup.visible = false;
+          droneGroup.visible = true;
+          droneGroup.position.set(0, 0.32 + Math.sin(now * 0.0015) * 0.012, 0);
+          droneGroup.rotation.set(
+            0.10,
+            Math.sin(now * 0.0007) * 0.14,
+            0,
+            'YXZ'
+          );
+        }
+
+        if (workshopNeonMat) {
+          workshopNeonMat.opacity = 0.62 + 0.26 * Math.sin(now * 0.003);
+        }
+
+        var targetY = isRadio ? 0.26 : 0.34;
+        var radius = workshopOrbit.radius;
+        var polar = workshopOrbit.polar;
+        var azimuth = workshopOrbit.azimuth;
+        var sinPolar = Math.sin(polar);
+        var target = new THREE.Vector3(0, targetY, 0);
+        camera.position.set(
+          target.x + radius * sinPolar * Math.sin(azimuth),
+          target.y + radius * Math.cos(polar),
+          target.z + radius * sinPolar * Math.cos(azimuth)
+        );
+        camera.lookAt(target);
+      }
+
       // ── Loop de Renderização e Animação ──
       var lastFrameTime = performance.now();
 
@@ -3160,6 +4188,12 @@
         var now = performance.now();
         var frameDt = (now - lastFrameTime) / 1000.0;
         lastFrameTime = now;
+
+        if (workshopPreview.enabled) {
+          updateWorkshopPreviewScene(now, frameDt);
+          renderer.render(scene, camera);
+          return;
+        }
 
         var isSpinning = droneState.flying ||
           droneState.status === 'flying' ||

@@ -4,7 +4,9 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/models/race_course.dart';
+import 'package:drone_simulator/models/radio.dart';
 import '../models/workshop.dart';
+import 'package:drone_simulator/models/workshop_parts.dart';
 import 'package:drone_simulator/services/feedback_service.dart';
 import 'package:drone_simulator/services/records_repository.dart';
 import 'package:drone_simulator/simulation/flight_physics.dart';
@@ -41,6 +43,9 @@ export 'package:drone_simulator/simulation/training_manager.dart'
 
 /// Modo de jogo do simulador.
 enum SimulatorMode { freeFlight, gateRace, timeAttack, freestyle, missions, training }
+
+/// Manobras automáticas disparadas pelo rádio equipado.
+enum AutoManeuverType { flipForward, barrelRollRight, powerFlip }
 
 /// Marcador de evento na linha do tempo do replay (manobra, portal ou checkpoint).
 class ReplayMarker {
@@ -169,6 +174,27 @@ class SimulatorController extends ChangeNotifier {
   double _effectivePowerScale = 1.0;
   bool _isGpsLost = false;
   bool _isCriticalBatteryFailsafe = false;
+
+  double _radioSignalStrength = 1.0;
+  double _radioFailsafeTimerS = 0.0;
+  bool _isRadioFailsafeActive = false;
+  bool _radioFailsafeEngagedRth = false;
+  SimulatorStatus? _statusBeforeRadioFailsafe;
+
+  AutoManeuverType? _activeAutoManeuver;
+  double _autoManeuverElapsedS = 0.0;
+  double _autoManeuverCooldownS = 0.0;
+  AcroSettings? _acroSettingsBeforeManeuver;
+
+  bool _dualRatesActive = false;
+  bool _autoHoverActive = false;
+
+  static const double _radioFailsafeDelayS = 1.2;
+  static const double _radioFailsafeRecoverySignal = 0.15;
+  static const double _autoManeuverDurationS = 0.75;
+  static const double _autoManeuverCooldownDurationS = 1.5;
+  static const double _autoManeuverMinAltitudeAgl = 4.0;
+  static const double _dualRatesMultiplier = 1.35;
 
   final List<GhostFrame> _recordedGhostFrames = [];
   final List<ReplayMarker> _replayMarkers = [];
@@ -353,6 +379,47 @@ class SimulatorController extends ChangeNotifier {
   DroneModel get selectedDroneModel => _selectedDroneModel;
   WorkshopState get workshopState => records.workshopState;
   int get coins => records.coins;
+
+  MotorPart get activeMotorPart =>
+      WorkshopPartsCatalog.motorById(_droneTuning.motorPartId) ??
+      WorkshopPartsCatalog.defaultMotors.first;
+  PropellerPart get activePropellerPart =>
+      WorkshopPartsCatalog.propellerById(_droneTuning.propellerPartId) ??
+      WorkshopPartsCatalog.defaultPropellers.first;
+  CameraPart get activeCameraPart =>
+      WorkshopPartsCatalog.cameraById(_droneTuning.cameraPartId) ??
+      WorkshopPartsCatalog.defaultCameras.first;
+  DecalStyle get activeDecalStyle =>
+      WorkshopPartsCatalog.decalById(_droneTuning.decalId) ??
+      WorkshopPartsCatalog.defaultDecals.first;
+
+  RadioModel get activeRadioModel {
+    final state = workshopState.radioState;
+    return RadioCatalog.byId(state.selectedRadioId) ??
+        RadioCatalog.defaultRadios.first;
+  }
+
+  int get activeRadioUpgradeLevel =>
+      workshopState.radioState.upgradeLevelFor(activeRadioModel.id);
+
+  double get radioMaxRangeM =>
+      activeRadioModel.rangeForLevel(activeRadioUpgradeLevel);
+
+  /// Distância 3D entre o drone e o ponto Home (origem local ENU).
+  double get radioDistanceM => sqrt(_x * _x + _y * _y + _z * _z);
+
+  bool get isRadioSignalWeak => radioSignalStrength < 0.35;
+  bool get isRadioFailsafeActive => _isRadioFailsafeActive;
+  AutoManeuverType? get activeAutoManeuver => _activeAutoManeuver;
+  double get autoManeuverCooldownS => _autoManeuverCooldownS;
+  bool get dualRatesActive => _dualRatesActive;
+  bool get autoHoverActive => _autoHoverActive;
+
+  bool hasRadioCapability(RadioCapability cap) =>
+      activeRadioModel.capabilities.contains(cap);
+
+  /// Sinal de rádio 0.0..1.0 considerando distância, obstáculos e penetração.
+  double get radioSignalStrength => _computeRadioSignalStrength();
   int get lastEarnedCoins => _lastEarnedCoins;
   String? get lastCoinRewardReason => _lastCoinRewardReason;
   ControlSettings get controlSettings => _controlSettings;
@@ -393,7 +460,52 @@ class SimulatorController extends ChangeNotifier {
       }
       interference += blockedCount * 0.22;
     }
+
+    // Queda de sinal do rádio equipado degrada a imagem analógica.
+    interference += (1.0 - radioSignalStrength) * 0.55;
+
+    final camera = activeCameraPart;
+    interference *= 1.0 - camera.noiseReduction.clamp(0.0, 1.0) * 0.60;
+    if (_timeOfDay == TimeOfDayPreset.night) {
+      interference *= 1.0 - camera.nightVisionBoost.clamp(0.0, 1.0) * 0.50;
+    }
     return interference.clamp(0.0, 1.0);
+  }
+
+  double _computeRadioSignalStrength() {
+    if (!_isArmed ||
+        _status == SimulatorStatus.landed ||
+        _status == SimulatorStatus.disarmed ||
+        _status == SimulatorStatus.crashed) {
+      return 1.0;
+    }
+
+    final maxRange = max(1.0, radioMaxRangeM);
+    final distance = radioDistanceM;
+    var signal = (1.0 - distance / maxRange).clamp(0.0, 1.0);
+
+    if (distance > 15.0) {
+      final obstacles = WorldGenerator.generateFor(activeMap);
+      final segLenSq = _x * _x + _y * _y;
+      if (segLenSq > 1e-4) {
+        var blockedCount = 0;
+        for (final o in obstacles) {
+          if (o.height < 14.0 || _z > o.height + 3.0) continue;
+          final t = ((o.x * _x + o.y * _y) / segLenSq).clamp(0.05, 0.95);
+          final cx = _x * t;
+          final cy = _y * t;
+          if (o.collidesAt(cx, cy, 1.5)) {
+            blockedCount++;
+            if (blockedCount >= 2) break;
+          }
+        }
+        final penetration =
+            activeRadioModel.obstaclePenetration.clamp(0.0, 1.0);
+        signal -= blockedCount * 0.06 * (1.0 - penetration);
+      }
+    }
+
+    return signal.clamp(0.0, 1.0);
   }
 
   /// Snapshot serializável dos obstáculos móveis no instante atual.
@@ -1384,7 +1496,7 @@ class SimulatorController extends ChangeNotifier {
     _droneTuning = tuning;
     _applyPhysicsParams();
     if (persist) {
-      records.saveDroneTuning(tuning);
+      records.saveTuningForModel(_selectedDroneModel.id, tuning);
     }
     notifyListeners();
   }
@@ -1720,6 +1832,14 @@ class SimulatorController extends ChangeNotifier {
     _isInWater = false;
     _isGpsLost = false;
     _isCriticalBatteryFailsafe = false;
+    _radioSignalStrength = 1.0;
+    _radioFailsafeTimerS = 0.0;
+    _isRadioFailsafeActive = false;
+    _radioFailsafeEngagedRth = false;
+    _statusBeforeRadioFailsafe = null;
+    _finishAutoManeuver();
+    _autoManeuverCooldownS = 0.0;
+    _autoHoverActive = false;
     _simulationTimeSec = 0.0;
     _sessionRecordingTimeSec = 0.0;
     _isArmed = false;
@@ -1779,6 +1899,123 @@ class SimulatorController extends ChangeNotifier {
             _manualPitch.abs() > 0.05 ||
             _manualRoll.abs() > 0.05)) {
       _status = SimulatorStatus.flying;
+    }
+  }
+
+  bool get _manualSticksReleased =>
+      _manualThrottle.abs() < 0.08 &&
+      _manualYaw.abs() < 0.08 &&
+      _manualPitch.abs() < 0.08 &&
+      _manualRoll.abs() < 0.08;
+
+  RadioCapability? _requiredCapabilityFor(AutoManeuverType type) {
+    return switch (type) {
+      AutoManeuverType.flipForward => RadioCapability.flip360,
+      AutoManeuverType.barrelRollRight => RadioCapability.barrelRoll,
+      AutoManeuverType.powerFlip => RadioCapability.powerFlip,
+    };
+  }
+
+  /// Dispara uma manobra acrobática automática do rádio (flip/roll/power flip).
+  bool triggerAutoManeuver(AutoManeuverType type) {
+    if (_status != SimulatorStatus.flying) return false;
+    if (altitudeAgl < _autoManeuverMinAltitudeAgl) return false;
+    if (_autoManeuverCooldownS > 0.0) return false;
+    if (_activeAutoManeuver != null) return false;
+    if (_isRadioFailsafeActive) return false;
+
+    final required = _requiredCapabilityFor(type);
+    if (required != null && !hasRadioCapability(required)) return false;
+
+    _activeAutoManeuver = type;
+    _autoManeuverElapsedS = 0.0;
+    _acroSettingsBeforeManeuver = sixDof.acroSettings;
+    // Garante autoridade de taxa suficiente para completar 360° mesmo no NORMAL.
+    sixDof.acroSettings = sixDof.acroSettings.copyWith(
+      maxRateDegPerSec: max(sixDof.acroSettings.maxRateDegPerSec, 900.0),
+    );
+    notifyListeners();
+    return true;
+  }
+
+  void _finishAutoManeuver() {
+    final previous = _acroSettingsBeforeManeuver;
+    if (previous != null) {
+      sixDof.acroSettings = previous;
+      _acroSettingsBeforeManeuver = null;
+    }
+    if (_activeAutoManeuver != null) {
+      _activeAutoManeuver = null;
+      _autoManeuverCooldownS = _autoManeuverCooldownDurationS;
+    }
+    _autoManeuverElapsedS = 0.0;
+  }
+
+  /// Liga/desliga o modo Dual Rates (maior taxa de resposta dos sticks).
+  bool toggleDualRates() {
+    if (!hasRadioCapability(RadioCapability.dualRates)) return false;
+    _dualRatesActive = !_dualRatesActive;
+    notifyListeners();
+    return true;
+  }
+
+  /// Liga/desliga o Auto Hover (trava altitude e zera velocidade horizontal).
+  bool toggleAutoHover() {
+    if (!hasRadioCapability(RadioCapability.autoHover)) return false;
+    _autoHoverActive = !_autoHoverActive;
+    notifyListeners();
+    return true;
+  }
+
+  /// Compra uma peça da Oficina (motor, hélice, câmera ou adesivo).
+  Future<bool> purchasePart(String partId) async {
+    final ok = await records.purchasePart(partId);
+    if (ok) _safeNotify();
+    return ok;
+  }
+
+  /// Compra e seleciona um rádio da Oficina.
+  Future<bool> purchaseRadio(String radioId) async {
+    final ok = await records.purchaseRadio(radioId);
+    if (ok) {
+      _resetRadioFailsafeState();
+      _safeNotify();
+    }
+    return ok;
+  }
+
+  /// Seleciona um rádio já possuído.
+  Future<bool> selectRadio(String radioId) async {
+    final ok = await records.selectRadio(radioId);
+    if (ok) {
+      _resetRadioFailsafeState();
+      _safeNotify();
+    }
+    return ok;
+  }
+
+  /// Aprimora o alcance do rádio informado.
+  Future<bool> upgradeRadio(String radioId) async {
+    final ok = await records.upgradeRadio(radioId);
+    if (ok) {
+      _resetRadioFailsafeState();
+      _safeNotify();
+    }
+    return ok;
+  }
+
+  void _resetRadioFailsafeState() {
+    _radioFailsafeTimerS = 0.0;
+    if (_isRadioFailsafeActive) {
+      _isRadioFailsafeActive = false;
+      _radioFailsafeEngagedRth = false;
+      final previous = _statusBeforeRadioFailsafe;
+      if (previous != null &&
+          (_status == SimulatorStatus.rth ||
+              _status == SimulatorStatus.landing)) {
+        _status = previous;
+      }
+      _statusBeforeRadioFailsafe = null;
     }
   }
 
@@ -1982,6 +2219,10 @@ class SimulatorController extends ChangeNotifier {
 
     _simulationTimeSec += dt;
 
+    _radioSignalStrength = _computeRadioSignalStrength();
+    _updateRadioFailsafe(dt);
+    _updateAutoManeuver(dt);
+
     // Falhas realistas opcionais ("Modo Realista").
     _isGpsLost =
         _weatherProfile.realisticFailuresEnabled && _weatherProfile.gpsLossEnabled;
@@ -2072,6 +2313,15 @@ class SimulatorController extends ChangeNotifier {
         !isMissionAutopilotActive &&
         effectiveMode == FlightControlMode.stabilized) {
       effectiveMode = FlightControlMode.sport;
+    }
+    if (_isRadioFailsafeActive) {
+      effectiveMode = FlightControlMode.stabilized;
+    } else if (_activeAutoManeuver != null) {
+      effectiveMode = FlightControlMode.acro;
+    } else if (_autoHoverActive &&
+        _manualSticksReleased &&
+        !isMissionAutopilotActive) {
+      effectiveMode = FlightControlMode.stabilized;
     }
 
     var snapshot = sixDof.step(
@@ -2344,7 +2594,162 @@ class SimulatorController extends ChangeNotifier {
   }
 
   /// Gera sticks sintéticos para modos automáticos (decolagem, RTH, pouso, missão autônoma).
+  PilotStickInput _buildAutoManeuverInput() {
+    final type = _activeAutoManeuver;
+    if (type == null) return PilotStickInput.neutral;
+    final elapsed = _autoManeuverElapsedS;
+
+    // Fase 1 (~0.15s): pulso de throttle para ganhar margem vertical.
+    if (elapsed < 0.15) {
+      return const PilotStickInput(throttle: 0.85);
+    }
+
+    // Fase 2 (~0.45s): rotação completa de 360° em acro.
+    if (elapsed < 0.60) {
+      return switch (type) {
+        AutoManeuverType.flipForward =>
+          const PilotStickInput(throttle: 0.55, pitch: 1.0),
+        AutoManeuverType.barrelRollRight =>
+          const PilotStickInput(throttle: 0.55, roll: 1.0),
+        AutoManeuverType.powerFlip =>
+          const PilotStickInput(throttle: 0.90, pitch: 1.0),
+      };
+    }
+
+    // Fase 3 (~0.15s): nivelamento de saída.
+    return const PilotStickInput(throttle: 0.0);
+  }
+
+  PilotStickInput _buildAutoHoverInput() {
+    final yawRadNow = _lastSnapshot?.yawRad ?? 0.0;
+    final forwardX = -sin(yawRadNow);
+    final forwardY = cos(yawRadNow);
+    final rightX = cos(yawRadNow);
+    final rightY = sin(yawRadNow);
+    final vx = _lastSnapshot?.velocity.x ?? 0.0;
+    final vy = _lastSnapshot?.velocity.y ?? 0.0;
+
+    final errVx = -vx;
+    final errVy = -vy;
+    final pitch = ((errVx * forwardX + errVy * forwardY) * 0.12)
+        .clamp(-0.35, 0.35);
+    final roll =
+        ((errVx * rightX + errVy * rightY) * 0.12).clamp(-0.35, 0.35);
+    return PilotStickInput(pitch: pitch, roll: roll);
+  }
+
+  bool get _isInActiveFlight =>
+      _isArmed &&
+      _status != SimulatorStatus.landed &&
+      _status != SimulatorStatus.disarmed &&
+      _status != SimulatorStatus.crashed;
+
+  void _updateRadioFailsafe(double dt) {
+    if (!_isInActiveFlight) {
+      _radioFailsafeTimerS = 0.0;
+      if (_isRadioFailsafeActive) {
+        _isRadioFailsafeActive = false;
+        _radioFailsafeEngagedRth = false;
+        _statusBeforeRadioFailsafe = null;
+      }
+      return;
+    }
+
+    final signal = _radioSignalStrength;
+    if (!_isRadioFailsafeActive) {
+      final eligible = (_status == SimulatorStatus.flying ||
+              _status == SimulatorStatus.hovering) &&
+          !isMissionAutopilotActive &&
+          _manualSticksReleased;
+      if (signal <= 0.0 && eligible) {
+        _radioFailsafeTimerS += dt;
+        if (_radioFailsafeTimerS > _radioFailsafeDelayS) {
+          _activateRadioFailsafe();
+        }
+      } else {
+        _radioFailsafeTimerS = 0.0;
+      }
+    } else {
+      _radioFailsafeTimerS += dt;
+      if (signal > _radioFailsafeRecoverySignal) {
+        _deactivateRadioFailsafe();
+      }
+    }
+  }
+
+  void _activateRadioFailsafe() {
+    _isRadioFailsafeActive = true;
+    _statusBeforeRadioFailsafe = _status;
+    _radioFailsafeEngagedRth = false;
+
+    if (_status == SimulatorStatus.flying ||
+        _status == SimulatorStatus.hovering ||
+        _status == SimulatorStatus.takingOff) {
+      final canRth =
+          hasRadioCapability(RadioCapability.returnToHome) && !_isGpsLost;
+      if (canRth) {
+        _status = SimulatorStatus.rth;
+      } else {
+        _landingTargetX = _x;
+        _landingTargetY = _y;
+        _status = SimulatorStatus.landing;
+      }
+      _radioFailsafeEngagedRth = true;
+    }
+  }
+
+  void _deactivateRadioFailsafe() {
+    _isRadioFailsafeActive = false;
+    _radioFailsafeTimerS = 0.0;
+
+    final previous = _statusBeforeRadioFailsafe;
+    final canReturnControl = _radioFailsafeEngagedRth &&
+        previous != null &&
+        (_status == SimulatorStatus.rth ||
+            _status == SimulatorStatus.landing) &&
+        _z > _currentGroundHeightM + 0.5;
+    if (canReturnControl) {
+      _status = previous == SimulatorStatus.takingOff
+          ? SimulatorStatus.hovering
+          : previous;
+    }
+    _radioFailsafeEngagedRth = false;
+    _statusBeforeRadioFailsafe = null;
+  }
+
+  void _updateAutoManeuver(double dt) {
+    if (_autoManeuverCooldownS > 0.0) {
+      _autoManeuverCooldownS =
+          max(0.0, _autoManeuverCooldownS - dt);
+    }
+
+    if (_activeAutoManeuver == null) return;
+    if (!_isArmed ||
+        _status != SimulatorStatus.flying ||
+        _isRadioFailsafeActive) {
+      _finishAutoManeuver();
+      return;
+    }
+
+    _autoManeuverElapsedS += dt;
+    if (_autoManeuverElapsedS >= _autoManeuverDurationS) {
+      _finishAutoManeuver();
+    }
+  }
+
   PilotStickInput _buildStickInput() {
+    if (_activeAutoManeuver != null) {
+      return _buildAutoManeuverInput();
+    }
+
+    if (_autoHoverActive &&
+        _manualSticksReleased &&
+        !isMissionAutopilotActive &&
+        (_status == SimulatorStatus.hovering ||
+            _status == SimulatorStatus.flying)) {
+      return _buildAutoHoverInput();
+    }
+
     switch (_status) {
       case SimulatorStatus.takingOff:
         final throttle =
@@ -2454,11 +2859,12 @@ class SimulatorController extends ChangeNotifier {
           );
         }
 
+        final rateScale = _dualRatesActive ? _dualRatesMultiplier : 1.0;
         return PilotStickInput(
           throttle: _manualThrottle,
-          pitch: _manualPitch,
-          roll: _manualRoll,
-          yaw: _manualYaw,
+          pitch: (_manualPitch * rateScale).clamp(-1.0, 1.0),
+          roll: (_manualRoll * rateScale).clamp(-1.0, 1.0),
+          yaw: (_manualYaw * rateScale).clamp(-1.0, 1.0),
         );
 
       case SimulatorStatus.disarmed:

@@ -26,6 +26,13 @@ class DroneTuning {
   final double cameraFovDeg;
   final double weightMultiplier;
   final double batteryCapacityMultiplier;
+  final String decalId;
+  final int decalAccentHex;
+  final String motorPartId;
+  final int motorColorHex;
+  final String propellerPartId;
+  final int propellerColorHex;
+  final String cameraPartId;
 
   const DroneTuning({
     this.ledColorHex = '#00d4ff',
@@ -33,11 +40,40 @@ class DroneTuning {
     this.cameraFovDeg = 64.0,
     this.weightMultiplier = 1.0,
     this.batteryCapacityMultiplier = 1.0,
+    this.decalId = 'none',
+    this.decalAccentHex = 0xFF00E5FF,
+    this.motorPartId = 'motor_stock_2207',
+    this.motorColorHex = 0xFF90A4AE,
+    this.propellerPartId = 'prop_3blade_std',
+    this.propellerColorHex = 0xFF263238,
+    this.cameraPartId = 'cam_analog_std',
   });
 
   static String _sanitizeHex(dynamic raw, String fallback) {
     if (raw is String && _hexPattern.hasMatch(raw)) {
       return raw.toLowerCase();
+    }
+    return fallback;
+  }
+
+  static String _sanitizeId(dynamic raw, String fallback) {
+    if (raw is String && raw.trim().isNotEmpty) return raw.trim();
+    return fallback;
+  }
+
+  static int _sanitizeColor(dynamic raw, int fallback) {
+    if (raw is int) return raw & 0xFFFFFFFF;
+    if (raw is num) return raw.toInt() & 0xFFFFFFFF;
+    if (raw is String) {
+      var value = raw.trim();
+      if (value.isEmpty) return fallback;
+      if (value.startsWith('#')) value = value.substring(1);
+      if (value.startsWith('0x') || value.startsWith('0X')) {
+        value = value.substring(2);
+      }
+      if (value.length == 6) value = 'FF$value';
+      final parsed = int.tryParse(value, radix: 16);
+      if (parsed != null) return parsed & 0xFFFFFFFF;
     }
     return fallback;
   }
@@ -48,6 +84,13 @@ class DroneTuning {
     double? cameraFovDeg,
     double? weightMultiplier,
     double? batteryCapacityMultiplier,
+    String? decalId,
+    int? decalAccentHex,
+    String? motorPartId,
+    int? motorColorHex,
+    String? propellerPartId,
+    int? propellerColorHex,
+    String? cameraPartId,
   }) {
     return DroneTuning(
       ledColorHex: ledColorHex != null
@@ -65,6 +108,26 @@ class DroneTuning {
           (batteryCapacityMultiplier ?? this.batteryCapacityMultiplier)
               .clamp(0.75, 1.50)
               .toDouble(),
+      decalId:
+          decalId != null ? _sanitizeId(decalId, this.decalId) : this.decalId,
+      decalAccentHex: decalAccentHex != null
+          ? _sanitizeColor(decalAccentHex, this.decalAccentHex)
+          : this.decalAccentHex,
+      motorPartId: motorPartId != null
+          ? _sanitizeId(motorPartId, this.motorPartId)
+          : this.motorPartId,
+      motorColorHex: motorColorHex != null
+          ? _sanitizeColor(motorColorHex, this.motorColorHex)
+          : this.motorColorHex,
+      propellerPartId: propellerPartId != null
+          ? _sanitizeId(propellerPartId, this.propellerPartId)
+          : this.propellerPartId,
+      propellerColorHex: propellerColorHex != null
+          ? _sanitizeColor(propellerColorHex, this.propellerColorHex)
+          : this.propellerColorHex,
+      cameraPartId: cameraPartId != null
+          ? _sanitizeId(cameraPartId, this.cameraPartId)
+          : this.cameraPartId,
     );
   }
 
@@ -74,24 +137,35 @@ class DroneTuning {
         'cameraFovDeg': cameraFovDeg,
         'weightMultiplier': weightMultiplier,
         'batteryCapacityMultiplier': batteryCapacityMultiplier,
+        'decalId': decalId,
+        'decalAccentHex': decalAccentHex,
+        'motorPartId': motorPartId,
+        'motorColorHex': motorColorHex,
+        'propellerPartId': propellerPartId,
+        'propellerColorHex': propellerColorHex,
+        'cameraPartId': cameraPartId,
       };
 
   factory DroneTuning.fromJson(Map<String, dynamic> json) {
     return DroneTuning(
       ledColorHex: _sanitizeHex(json['ledColorHex'], '#00d4ff'),
       armColorHex: _sanitizeHex(json['armColorHex'], '#181a1c'),
-      cameraFovDeg: (json['cameraFovDeg'] as num?)
-              ?.toDouble()
-              .clamp(55.0, 105.0) ??
-          64.0,
-      weightMultiplier: (json['weightMultiplier'] as num?)
-              ?.toDouble()
-              .clamp(0.80, 1.30) ??
-          1.0,
+      cameraFovDeg:
+          (json['cameraFovDeg'] as num?)?.toDouble().clamp(55.0, 105.0) ?? 64.0,
+      weightMultiplier:
+          (json['weightMultiplier'] as num?)?.toDouble().clamp(0.80, 1.30) ??
+              1.0,
       batteryCapacityMultiplier: (json['batteryCapacityMultiplier'] as num?)
               ?.toDouble()
               .clamp(0.75, 1.50) ??
           1.0,
+      decalId: _sanitizeId(json['decalId'], 'none'),
+      decalAccentHex: _sanitizeColor(json['decalAccentHex'], 0xFF00E5FF),
+      motorPartId: _sanitizeId(json['motorPartId'], 'motor_stock_2207'),
+      motorColorHex: _sanitizeColor(json['motorColorHex'], 0xFF90A4AE),
+      propellerPartId: _sanitizeId(json['propellerPartId'], 'prop_3blade_std'),
+      propellerColorHex: _sanitizeColor(json['propellerColorHex'], 0xFF263238),
+      cameraPartId: _sanitizeId(json['cameraPartId'], 'cam_analog_std'),
     );
   }
 
@@ -104,7 +178,14 @@ class DroneTuning {
           armColorHex == other.armColorHex &&
           cameraFovDeg == other.cameraFovDeg &&
           weightMultiplier == other.weightMultiplier &&
-          batteryCapacityMultiplier == other.batteryCapacityMultiplier;
+          batteryCapacityMultiplier == other.batteryCapacityMultiplier &&
+          decalId == other.decalId &&
+          decalAccentHex == other.decalAccentHex &&
+          motorPartId == other.motorPartId &&
+          motorColorHex == other.motorColorHex &&
+          propellerPartId == other.propellerPartId &&
+          propellerColorHex == other.propellerColorHex &&
+          cameraPartId == other.cameraPartId;
 
   @override
   int get hashCode => Object.hash(
@@ -113,6 +194,13 @@ class DroneTuning {
         cameraFovDeg,
         weightMultiplier,
         batteryCapacityMultiplier,
+        decalId,
+        decalAccentHex,
+        motorPartId,
+        motorColorHex,
+        propellerPartId,
+        propellerColorHex,
+        cameraPartId,
       );
 }
 

@@ -24,7 +24,8 @@ void main() {
       for (final map in FlightMap.availableMaps) {
         final missions = AerialMission.forMap(map);
         expect(missions.length, greaterThanOrEqualTo(4));
-        expect(missions.any((m) => m.kind == MissionKind.waypointRoute), isTrue);
+        expect(
+            missions.any((m) => m.kind == MissionKind.waypointRoute), isTrue);
         expect(
             missions.any((m) => m.kind == MissionKind.towerInspection), isTrue);
         expect(missions.any((m) => m.kind == MissionKind.roofPrecisionLanding),
@@ -36,13 +37,15 @@ void main() {
           if (m.forbidNoFlyZone) {
             for (final cp in m.checkpoints) {
               for (final nfz in map.noFlyZones) {
-                final nfzMeters = FlightMap.latLngToMeters(nfz.center, map.center);
+                final nfzMeters =
+                    FlightMap.latLngToMeters(nfz.center, map.center);
                 final dist = math.sqrt(
                   math.pow(cp.x - nfzMeters.dx, 2) +
                       math.pow(cp.y - nfzMeters.dy, 2),
                 );
                 expect(dist, greaterThan(nfz.radiusMeters),
-                    reason: '${m.id} cp ${cp.index} não pode ficar dentro da NFZ');
+                    reason:
+                        '${m.id} cp ${cp.index} não pode ficar dentro da NFZ');
               }
             }
           }
@@ -180,7 +183,8 @@ void main() {
   });
 
   group('Bloco 4 — Circuitos Variados (Dificuldade e Reversa)', () {
-    test('RaceCourse.forMap gera 10 portais livres em Easy, Medium, Pro e Reverse',
+    test(
+        'RaceCourse.forMap gera 10 portais livres em Easy, Medium, Pro e Reverse',
         () {
       for (final map in FlightMap.availableMaps) {
         final obstacles = WorldGenerator.generateFor(map);
@@ -230,7 +234,8 @@ void main() {
       }
     });
 
-    test('RaceManager escala pontuação e bônus de Time Attack conforme dificuldade',
+    test(
+        'RaceManager escala pontuação e bônus de Time Attack conforme dificuldade',
         () {
       final easyMgr = RaceManager(
         course: RaceCourse.forMap(
@@ -249,10 +254,20 @@ void main() {
 
       final gEasy = easyMgr.activeGate!;
       easyMgr.update(
-          dt: 0.05, x: gEasy.x, y: gEasy.y, z: gEasy.z, speedKmh: 50, crashed: false);
+          dt: 0.05,
+          x: gEasy.x,
+          y: gEasy.y,
+          z: gEasy.z,
+          speedKmh: 50,
+          crashed: false);
       final gPro = proMgr.activeGate!;
       proMgr.update(
-          dt: 0.05, x: gPro.x, y: gPro.y, z: gPro.z, speedKmh: 50, crashed: false);
+          dt: 0.05,
+          x: gPro.x,
+          y: gPro.y,
+          z: gPro.z,
+          speedKmh: 50,
+          crashed: false);
 
       expect(proMgr.score, greaterThan(easyMgr.score));
       expect(easyMgr.remainingSeconds, greaterThan(proMgr.remainingSeconds));
@@ -260,7 +275,8 @@ void main() {
   });
 
   group('Bloco 4 — Freestyle 2.0 (Gap, Under Bridge & Desafio)', () {
-    test('FreestyleManager detecta UNDER BRIDGE, GAP THREAD e completa desafio sem cair',
+    test(
+        'FreestyleManager detecta UNDER BRIDGE, GAP THREAD e completa desafio sem cair',
         () {
       var challengeAwarded = false;
       final fs = FreestyleManager(
@@ -479,7 +495,8 @@ void main() {
       expect(racerGhost!.x, closeTo(miniGhost.x * 4.0, 0.2));
     });
 
-    test('Cena 3D inclui aparência da garagem e marcadores 3D de missão sem CDN',
+    test(
+        'Cena 3D inclui aparência da garagem e marcadores 3D de missão sem CDN',
         () {
       final html = File('assets/scene3d/index.html').readAsStringSync();
       expect(html.contains('window.setDroneAppearance'), isTrue);
@@ -518,7 +535,7 @@ void main() {
       expect(find.byKey(const Key('mode_timeAttack')), findsOneWidget);
       expect(find.byKey(const Key('mode_freestyle')), findsOneWidget);
       expect(find.byKey(const Key('mode_missions')), findsOneWidget);
-      expect(find.byKey(const Key('btn_home_garage')), findsOneWidget);
+      expect(find.byKey(const Key('btn_workshop')), findsOneWidget);
 
       // FPV Racer tem recorde 00:38.4; ao alternar para Mini 249g muda para Sem recorde.
       expect(find.textContaining('00:38.4'), findsOneWidget);
@@ -534,21 +551,37 @@ void main() {
       await tester.tap(find.byKey(const Key('course_diff_pro')));
       await tester.pump();
 
-      // Abre a Garagem, muda LED e fecha.
-      await tester.tap(find.byKey(const Key('btn_home_garage')));
+      // Abre a Oficina & Garagem unificada, muda LED na aba VISUAL e volta.
+      await tester.tap(find.byKey(const Key('btn_workshop')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      await tester.tap(find.byKey(const Key('garage_led_2')));
+      await tester.tap(find.byKey(const Key('workshop_tab_visual')));
+      await tester.pumpAndSettle();
+
+      final ledSwatch = find.byWidgetPredicate(
+        (widget) =>
+            widget is Container &&
+            widget.decoration is BoxDecoration &&
+            (widget.decoration as BoxDecoration).color ==
+                const Color(0xFFFF7A00),
+      );
+      expect(ledSwatch, findsWidgets);
+      await tester.ensureVisible(ledSwatch.first);
+      await tester.tap(ledSwatch.first);
       await tester.pump();
       expect(repo.droneTuning.ledColorHex, DroneTuning.ledPalette[2]);
-      await tester.tap(find.byKey(const Key('garage_sheet_close_button')));
+
+      await tester.tap(find.byIcon(Icons.arrow_back_rounded));
       await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
 
       // Seleciona modo Missões e inicia voo.
       await tester.tap(find.byKey(const Key('mode_missions')));
       await tester.pump();
-      expect(find.byKey(const Key('home_mission_tower_inspection')), findsOneWidget);
-      await tester.ensureVisible(find.byKey(const Key('home_mission_tower_inspection')));
+      expect(find.byKey(const Key('home_mission_tower_inspection')),
+          findsOneWidget);
+      await tester.ensureVisible(
+          find.byKey(const Key('home_mission_tower_inspection')));
       await tester.tap(find.byKey(const Key('home_mission_tower_inspection')));
       await tester.pump();
 
@@ -648,7 +681,8 @@ void main() {
         MaterialApp(
           home: FlightSimulatorScreen(
             initialMode: SimulatorMode.missions,
-            recordsRepository: RecordsRepository(store: InMemoryKeyValueStore()),
+            recordsRepository:
+                RecordsRepository(store: InMemoryKeyValueStore()),
           ),
         ),
       );

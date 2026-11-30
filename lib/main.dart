@@ -173,6 +173,15 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen>
         droneModel: widget.initialDroneModel,
       );
     }
+    if (widget.initialDroneTuning == null &&
+        (widget.recordsRepository?.isLoaded ?? false)) {
+      _controller.setDroneTuning(
+        widget.recordsRepository!.tuningForModel(
+          _controller.selectedDroneModel.id,
+        ),
+        persist: false,
+      );
+    }
     _lastIsMapPrimaryView = _controller.isMapPrimaryView;
     _lastFloatingJoysticks = _controller.acroSettings.floatingJoysticks;
     _lastFreeThrottleActive = _computeFreeThrottleActive;
@@ -212,7 +221,8 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen>
     } else {
       Navigator.of(context).pushReplacement(
         MaterialPageRoute<void>(
-          builder: (_) => HomeMenuScreen(recordsRepository: _controller.records),
+          builder: (_) =>
+              HomeMenuScreen(recordsRepository: _controller.records),
         ),
       );
     }
@@ -342,7 +352,8 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen>
             // ── Camada 2: Card PiP Arredondado no Canto Inferior Esquerdo (Alternável entre Mini-Mapa e FPV) ──
             Positioned(
               left: 20,
-              bottom: 155, // Posicionada de forma limpa acima do joystick esquerdo
+              bottom:
+                  155, // Posicionada de forma limpa acima do joystick esquerdo
               child: MiniMapPip(
                 controller: _controller,
                 onToggle: () => _controller.togglePrimaryView(),
@@ -390,10 +401,12 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen>
                   builder: (_, __) => TrainingOverlay(
                     manager: _controller.trainingManager,
                     onPrevious: () {
-                      final total = _controller.trainingManager.exercises.length;
-                      final prev =
-                          (_controller.trainingManager.currentIndex - 1 + total) %
-                              total;
+                      final total =
+                          _controller.trainingManager.exercises.length;
+                      final prev = (_controller.trainingManager.currentIndex -
+                              1 +
+                              total) %
+                          total;
                       _controller.selectTrainingExercise(prev);
                     },
                     onNext: _controller.nextTrainingExercise,
@@ -454,7 +467,8 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen>
             if (_lastIsPaused)
               PauseMenuOverlay(
                 onResume: _controller.resume,
-                onOpenSettings: () => MapSettingsModal.show(context, _controller),
+                onOpenSettings: () =>
+                    MapSettingsModal.show(context, _controller),
                 onRestart: () {
                   _controller.resume();
                   if (_controller.isRaceMode ||

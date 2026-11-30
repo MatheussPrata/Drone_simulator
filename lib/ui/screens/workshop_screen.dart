@@ -1,11 +1,17 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
+import 'package:drone_simulator/models/radio.dart';
 import 'package:drone_simulator/models/workshop.dart';
+import 'package:drone_simulator/models/workshop_parts.dart';
 import 'package:drone_simulator/services/records_repository.dart';
+import 'package:drone_simulator/services/remote_catalog_service.dart';
+import 'package:drone_simulator/widgets/workshop_3d_preview.dart';
 
-/// Tela da Oficina de Drones: seleção, compra com moedas, inspeção e tuning.
+/// Oficina & Garagem 3D: drones, visual, peças, rádios e tuning por drone.
 class WorkshopScreen extends StatefulWidget {
   final RecordsRepository records;
   final DroneTuning initialTuning;
@@ -24,21 +30,29 @@ class WorkshopScreen extends StatefulWidget {
   State<WorkshopScreen> createState() => _WorkshopScreenState();
 }
 
-enum _InspectorTab { model, tuning }
+enum _WorkshopTab { model, visual, parts, radio, tuning }
 
 class _WorkshopScreenState extends State<WorkshopScreen> {
   late DroneModel _focusedModel;
   late DroneTuning _tuning;
-  _InspectorTab _activeTab = _InspectorTab.model;
+  late String _focusedRadioId;
+  _WorkshopTab _activeTab = _WorkshopTab.model;
+  bool _syncingCatalog = false;
 
   @override
   void initState() {
     super.initState();
     _focusedModel = widget.records.selectedDroneModel;
     _tuning = widget.initialTuning;
+    _focusedRadioId = widget.records.workshopState.radioState.selectedRadioId;
   }
 
   WorkshopState get _state => widget.records.workshopState;
+  RadioState get _radioState => _state.radioState;
+  RadioModel get _focusedRadio =>
+      RadioCatalog.byId(_focusedRadioId) ??
+      RadioCatalog.byId(_radioState.selectedRadioId) ??
+      RadioCatalog.defaultRadios.first;
 
   static Color _parseHex(String hex, {Color fallback = Colors.cyanAccent}) {
     final cleaned = hex.replaceFirst('#', '');
@@ -46,6 +60,9 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     final parsed = int.tryParse('FF$cleaned', radix: 16);
     return parsed != null ? Color(parsed) : fallback;
   }
+
+  static Color _colorFromInt(int value) =>
+      Color(0xFF000000 | (value & 0xFFFFFF));
 
   static String _chassisLabel(DroneFrameType type) {
     return switch (type) {
@@ -60,14 +77,42 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     };
   }
 
+  void _showSnack(String message, {Color? backgroundColor}) {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: backgroundColor,
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  void _focusModel(DroneModel model) {
+    final saved = widget.records.tuningForModel(model.id);
+    setState(() {
+      _focusedModel = model;
+      _tuning = saved;
+    });
+  }
+
   Future<void> _toggleUnlockMode() async {
     final prevSelected = _state.selectedDroneModelId;
     await widget.records.setAllDronesUnlocked(!_state.allDronesUnlocked);
     if (!mounted) return;
-    setState(() {});
+    final focused = WorkshopCatalog.byId(_focusedModel.id) ?? _focusedModel;
+    setState(() {
+      _focusedModel = focused;
+      _tuning = widget.records.tuningForModel(focused.id);
+    });
     final nowSelected = widget.records.selectedDroneModel;
     if (nowSelected.id != prevSelected) {
       widget.onModelSelected?.call(nowSelected);
+      widget.onTuningChanged?.call(
+        widget.records.tuningForModel(nowSelected.id),
+      );
     }
   }
 
@@ -78,30 +123,137 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     if (_state.isUnlocked(model)) {
       final ok = await widget.records.selectDroneModel(model.id);
       if (!mounted || !ok) return;
-      setState(() {});
+      final saved = widget.records.tuningForModel(model.id);
+      setState(() {
+        _focusedModel = model;
+        _tuning = saved;
+      });
       widget.onModelSelected?.call(model);
+      widget.onTuningChanged?.call(saved);
       return;
     }
 
     if (_state.canPurchase(model)) {
       final ok = await widget.records.purchaseDroneModel(model.id);
       if (!mounted || !ok) return;
-      setState(() {});
+      final saved = widget.records.tuningForModel(model.id);
+      setState(() {
+        _focusedModel = model;
+        _tuning = saved;
+      });
       widget.onModelSelected?.call(model);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${model.name} comprado e equipado!'),
-          backgroundColor: const Color(0xFF0E7C66),
-          duration: const Duration(seconds: 2),
-        ),
+      widget.onTuningChanged?.call(saved);
+      _showSnack(
+        '${model.name} comprado e equipado!',
+        backgroundColor: const Color(0xFF0E7C66),
       );
     }
   }
 
   void _updateTuning(DroneTuning updated) {
     setState(() => _tuning = updated);
-    widget.records.saveDroneTuning(updated);
-    widget.onTuningChanged?.call(updated);
+    unawaited(widget.records.saveTuningForModel(_focusedModel.id, updated));
+    if (_focusedModel.id == _state.selectedDroneModelId) {
+      widget.onTuningChanged?.call(updated);
+    }
+  }
+
+  Future<void> _syncCatalog() async {
+    if (_syncingCatalog) return;
+    setState(() => _syncingCatalog = true);
+    RemoteCatalogPayload? payload;
+    try {
+      final service = RemoteCatalogService();
+      payload = await service.fetchAndApply();
+      if (payload != null) {
+        await widget.records.cacheRemoteCatalogJson(
+          jsonEncode(payload.toJson()),
+        );
+      }
+    } catch (_) {
+      payload = null;
+    }
+    if (!mounted) return;
+    setState(() {
+      _syncingCatalog = false;
+      _focusedModel = WorkshopCatalog.byId(_focusedModel.id) ?? _focusedModel;
+      _tuning = widget.records.tuningForModel(_focusedModel.id);
+      _focusedRadioId =
+          RadioCatalog.byId(_focusedRadioId)?.id ?? _radioState.selectedRadioId;
+    });
+    _showSnack(
+      payload == null
+          ? 'Catálogo online indisponível agora.'
+          : 'Catálogo online atualizado (${payload.catalogVersion}).',
+      backgroundColor: payload == null ? Colors.orange.shade800 : null,
+    );
+  }
+
+  Future<void> _usePart({
+    required String partId,
+    required int price,
+    required DroneTuning Function() apply,
+  }) async {
+    final owned = _state.isPartOwned(partId) || _state.allDronesUnlocked;
+    if (!owned) {
+      if (_state.coins < price) {
+        _showSnack(
+          'Moedas insuficientes para esta peça.',
+          backgroundColor: Colors.redAccent,
+        );
+        return;
+      }
+      final ok = await widget.records.purchasePart(partId);
+      if (!mounted || !ok) return;
+      setState(() {});
+      _showSnack('Peça comprada e instalada!');
+    }
+    _updateTuning(apply());
+  }
+
+  Future<void> _equipDecal(DecalStyle decal) async {
+    await _usePart(
+      partId: decal.id,
+      price: decal.priceCoins,
+      apply: () => _tuning.copyWith(
+        decalId: decal.id,
+        decalAccentHex: decal.defaultAccentHex,
+      ),
+    );
+  }
+
+  Future<void> _handleRadioAction() async {
+    final radio = _focusedRadio;
+    if (_radioState.selectedRadioId == radio.id) return;
+    final bool ok;
+    if (_radioState.isOwned(radio.id)) {
+      ok = await widget.records.selectRadio(radio.id);
+    } else {
+      ok = await widget.records.purchaseRadio(radio.id);
+    }
+    if (!mounted) return;
+    setState(() {
+      _focusedRadioId = radio.id;
+    });
+    if (!ok) {
+      _showSnack(
+        'Moedas insuficientes para comprar este rádio.',
+        backgroundColor: Colors.redAccent,
+      );
+    }
+  }
+
+  Future<void> _upgradeFocusedRadio() async {
+    final radio = _focusedRadio;
+    final ok = await widget.records.upgradeRadio(radio.id);
+    if (!mounted) return;
+    setState(() {});
+    if (!ok) {
+      _showSnack(
+        'Não foi possível melhorar a antena agora.',
+        backgroundColor: Colors.redAccent,
+      );
+    }
   }
 
   @override
@@ -123,18 +275,18 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
               _buildHeader(state),
               Expanded(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
+                  padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Expanded(
-                        flex: 46,
-                        child: _buildDroneList(state),
+                        flex: 44,
+                        child: _buildPreviewColumn(),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 8),
                       Expanded(
-                        flex: 54,
-                        child: _buildInspectorPanel(state),
+                        flex: 56,
+                        child: _buildInspectorColumn(state),
                       ),
                     ],
                   ),
@@ -150,7 +302,7 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
   Widget _buildHeader(WorkshopState state) {
     final isPreview = state.allDronesUnlocked;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
         color: Colors.black.withOpacity(0.30),
         border: Border(
@@ -161,43 +313,41 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
         children: [
           Material(
             color: Colors.white.withOpacity(0.08),
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(7),
             child: InkWell(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(7),
               onTap: () => Navigator.of(context).maybePop(),
               child: const Padding(
-                padding: EdgeInsets.all(6),
+                padding: EdgeInsets.all(5),
                 child: Icon(
                   Icons.arrow_back_rounded,
                   color: Colors.white,
-                  size: 18,
+                  size: 17,
                 ),
               ),
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
           const Expanded(
             child: Text(
-              'OFICINA DE DRONES',
+              'OFICINA & GARAGEM 3D',
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: Colors.white,
-                fontSize: 13.5,
+                fontSize: 12.5,
                 fontWeight: FontWeight.w800,
-                letterSpacing: 1.0,
+                letterSpacing: 0.8,
               ),
             ),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 4),
           Container(
             key: const Key('workshop_coins_badge'),
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
             decoration: BoxDecoration(
               color: Colors.amberAccent.withOpacity(0.14),
               borderRadius: BorderRadius.circular(20),
-              border: Border.all(
-                color: Colors.amberAccent.withOpacity(0.45),
-              ),
+              border: Border.all(color: Colors.amberAccent.withOpacity(0.45)),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -205,27 +355,27 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
                 const Icon(
                   Icons.monetization_on_rounded,
                   color: Colors.amberAccent,
-                  size: 14,
+                  size: 13,
                 ),
-                const SizedBox(width: 4),
+                const SizedBox(width: 3),
                 Text(
                   '${state.coins}',
                   style: const TextStyle(
                     color: Colors.amberAccent,
-                    fontSize: 12,
+                    fontSize: 11,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 4),
           InkWell(
             key: const Key('workshop_unlock_mode_toggle'),
             borderRadius: BorderRadius.circular(20),
             onTap: _toggleUnlockMode,
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
               decoration: BoxDecoration(
                 color: (isPreview ? Colors.cyanAccent : Colors.amberAccent)
                     .withOpacity(0.16),
@@ -243,19 +393,46 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
                         ? Icons.lock_open_rounded
                         : Icons.storefront_rounded,
                     color: isPreview ? Colors.cyanAccent : Colors.amberAccent,
-                    size: 13,
+                    size: 12,
                   ),
-                  const SizedBox(width: 4),
+                  const SizedBox(width: 3),
                   Text(
                     isPreview ? 'TODOS LIBERADOS' : 'MODO LOJA',
                     style: TextStyle(
                       color: isPreview ? Colors.cyanAccent : Colors.amberAccent,
-                      fontSize: 10.5,
+                      fontSize: 9.5,
                       fontWeight: FontWeight.w800,
-                      letterSpacing: 0.4,
+                      letterSpacing: 0.3,
                     ),
                   ),
                 ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Material(
+            color: Colors.white.withOpacity(0.08),
+            borderRadius: BorderRadius.circular(7),
+            child: InkWell(
+              key: const Key('workshop_sync_catalog_btn'),
+              borderRadius: BorderRadius.circular(7),
+              onTap: _syncingCatalog ? null : () => unawaited(_syncCatalog()),
+              child: Padding(
+                padding: const EdgeInsets.all(5),
+                child: _syncingCatalog
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 1.8,
+                          color: Colors.cyanAccent,
+                        ),
+                      )
+                    : const Icon(
+                        Icons.cloud_sync_rounded,
+                        color: Colors.cyanAccent,
+                        size: 17,
+                      ),
               ),
             ),
           ),
@@ -264,21 +441,402 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     );
   }
 
-  Widget _buildDroneList(WorkshopState state) {
+  Widget _buildPreviewColumn() {
+    final showRadio = _activeTab == _WorkshopTab.radio;
+    final radio = _focusedRadio;
+    final activeRadio = RadioCatalog.byId(_radioState.selectedRadioId) ??
+        RadioCatalog.defaultRadios.first;
+    final activeRange = _radioState.effectiveRangeFor(activeRadio.id);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: Workshop3dPreview(
+            subject: showRadio ? 'radio' : 'drone',
+            droneModel: _focusedModel,
+            tuning: _tuning,
+            radioModel: radio,
+            radioUpgradeLevel: _radioState.upgradeLevelFor(radio.id),
+          ),
+        ),
+        const SizedBox(height: 5),
+        Container(
+          key: const Key('workshop_preview_summary'),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          decoration: BoxDecoration(
+            color: Colors.black.withOpacity(0.30),
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: Colors.white.withOpacity(0.08)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _focusedModel.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 1),
+              Row(
+                children: [
+                  const Icon(
+                    Icons.settings_input_antenna_rounded,
+                    color: Colors.cyanAccent,
+                    size: 11,
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      '${activeRadio.name} · ${activeRange.round()}m',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white.withOpacity(0.72),
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildInspectorColumn(WorkshopState state) {
     return Container(
+      padding: const EdgeInsets.all(6),
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.03),
+        color: Colors.white.withOpacity(0.04),
         borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.white.withOpacity(0.10)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildTabs(),
+          const SizedBox(height: 5),
+          Expanded(child: _buildActiveTabContent(state)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTabs() {
+    Widget buildTab({
+      required Key key,
+      required String label,
+      required IconData icon,
+      required _WorkshopTab tab,
+    }) {
+      final active = _activeTab == tab;
+      return Expanded(
+        child: InkWell(
+          key: key,
+          borderRadius: BorderRadius.circular(7),
+          onTap: () => setState(() => _activeTab = tab),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            decoration: BoxDecoration(
+              color: active
+                  ? Colors.cyanAccent.withOpacity(0.18)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(7),
+              border: Border.all(
+                color: active
+                    ? Colors.cyanAccent.withOpacity(0.65)
+                    : Colors.transparent,
+              ),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  icon,
+                  size: 13,
+                  color: active ? Colors.cyanAccent : Colors.white60,
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: active ? Colors.cyanAccent : Colors.white60,
+                    fontSize: 8.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.2,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.30),
+        borderRadius: BorderRadius.circular(9),
         border: Border.all(color: Colors.white.withOpacity(0.08)),
       ),
-      child: ListView.separated(
-        padding: const EdgeInsets.all(6),
-        itemCount: WorkshopCatalog.all.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 5),
-        itemBuilder: (context, index) {
-          final model = WorkshopCatalog.all[index];
-          return _buildDroneCard(model, state);
-        },
+      child: Row(
+        children: [
+          buildTab(
+            key: const Key('workshop_tab_model'),
+            label: 'DRONES',
+            icon: Icons.airplanemode_active_rounded,
+            tab: _WorkshopTab.model,
+          ),
+          const SizedBox(width: 2),
+          buildTab(
+            key: const Key('workshop_tab_visual'),
+            label: 'VISUAL',
+            icon: Icons.palette_rounded,
+            tab: _WorkshopTab.visual,
+          ),
+          const SizedBox(width: 2),
+          buildTab(
+            key: const Key('workshop_tab_parts'),
+            label: 'PEÇAS',
+            icon: Icons.memory_rounded,
+            tab: _WorkshopTab.parts,
+          ),
+          const SizedBox(width: 2),
+          buildTab(
+            key: const Key('workshop_tab_radio'),
+            label: 'RÁDIO',
+            icon: Icons.settings_input_antenna_rounded,
+            tab: _WorkshopTab.radio,
+          ),
+          const SizedBox(width: 2),
+          buildTab(
+            key: const Key('workshop_tab_tuning'),
+            label: 'TUNING',
+            icon: Icons.tune_rounded,
+            tab: _WorkshopTab.tuning,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActiveTabContent(WorkshopState state) {
+    return switch (_activeTab) {
+      _WorkshopTab.model => _buildDronesTab(state),
+      _WorkshopTab.visual => _buildVisualTab(),
+      _WorkshopTab.parts => _buildPartsTab(),
+      _WorkshopTab.radio => _buildRadioTab(),
+      _WorkshopTab.tuning => _buildTuningTab(),
+    };
+  }
+
+  Widget _buildDronesTab(WorkshopState state) {
+    final model = _focusedModel;
+    final isEquipped = state.selectedDroneModelId == model.id;
+    final isUnlocked = state.isUnlocked(model);
+    final canBuy = state.canPurchase(model);
+
+    final String actionLabel;
+    final Color actionBg;
+    final Color actionFg;
+    final VoidCallback? onAction;
+
+    if (isEquipped) {
+      actionLabel = 'EQUIPADO';
+      actionBg = Colors.cyanAccent.withOpacity(0.22);
+      actionFg = Colors.cyanAccent;
+      onAction = null;
+    } else if (isUnlocked) {
+      actionLabel = 'EQUIPAR DRONE';
+      actionBg = Colors.cyanAccent;
+      actionFg = const Color(0xFF04131E);
+      onAction = _handlePrimaryAction;
+    } else if (canBuy) {
+      actionLabel = 'COMPRAR · ${model.priceCoins} 🪙';
+      actionBg = Colors.amberAccent;
+      actionFg = const Color(0xFF1F1400);
+      onAction = _handlePrimaryAction;
+    } else {
+      final missing = model.priceCoins - state.coins;
+      actionLabel = 'FALTAM $missing 🪙';
+      actionBg = Colors.white.withOpacity(0.10);
+      actionFg = Colors.white54;
+      onAction = null;
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildFocusedDroneSummary(model, state),
+        const SizedBox(height: 4),
+        Expanded(
+          child: Container(
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.03),
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(color: Colors.white.withOpacity(0.08)),
+            ),
+            child: ListView.separated(
+              padding: const EdgeInsets.all(4),
+              itemCount: WorkshopCatalog.all.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 4),
+              itemBuilder: (context, index) {
+                final item = WorkshopCatalog.all[index];
+                return _buildDroneCard(item, state);
+              },
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        SizedBox(
+          height: 32,
+          child: ElevatedButton(
+            key: const Key('workshop_action_button'),
+            onPressed: onAction,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: actionBg,
+              disabledBackgroundColor: actionBg,
+              foregroundColor: actionFg,
+              disabledForegroundColor: actionFg,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+                side: BorderSide(
+                  color: isEquipped
+                      ? Colors.cyanAccent.withOpacity(0.6)
+                      : Colors.transparent,
+                ),
+              ),
+            ),
+            child: Text(
+              actionLabel,
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.5,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFocusedDroneSummary(DroneModel model, WorkshopState state) {
+    final ledColor = _parseHex(model.defaultLedHex);
+    final armColor = _parseHex(model.defaultArmHex, fallback: Colors.blueGrey);
+    final isEquipped = state.selectedDroneModelId == model.id;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      decoration: BoxDecoration(
+        color: ledColor.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: ledColor.withOpacity(0.30)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: ledColor.withOpacity(0.14),
+                  borderRadius: BorderRadius.circular(7),
+                  border: Border.all(color: ledColor.withOpacity(0.60)),
+                ),
+                child: Center(
+                  child: SizedBox(
+                    width: 21,
+                    height: 21,
+                    child: CustomPaint(
+                      painter: _DroneSilhouettePainter(
+                        frameType: model.frameType,
+                        ledColor: ledColor,
+                        armColor: armColor,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      model.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    Text(
+                      _chassisLabel(model.frameType),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.cyanAccent.withOpacity(0.85),
+                        fontSize: 8.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (isEquipped)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.cyanAccent.withOpacity(0.16),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Text(
+                    'EQUIPADO',
+                    style: TextStyle(
+                      color: Colors.cyanAccent,
+                      fontSize: 8,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          _buildStatBar(
+              'Velocidade', _effectiveSpeed(model), Colors.cyanAccent),
+          _buildStatBar(
+            'Agilidade',
+            _effectiveAgility(model),
+            Colors.purpleAccent,
+          ),
+          _buildStatBar(
+              'Bateria', _effectiveBattery(model), Colors.greenAccent),
+          _buildStatBar(
+            'Estabilidade',
+            _effectiveStability(model),
+            Colors.amberAccent,
+          ),
+        ],
       ),
     );
   }
@@ -315,16 +873,16 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
       color: Colors.transparent,
       child: InkWell(
         key: Key('workshop_drone_card_${model.id}'),
-        borderRadius: BorderRadius.circular(10),
-        onTap: () => setState(() => _focusedModel = model),
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => _focusModel(model),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 140),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
           decoration: BoxDecoration(
             color: isFocused
                 ? ledColor.withOpacity(0.14)
                 : Colors.white.withOpacity(0.035),
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(8),
             border: Border.all(
               color: isFocused
                   ? ledColor.withOpacity(0.8)
@@ -335,17 +893,17 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
           child: Row(
             children: [
               Container(
-                width: 30,
-                height: 30,
+                width: 26,
+                height: 26,
                 decoration: BoxDecoration(
                   color: ledColor.withOpacity(0.16),
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(6),
                   border: Border.all(color: ledColor.withOpacity(0.65)),
                 ),
                 child: Center(
                   child: SizedBox(
-                    width: 22,
-                    height: 22,
+                    width: 19,
+                    height: 19,
                     child: CustomPaint(
                       painter: _DroneSilhouettePainter(
                         frameType: model.frameType,
@@ -359,7 +917,7 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -371,7 +929,7 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 12,
+                        fontSize: 10.5,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -382,25 +940,25 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: Colors.white.withOpacity(0.60),
-                        fontSize: 10,
+                        fontSize: 8.5,
                       ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 4),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
+                      horizontal: 5,
+                      vertical: 1,
                     ),
                     decoration: BoxDecoration(
                       color: statusColor.withOpacity(0.15),
-                      borderRadius: BorderRadius.circular(6),
+                      borderRadius: BorderRadius.circular(5),
                       border: Border.all(
                         color: statusColor.withOpacity(0.50),
                       ),
@@ -409,18 +967,18 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
                       statusLabel,
                       style: TextStyle(
                         color: statusColor,
-                        fontSize: 9.5,
+                        fontSize: 8.5,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
                   ),
                   if (futurePriceHint != null) ...[
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 1),
                     Text(
                       futurePriceHint,
                       style: TextStyle(
                         color: Colors.white.withOpacity(0.48),
-                        fontSize: 9,
+                        fontSize: 8,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -434,437 +992,715 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     );
   }
 
-  Widget _buildInspectorPanel(WorkshopState state) {
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.04),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.white.withOpacity(0.10)),
-      ),
+  Widget _buildVisualTab() {
+    const motorColors = <int>[
+      0xFF90A4AE,
+      0xFF42A5F5,
+      0xFFFF7043,
+      0xFF4CAF50,
+      0xFFD8E2EC,
+      0xFFC04DFF,
+    ];
+    const propColors = <int>[
+      0xFF263238,
+      0xFF66BB6A,
+      0xFFFFA726,
+      0xFF455A64,
+      0xFF00E5FF,
+      0xFFB388FF,
+    ];
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.only(bottom: 6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _buildInspectorTabs(),
-          const SizedBox(height: 8),
-          Expanded(
-            child: _activeTab == _InspectorTab.model
-                ? _buildModelTab(state)
-                : _buildTuningTab(),
+          _sectionLabel('BRAÇOS / CHASSI'),
+          Wrap(
+            spacing: 7,
+            runSpacing: 5,
+            children: [
+              for (final hex in DroneTuning.armPalette)
+                _buildColorSwatch(
+                  color: _parseHex(hex),
+                  selected: _tuning.armColorHex == hex,
+                  onTap: () =>
+                      _updateTuning(_tuning.copyWith(armColorHex: hex)),
+                ),
+            ],
           ),
+          _sectionLabel('LEDS'),
+          Wrap(
+            spacing: 7,
+            runSpacing: 5,
+            children: [
+              for (final hex in DroneTuning.ledPalette)
+                _buildColorSwatch(
+                  color: _parseHex(hex),
+                  selected: _tuning.ledColorHex == hex,
+                  onTap: () =>
+                      _updateTuning(_tuning.copyWith(ledColorHex: hex)),
+                ),
+            ],
+          ),
+          _sectionLabel('MOTORES (COR)'),
+          Wrap(
+            spacing: 7,
+            runSpacing: 5,
+            children: [
+              for (final value in motorColors)
+                _buildColorSwatch(
+                  color: _colorFromInt(value),
+                  selected: _tuning.motorColorHex == value,
+                  onTap: () =>
+                      _updateTuning(_tuning.copyWith(motorColorHex: value)),
+                ),
+            ],
+          ),
+          _sectionLabel('HÉLICES (COR)'),
+          Wrap(
+            spacing: 7,
+            runSpacing: 5,
+            children: [
+              for (final value in propColors)
+                _buildColorSwatch(
+                  color: _colorFromInt(value),
+                  selected: _tuning.propellerColorHex == value,
+                  onTap: () =>
+                      _updateTuning(_tuning.copyWith(propellerColorHex: value)),
+                ),
+            ],
+          ),
+          _sectionLabel('ADESIVOS / DECALS'),
+          for (final decal in WorkshopPartsCatalog.decals)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: _buildDecalCard(decal),
+            ),
         ],
       ),
     );
   }
 
-  Widget _buildInspectorTabs() {
-    Widget buildTab({
-      required Key key,
-      required String label,
-      required IconData icon,
-      required bool active,
-      required VoidCallback onTap,
-    }) {
-      return Expanded(
-        child: InkWell(
-          key: key,
-          borderRadius: BorderRadius.circular(8),
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 140),
-            padding: const EdgeInsets.symmetric(vertical: 5),
-            decoration: BoxDecoration(
-              color: active
-                  ? Colors.cyanAccent.withOpacity(0.18)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: active
-                    ? Colors.cyanAccent.withOpacity(0.65)
-                    : Colors.transparent,
-              ),
+  Widget _buildDecalCard(DecalStyle decal) {
+    final equipped = _tuning.decalId == decal.id;
+    final usable = _state.isPartOwned(decal.id) || _state.allDronesUnlocked;
+    final accent = _colorFromInt(decal.defaultAccentHex);
+    final status = equipped
+        ? 'EQUIPADO'
+        : usable
+            ? 'EQUIPAR'
+            : 'COMPRAR ${decal.priceCoins} 🪙';
+    final statusColor = equipped
+        ? Colors.cyanAccent
+        : usable
+            ? Colors.greenAccent
+            : Colors.amberAccent;
+
+    return Material(
+      color:
+          equipped ? accent.withOpacity(0.14) : Colors.white.withOpacity(0.03),
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        key: Key('workshop_decal_${decal.id}'),
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => unawaited(_equipDecal(decal)),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: equipped
+                  ? accent.withOpacity(0.75)
+                  : Colors.white.withOpacity(0.08),
             ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  icon,
-                  size: 13,
-                  color: active ? Colors.cyanAccent : Colors.white60,
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 15,
+                height: 15,
+                decoration: BoxDecoration(
+                  color: accent,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white24),
                 ),
-                const SizedBox(width: 5),
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: active ? Colors.cyanAccent : Colors.white60,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.6,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  decal.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-              ],
-            ),
+              ),
+              Text(
+                status,
+                style: TextStyle(
+                  color: statusColor,
+                  fontSize: 8.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
           ),
         ),
-      );
-    }
-
-    return Container(
-      padding: const EdgeInsets.all(2),
-      decoration: BoxDecoration(
-        color: Colors.black.withOpacity(0.30),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.white.withOpacity(0.08)),
       ),
-      child: Row(
+    );
+  }
+
+  Widget _buildPartsTab() {
+    final motor = WorkshopPartsCatalog.motorById(_tuning.motorPartId) ??
+        WorkshopPartsCatalog.defaultMotors.first;
+    final propeller =
+        WorkshopPartsCatalog.propellerById(_tuning.propellerPartId) ??
+            WorkshopPartsCatalog.defaultPropellers.first;
+    final camera = WorkshopPartsCatalog.cameraById(_tuning.cameraPartId) ??
+        WorkshopPartsCatalog.defaultCameras.first;
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          buildTab(
-            key: const Key('workshop_tab_model'),
-            label: 'MODELO',
-            icon: Icons.airplanemode_active_rounded,
-            active: _activeTab == _InspectorTab.model,
-            onTap: () => setState(() => _activeTab = _InspectorTab.model),
-          ),
-          const SizedBox(width: 4),
-          buildTab(
-            key: const Key('workshop_tab_tuning'),
-            label: 'TUNING',
-            icon: Icons.tune_rounded,
-            active: _activeTab == _InspectorTab.tuning,
-            onTap: () => setState(() => _activeTab = _InspectorTab.tuning),
-          ),
+          _sectionLabel('MOTORES'),
+          for (final part in WorkshopPartsCatalog.motors)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: _buildPartCard(
+                key: Key('workshop_motor_${part.id}'),
+                icon: Icons.memory_rounded,
+                title: part.name,
+                subtitle:
+                    '${_signedPercent(part.thrustMultiplier - 1)} empuxo · '
+                    '${_signedPercent(part.batteryDrainMultiplier - 1)} consumo',
+                equipped: motor.id == part.id,
+                owned: _state.isPartOwned(part.id) || _state.allDronesUnlocked,
+                price: part.priceCoins,
+                onTap: () => unawaited(
+                  _usePart(
+                    partId: part.id,
+                    price: part.priceCoins,
+                    apply: () => _tuning.copyWith(
+                      motorPartId: part.id,
+                      motorColorHex: part.defaultColorHex,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          _sectionLabel('HÉLICES'),
+          for (final part in WorkshopPartsCatalog.propellers)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: _buildPartCard(
+                key: Key('workshop_prop_${part.id}'),
+                icon: Icons.toys_rounded,
+                title: part.name,
+                subtitle: '${part.bladeCount} pás · '
+                    '${_signedPercent(part.thrustMultiplier - 1)} empuxo · '
+                    '${_signedPercent(part.stabilityMultiplier - 1)} estab.',
+                equipped: propeller.id == part.id,
+                owned: _state.isPartOwned(part.id) || _state.allDronesUnlocked,
+                price: part.priceCoins,
+                onTap: () => unawaited(
+                  _usePart(
+                    partId: part.id,
+                    price: part.priceCoins,
+                    apply: () => _tuning.copyWith(
+                      propellerPartId: part.id,
+                      propellerColorHex: part.defaultColorHex,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          _sectionLabel('CÂMERA / LENTE'),
+          for (final part in WorkshopPartsCatalog.cameras)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: _buildPartCard(
+                key: Key('workshop_camera_${part.id}'),
+                icon: Icons.videocam_rounded,
+                title: part.name,
+                subtitle: 'FOV +${part.fovBonusDeg.round()}° · '
+                    'ruído -${(part.noiseReduction * 100).round()}%',
+                equipped: camera.id == part.id,
+                owned: _state.isPartOwned(part.id) || _state.allDronesUnlocked,
+                price: part.priceCoins,
+                onTap: () => unawaited(
+                  _usePart(
+                    partId: part.id,
+                    price: part.priceCoins,
+                    apply: () => _tuning.copyWith(cameraPartId: part.id),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
 
-  Widget _buildModelTab(WorkshopState state) {
-    final model = _focusedModel;
-    final ledColor = _parseHex(model.defaultLedHex);
-    final armColor = _parseHex(model.defaultArmHex, fallback: Colors.blueGrey);
-    final isEquipped = state.selectedDroneModelId == model.id;
-    final isUnlocked = state.isUnlocked(model);
-    final canBuy = state.canPurchase(model);
+  Widget _buildPartCard({
+    required Key key,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required bool equipped,
+    required bool owned,
+    required int price,
+    required VoidCallback onTap,
+  }) {
+    final status = equipped
+        ? 'EQUIPADO'
+        : owned
+            ? 'POSSUÍDO'
+            : 'COMPRAR ${price} 🪙';
+    final statusColor = equipped
+        ? Colors.cyanAccent
+        : owned
+            ? Colors.greenAccent
+            : Colors.amberAccent;
 
-    final String statusExplain;
-    if (model.priceCoins == 0 || model.unlockedByDefault) {
-      statusExplain = 'Modelo inicial gratuito disponível para todos os pilotos.';
-    } else if (state.allDronesUnlocked) {
-      statusExplain =
-          'Acesso livre (Preview) ativo · Preço no Modo Loja: ${model.priceCoins} 🪙';
-    } else if (state.isOwned(model.id)) {
-      statusExplain = 'Adquirido na Oficina · Pronto para equipar e voar.';
-    } else {
-      statusExplain =
-          'Modo Loja ativo · Preço: ${model.priceCoins} 🪙 (Saldo: ${state.coins} 🪙)';
-    }
+    return Material(
+      color: equipped
+          ? Colors.cyanAccent.withOpacity(0.10)
+          : Colors.white.withOpacity(0.03),
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        key: key,
+        borderRadius: BorderRadius.circular(8),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: equipped
+                  ? Colors.cyanAccent.withOpacity(0.55)
+                  : Colors.white.withOpacity(0.08),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                icon,
+                size: 15,
+                color: equipped ? Colors.cyanAccent : Colors.white54,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white.withOpacity(0.55),
+                        fontSize: 8,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                status,
+                style: TextStyle(
+                  color: statusColor,
+                  fontSize: 8.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
-    final String actionLabel;
-    final Color actionBg;
-    final Color actionFg;
-    final VoidCallback? onAction;
-
-    if (isEquipped) {
-      actionLabel = 'EQUIPADO';
-      actionBg = Colors.cyanAccent.withOpacity(0.22);
-      actionFg = Colors.cyanAccent;
-      onAction = null;
-    } else if (isUnlocked) {
-      actionLabel = 'EQUIPAR DRONE';
-      actionBg = Colors.cyanAccent;
-      actionFg = const Color(0xFF04131E);
-      onAction = _handlePrimaryAction;
-    } else if (canBuy) {
-      actionLabel = 'COMPRAR · ${model.priceCoins} 🪙';
-      actionBg = Colors.amberAccent;
-      actionFg = const Color(0xFF1F1400);
-      onAction = _handlePrimaryAction;
-    } else {
-      final missing = model.priceCoins - state.coins;
-      actionLabel = 'FALTAM $missing 🪙';
-      actionBg = Colors.white.withOpacity(0.10);
-      actionFg = Colors.white54;
-      onAction = null;
-    }
-
+  Widget _buildRadioTab() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
           child: SingleChildScrollView(
+            padding: const EdgeInsets.only(bottom: 4),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      width: 66,
-                      height: 66,
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        gradient: RadialGradient(
-                          colors: [
-                            ledColor.withOpacity(0.26),
-                            Colors.black.withOpacity(0.40),
-                          ],
-                        ),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: ledColor.withOpacity(0.55),
-                        ),
-                      ),
-                      child: CustomPaint(
-                        painter: _DroneSilhouettePainter(
-                          frameType: model.frameType,
-                          ledColor: ledColor,
-                          armColor: armColor,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  model.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                              ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: ledColor.withOpacity(0.18),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  model.category,
-                                  style: TextStyle(
-                                    color: ledColor,
-                                    fontSize: 9.5,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            _chassisLabel(model.frameType),
-                            style: TextStyle(
-                              color: Colors.cyanAccent.withOpacity(0.88),
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            model.description,
-                            style: TextStyle(
-                              color: Colors.white.withOpacity(0.72),
-                              fontSize: 10.5,
-                              height: 1.25,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                _buildStatBar('Velocidade', model.speedRating, Colors.cyanAccent),
-                const SizedBox(height: 5),
-                _buildStatBar('Agilidade', model.agilityRating, Colors.purpleAccent),
-                const SizedBox(height: 5),
-                _buildStatBar('Bateria', model.batteryRating, Colors.greenAccent),
-                const SizedBox(height: 5),
-                _buildStatBar('Estabilidade', model.stabilityRating, Colors.amberAccent),
-                const SizedBox(height: 8),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 6,
+                _sectionLabel('RÁDIOS DISPONÍVEIS'),
+                for (final radio in RadioCatalog.radios)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: _buildRadioCard(radio),
                   ),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.28),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: Colors.white.withOpacity(0.08),
-                    ),
-                  ),
-                  child: Text(
-                    statusExplain,
-                    style: TextStyle(
-                      color: Colors.white.withOpacity(0.75),
-                      fontSize: 10,
-                    ),
-                  ),
-                ),
+                const SizedBox(height: 4),
+                _buildRadioUpgradeCard(),
+                _sectionLabel('FUNÇÕES DESBLOQUEADAS'),
+                _buildCapabilityChips(),
               ],
             ),
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 4),
         SizedBox(
-          height: 36,
-          child: ElevatedButton(
-            key: const Key('workshop_action_button'),
-            onPressed: onAction,
-            style: ElevatedButton.styleFrom(
-              backgroundColor: actionBg,
-              disabledBackgroundColor: actionBg,
-              foregroundColor: actionFg,
-              disabledForegroundColor: actionFg,
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(9),
-                side: BorderSide(
-                  color: isEquipped
-                      ? Colors.cyanAccent.withOpacity(0.6)
-                      : Colors.transparent,
-                ),
-              ),
-            ),
-            child: Text(
-              actionLabel,
-              style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 0.6,
-              ),
-            ),
-          ),
+          height: 32,
+          child: _buildRadioActionButton(),
         ),
       ],
     );
   }
 
-  Widget _buildStatBar(String label, double value, Color color) {
-    final clamped = value.clamp(0.0, 1.0);
-    return Row(
-      children: [
-        SizedBox(
-          width: 72,
-          child: Text(
-            label,
+  Widget _buildRadioCard(RadioModel radio) {
+    final selected = _radioState.selectedRadioId == radio.id;
+    final focused = _focusedRadio.id == radio.id;
+    final owned = _radioState.isOwned(radio.id);
+    final level = _radioState.upgradeLevelFor(radio.id);
+    final range = radio.rangeForLevel(level);
+    final accent = _colorFromInt(radio.accentColorHex);
+    final status = selected
+        ? 'EQUIPADO'
+        : (owned ? 'EQUIPAR' : 'COMPRAR ${radio.priceCoins} 🪙');
+    final statusColor = selected
+        ? Colors.cyanAccent
+        : owned
+            ? Colors.greenAccent
+            : Colors.amberAccent;
+
+    return Material(
+      color:
+          focused ? accent.withOpacity(0.12) : Colors.white.withOpacity(0.03),
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        key: Key('workshop_radio_card_${radio.id}'),
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => setState(() => _focusedRadioId = radio.id),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: focused
+                  ? accent.withOpacity(0.75)
+                  : Colors.white.withOpacity(0.08),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Icons.settings_input_antenna_rounded,
+                size: 15,
+                color: accent,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      radio.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      'Nv $level/${radio.maxUpgradeLevel} · ${range.round()}m',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white.withOpacity(0.55),
+                        fontSize: 8,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                status,
+                style: TextStyle(
+                  color: statusColor,
+                  fontSize: 8.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRadioUpgradeCard() {
+    final radio = _focusedRadio;
+    final level = _radioState.upgradeLevelFor(radio.id);
+    final maxLevel = radio.maxUpgradeLevel;
+    final currentRange = radio.rangeForLevel(level);
+    final nextRange = level < maxLevel ? radio.rangeForLevel(level + 1) : null;
+    final cost = _radioState.nextUpgradeCostFor(radio.id);
+    final owned = _radioState.isOwned(radio.id);
+    final canUpgrade =
+        owned && nextRange != null && cost != null && _state.coins >= cost;
+    final missing = cost == null ? 0 : math.max(0, cost - _state.coins);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.25),
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: Colors.white.withOpacity(0.10)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'ANTENA / ALCANCE · ${radio.name}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              Text(
+                'Nv $level/$maxLevel',
+                style: const TextStyle(
+                  color: Colors.cyanAccent,
+                  fontSize: 9,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: LinearProgressIndicator(
+              value: maxLevel <= 0 ? 0.0 : level / maxLevel,
+              minHeight: 4,
+              backgroundColor: Colors.white.withOpacity(0.10),
+              valueColor: const AlwaysStoppedAnimation<Color>(
+                Colors.cyanAccent,
+              ),
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            nextRange == null
+                ? 'Teto de alcance atingido — evolua para o próximo rádio!'
+                : 'Alcance atual ${currentRange.round()}m → próximo '
+                    '${nextRange.round()}m',
+            maxLines: 2,
             style: TextStyle(
-              color: Colors.white.withOpacity(0.75),
-              fontSize: 10.5,
+              color: nextRange == null
+                  ? Colors.amberAccent
+                  : Colors.white.withOpacity(0.70),
+              fontSize: 8.5,
               fontWeight: FontWeight.w600,
             ),
           ),
+          if (nextRange != null) ...[
+            const SizedBox(height: 4),
+            SizedBox(
+              height: 28,
+              child: ElevatedButton(
+                key: const Key('workshop_radio_upgrade_btn'),
+                onPressed:
+                    canUpgrade ? () => unawaited(_upgradeFocusedRadio()) : null,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.cyanAccent,
+                  disabledBackgroundColor: Colors.white.withOpacity(0.10),
+                  foregroundColor: const Color(0xFF04131E),
+                  disabledForegroundColor: Colors.white54,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(7),
+                  ),
+                ),
+                child: Text(
+                  !owned
+                      ? 'RÁDIO NÃO POSSUÍDO'
+                      : canUpgrade
+                          ? 'MELHORAR ANTENA · $cost 🪙'
+                          : 'FALTAM $missing 🪙',
+                  style: const TextStyle(
+                    fontSize: 9,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.3,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCapabilityChips() {
+    final radio = _focusedRadio;
+    final capabilities = <(RadioCapability, String)>[
+      (RadioCapability.cameraControl, 'Câmera'),
+      (RadioCapability.returnToHome, 'RTH'),
+      (RadioCapability.flip360, 'Flip 360°'),
+      (RadioCapability.barrelRoll, 'Barrel Roll'),
+      (RadioCapability.powerFlip, 'Power-Flip'),
+      (RadioCapability.dualRates, 'Turbo'),
+      (RadioCapability.autoHover, 'Auto-Hover'),
+    ];
+    final unlocked = [
+      for (final entry in capabilities)
+        if (radio.capabilities.contains(entry.$1)) entry.$2,
+    ];
+    if (unlocked.isEmpty) {
+      return Text(
+        'Rádio básico sem funções extras desbloqueadas.',
+        style: TextStyle(
+          color: Colors.white.withOpacity(0.55),
+          fontSize: 8.5,
         ),
-        Expanded(
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: LinearProgressIndicator(
-              value: clamped,
-              minHeight: 6,
-              backgroundColor: Colors.white.withOpacity(0.10),
-              valueColor: AlwaysStoppedAnimation<Color>(color),
+      );
+    }
+    return Wrap(
+      spacing: 4,
+      runSpacing: 4,
+      children: [
+        for (final label in unlocked)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: Colors.cyanAccent.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: Colors.cyanAccent.withOpacity(0.45)),
+            ),
+            child: Text(
+              label,
+              style: const TextStyle(
+                color: Colors.cyanAccent,
+                fontSize: 8,
+                fontWeight: FontWeight.w800,
+              ),
             ),
           ),
-        ),
-        const SizedBox(width: 6),
-        SizedBox(
-          width: 28,
-          child: Text(
-            '${(clamped * 100).round()}',
-            textAlign: TextAlign.right,
-            style: TextStyle(
-              color: color,
-              fontSize: 10.5,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-        ),
       ],
+    );
+  }
+
+  Widget _buildRadioActionButton() {
+    final radio = _focusedRadio;
+    final selected = _radioState.selectedRadioId == radio.id;
+    final owned = _radioState.isOwned(radio.id);
+    final canBuy = _state.coins >= radio.priceCoins;
+
+    late final String label;
+    late final Color background;
+    late final Color foreground;
+    final VoidCallback? onPressed;
+
+    if (selected) {
+      label = 'RÁDIO EQUIPADO';
+      background = Colors.cyanAccent.withOpacity(0.22);
+      foreground = Colors.cyanAccent;
+      onPressed = null;
+    } else if (owned) {
+      label = 'EQUIPAR RÁDIO';
+      background = Colors.cyanAccent;
+      foreground = const Color(0xFF04131E);
+      onPressed = () => unawaited(_handleRadioAction());
+    } else if (canBuy) {
+      label = 'COMPRAR · ${radio.priceCoins} 🪙';
+      background = Colors.amberAccent;
+      foreground = const Color(0xFF1F1400);
+      onPressed = () => unawaited(_handleRadioAction());
+    } else {
+      label = 'FALTAM ${radio.priceCoins - _state.coins} 🪙';
+      background = Colors.white.withOpacity(0.10);
+      foreground = Colors.white54;
+      onPressed = null;
+    }
+
+    return ElevatedButton(
+      key: const Key('workshop_radio_action_btn'),
+      onPressed: onPressed,
+      style: ElevatedButton.styleFrom(
+        backgroundColor: background,
+        disabledBackgroundColor: background,
+        foregroundColor: foreground,
+        disabledForegroundColor: foreground,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: BorderSide(
+            color: selected
+                ? Colors.cyanAccent.withOpacity(0.6)
+                : Colors.transparent,
+          ),
+        ),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 0.4,
+        ),
+      ),
     );
   }
 
   Widget _buildTuningTab() {
     return SingleChildScrollView(
+      padding: const EdgeInsets.only(bottom: 6),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          Wrap(
+            spacing: 4,
+            runSpacing: 4,
             children: [
-              const Expanded(
-                child: Text(
-                  'COR DOS LEDS & RASTROS',
-                  style: TextStyle(
-                    color: Colors.white70,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.6,
-                  ),
-                ),
+              _buildBadge(
+                label: 'Salvo neste drone',
+                icon: Icons.save_rounded,
+                color: Colors.cyanAccent,
               ),
-              TextButton(
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 0),
-                  minimumSize: const Size(0, 22),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                onPressed: () => _updateTuning(const DroneTuning()),
-                child: const Text(
-                  'Padrão',
-                  style: TextStyle(color: Colors.cyanAccent, fontSize: 10),
-                ),
+              _buildBadge(
+                label: 'Rádio: Global',
+                icon: Icons.settings_input_antenna_rounded,
+                color: Colors.amberAccent,
               ),
             ],
           ),
-          const SizedBox(height: 5),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              for (final hex in DroneTuning.ledPalette)
-                _buildColorSwatch(
-                  hex: hex,
-                  selected: _tuning.ledColorHex == hex,
-                  onTap: () => _updateTuning(_tuning.copyWith(ledColorHex: hex)),
-                ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          const Text(
-            'COR DOS BRAÇOS',
-            style: TextStyle(
-              color: Colors.white70,
-              fontSize: 10,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.6,
-            ),
-          ),
-          const SizedBox(height: 5),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              for (final hex in DroneTuning.armPalette)
-                _buildColorSwatch(
-                  hex: hex,
-                  selected: _tuning.armColorHex == hex,
-                  onTap: () => _updateTuning(_tuning.copyWith(armColorHex: hex)),
-                ),
-            ],
-          ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 4),
           _buildTuningSlider(
             label: 'FOV 3D',
             valueText: '${_tuning.cameraFovDeg.round()}°',
@@ -894,22 +1730,88 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
             onChanged: (v) =>
                 _updateTuning(_tuning.copyWith(batteryCapacityMultiplier: v)),
           ),
+          const SizedBox(height: 2),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              key: const Key('workshop_tuning_reset_btn'),
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 0),
+                minimumSize: const Size(0, 24),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed: () => _updateTuning(const DroneTuning()),
+              icon: const Icon(
+                Icons.restore_rounded,
+                size: 14,
+                color: Colors.cyanAccent,
+              ),
+              label: const Text(
+                'Restaurar padrão visual',
+                style: TextStyle(color: Colors.cyanAccent, fontSize: 9),
+              ),
+            ),
+          ),
         ],
       ),
     );
   }
 
+  Widget _buildBadge({
+    required String label,
+    required IconData icon,
+    required Color color,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.12),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: color.withOpacity(0.45)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 11, color: color),
+          const SizedBox(width: 3),
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontSize: 8.5,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sectionLabel(String label) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 3),
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: Colors.white70,
+          fontSize: 8.5,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.6,
+        ),
+      ),
+    );
+  }
+
   Widget _buildColorSwatch({
-    required String hex,
+    required Color color,
     required bool selected,
     required VoidCallback onTap,
   }) {
-    final color = _parseHex(hex);
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        width: 24,
-        height: 24,
+        width: 22,
+        height: 22,
         decoration: BoxDecoration(
           color: color,
           shape: BoxShape.circle,
@@ -918,10 +1820,115 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
             width: selected ? 2.4 : 1.0,
           ),
           boxShadow: selected
-              ? [BoxShadow(color: color.withOpacity(0.7), blurRadius: 8)]
+              ? [BoxShadow(color: color.withOpacity(0.7), blurRadius: 7)]
               : null,
         ),
       ),
+    );
+  }
+
+  double _effectiveSpeed(DroneModel model) {
+    final motor = WorkshopPartsCatalog.motorById(_tuning.motorPartId) ??
+        WorkshopPartsCatalog.defaultMotors.first;
+    final propeller =
+        WorkshopPartsCatalog.propellerById(_tuning.propellerPartId) ??
+            WorkshopPartsCatalog.defaultPropellers.first;
+    return (model.speedRating *
+            model.thrustMultiplier *
+            motor.thrustMultiplier *
+            propeller.thrustMultiplier /
+            math.max(0.70, _tuning.weightMultiplier))
+        .clamp(0.0, 1.0)
+        .toDouble();
+  }
+
+  double _effectiveAgility(DroneModel model) {
+    final motor = WorkshopPartsCatalog.motorById(_tuning.motorPartId) ??
+        WorkshopPartsCatalog.defaultMotors.first;
+    final propeller =
+        WorkshopPartsCatalog.propellerById(_tuning.propellerPartId) ??
+            WorkshopPartsCatalog.defaultPropellers.first;
+    return (model.agilityRating *
+            (0.85 + (motor.thrustMultiplier - 1.0) * 0.5) *
+            propeller.stabilityMultiplier /
+            math.max(0.75, _tuning.weightMultiplier))
+        .clamp(0.0, 1.0)
+        .toDouble();
+  }
+
+  double _effectiveBattery(DroneModel model) {
+    final motor = WorkshopPartsCatalog.motorById(_tuning.motorPartId) ??
+        WorkshopPartsCatalog.defaultMotors.first;
+    final propeller =
+        WorkshopPartsCatalog.propellerById(_tuning.propellerPartId) ??
+            WorkshopPartsCatalog.defaultPropellers.first;
+    return (model.batteryRating *
+            model.batteryMultiplier *
+            _tuning.batteryCapacityMultiplier *
+            propeller.efficiencyMultiplier /
+            math.max(0.60, motor.batteryDrainMultiplier))
+        .clamp(0.0, 1.0)
+        .toDouble();
+  }
+
+  double _effectiveStability(DroneModel model) {
+    final motor = WorkshopPartsCatalog.motorById(_tuning.motorPartId) ??
+        WorkshopPartsCatalog.defaultMotors.first;
+    final propeller =
+        WorkshopPartsCatalog.propellerById(_tuning.propellerPartId) ??
+            WorkshopPartsCatalog.defaultPropellers.first;
+    return (model.stabilityRating *
+            propeller.stabilityMultiplier /
+            math.max(0.70, motor.massMultiplier * _tuning.weightMultiplier))
+        .clamp(0.0, 1.0)
+        .toDouble();
+  }
+
+  String _signedPercent(double value) {
+    final percent = (value * 100).round();
+    return '${percent >= 0 ? '+' : ''}$percent%';
+  }
+
+  Widget _buildStatBar(String label, double value, Color color) {
+    final clamped = value.clamp(0.0, 1.0);
+    return Row(
+      children: [
+        SizedBox(
+          width: 62,
+          child: Text(
+            label,
+            style: TextStyle(
+              color: Colors.white.withOpacity(0.72),
+              fontSize: 9,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        Expanded(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: LinearProgressIndicator(
+              value: clamped,
+              minHeight: 4,
+              backgroundColor: Colors.white.withOpacity(0.10),
+              valueColor: AlwaysStoppedAnimation<Color>(color),
+            ),
+          ),
+        ),
+        const SizedBox(width: 4),
+        SizedBox(
+          width: 24,
+          child: Text(
+            '${(clamped * 100).round()}',
+            textAlign: TextAlign.right,
+            style: TextStyle(
+              color: color,
+              fontSize: 9,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -943,7 +1950,7 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
               label,
               style: const TextStyle(
                 color: Colors.white70,
-                fontSize: 10.5,
+                fontSize: 9.5,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -952,7 +1959,7 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
               valueText,
               style: const TextStyle(
                 color: Colors.cyanAccent,
-                fontSize: 10.5,
+                fontSize: 9.5,
                 fontWeight: FontWeight.w800,
               ),
             ),
@@ -1061,8 +2068,10 @@ class _DroneSilhouettePainter extends CustomPainter {
       canvas.drawCircle(center, radius * 0.34, bodyPaint);
       canvas.drawCircle(center, radius * 0.16, ledPaint);
     } else {
-      final bodyW = frameType == DroneFrameType.cinema ? radius * 0.50 : radius * 0.34;
-      final bodyH = frameType == DroneFrameType.freestyle ? radius * 0.76 : radius * 0.56;
+      final bodyW =
+          frameType == DroneFrameType.cinema ? radius * 0.50 : radius * 0.34;
+      final bodyH =
+          frameType == DroneFrameType.freestyle ? radius * 0.76 : radius * 0.56;
       canvas.drawRRect(
         RRect.fromRectAndRadius(
           Rect.fromCenter(center: center, width: bodyW, height: bodyH),

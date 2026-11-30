@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:drone_simulator/models/workshop_parts.dart';
 import 'package:drone_simulator/services/feedback_service.dart';
 import 'package:drone_simulator/simulation/race_manager.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
@@ -54,8 +55,7 @@ class _World3dViewState extends State<World3dView> {
   String? _lastMissionId;
   int _lastMissionIndex = -1;
   bool _missionPushed = false;
-  DroneTuning? _lastDroneTuning;
-  String? _lastDroneFrameType;
+  String? _lastDroneAppearanceKey;
   TimeOfDayPreset? _lastLightingPreset;
   WeatherProfile? _lastWeatherProfile;
   AudioMixerSettings? _lastAudioMixer;
@@ -86,8 +86,7 @@ class _World3dViewState extends State<World3dView> {
     _lastMissionId = null;
     _lastMissionIndex = -1;
     _missionPushed = false;
-    _lastDroneTuning = null;
-    _lastDroneFrameType = null;
+    _lastDroneAppearanceKey = null;
     _lastLightingPreset = null;
     _lastWeatherProfile = null;
     _lastAudioMixer = null;
@@ -223,8 +222,7 @@ class _World3dViewState extends State<World3dView> {
     if (_lastAudioMixer == mixer) return;
     _lastAudioMixer = mixer;
 
-    final payload =
-        '{"motors":${mixer.motorsVolume.toStringAsFixed(2)},'
+    final payload = '{"motors":${mixer.motorsVolume.toStringAsFixed(2)},'
         '"effects":${mixer.effectsVolume.toStringAsFixed(2)},'
         '"ambient":${mixer.ambientVolume.toStringAsFixed(2)}}';
     _webViewController!
@@ -241,8 +239,7 @@ class _World3dViewState extends State<World3dView> {
     if (_lastVisualEffects == fx) return;
     _lastVisualEffects = fx;
 
-    final payload =
-        '{"trailsEnabled":${fx.trailsEnabled},'
+    final payload = '{"trailsEnabled":${fx.trailsEnabled},'
         '"windParticlesEnabled":${fx.windParticlesEnabled}}';
     _webViewController!
         .runJavaScript("window.setVisualEffects('$payload');")
@@ -322,19 +319,61 @@ class _World3dViewState extends State<World3dView> {
     }
   }
 
-  /// Envia aparência da garagem (LEDs, braços, FOV base e chassi/frameType) quando mudar.
+  /// Envia a aparência completa da garagem (chassi, cores, peças e adesivos).
   void _pushDroneAppearance() {
     if (_webViewController == null) return;
     final tuning = widget.controller.droneTuning;
-    final frameType = widget.controller.selectedDroneModel.frameType.name;
-    if (_lastDroneTuning == tuning && _lastDroneFrameType == frameType) return;
-    _lastDroneTuning = tuning;
-    _lastDroneFrameType = frameType;
+    final model = widget.controller.selectedDroneModel;
+    final frameType = model.frameType.name;
+    final decal = WorkshopPartsCatalog.decalById(tuning.decalId) ??
+        WorkshopPartsCatalog.defaultDecals.first;
+    final motor = WorkshopPartsCatalog.motorById(tuning.motorPartId) ??
+        WorkshopPartsCatalog.defaultMotors.first;
+    final propeller =
+        WorkshopPartsCatalog.propellerById(tuning.propellerPartId) ??
+            WorkshopPartsCatalog.defaultPropellers.first;
+    final camera = WorkshopPartsCatalog.cameraById(tuning.cameraPartId) ??
+        WorkshopPartsCatalog.defaultCameras.first;
 
-    final payload =
-        '{"ledColor":"${tuning.ledColorHex}","armColor":"${tuning.armColorHex}",'
-        '"baseFov":${tuning.cameraFovDeg.toStringAsFixed(1)},'
-        '"frameType":"$frameType"}';
+    final appearanceKey = [
+      tuning.ledColorHex,
+      tuning.armColorHex,
+      tuning.cameraFovDeg.toStringAsFixed(2),
+      frameType,
+      tuning.decalId,
+      decal.pattern.name,
+      tuning.decalAccentHex,
+      tuning.motorPartId,
+      tuning.motorColorHex,
+      motor.bellScale,
+      tuning.propellerPartId,
+      tuning.propellerColorHex,
+      propeller.bladeCount,
+      propeller.ducted,
+      tuning.cameraPartId,
+      camera.lensType.name,
+    ].join('|');
+    if (_lastDroneAppearanceKey == appearanceKey) return;
+    _lastDroneAppearanceKey = appearanceKey;
+
+    final payload = jsonEncode({
+      'ledColor': tuning.ledColorHex,
+      'armColor': tuning.armColorHex,
+      'baseFov': tuning.cameraFovDeg,
+      'frameType': frameType,
+      'decalId': tuning.decalId,
+      'decalPattern': decal.pattern.name,
+      'decalAccentHex': tuning.decalAccentHex,
+      'motorPartId': tuning.motorPartId,
+      'motorColorHex': tuning.motorColorHex,
+      'bellScale': motor.bellScale,
+      'propellerPartId': tuning.propellerPartId,
+      'propellerColorHex': tuning.propellerColorHex,
+      'bladeCount': propeller.bladeCount,
+      'ducted': propeller.ducted,
+      'cameraPartId': tuning.cameraPartId,
+      'cameraLensType': camera.lensType.name,
+    }).replaceAll("'", "\\'");
     _webViewController!
         .runJavaScript("window.setDroneAppearance('$payload');")
         .catchError((Object error) {
@@ -359,7 +398,8 @@ class _World3dViewState extends State<World3dView> {
         _lastRaceStatus = null;
         _lastRaceCountdownCeil = -1;
         _webViewController!
-            .runJavaScript("window.updateRaceState('{\"mode\":\"freeFlight\"}');")
+            .runJavaScript(
+                "window.updateRaceState('{\"mode\":\"freeFlight\"}');")
             .catchError((Object error) {
           debugPrint('Erro ao limpar circuito no WebView: $error');
         });
