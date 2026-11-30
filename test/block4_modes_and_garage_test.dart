@@ -539,6 +539,7 @@ void main() {
 
       // FPV Racer tem recorde 00:38.4; ao alternar para Mini 249g muda para Sem recorde.
       expect(find.textContaining('00:38.4'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('profile_mini249g')));
       await tester.tap(find.byKey(const Key('profile_mini249g')));
       await tester.pump();
       expect(find.textContaining('00:38.4'), findsNothing);

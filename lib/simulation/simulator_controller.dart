@@ -32,17 +32,34 @@ export 'package:drone_simulator/simulation/freestyle_manager.dart'
 export 'package:drone_simulator/simulation/mission_manager.dart'
     show
         AerialMission,
+        CheckpointAction,
         MissionCheckpoint,
         MissionKind,
         MissionManager,
         MissionStatus;
+export 'package:drone_simulator/simulation/mission_radio_evaluator.dart'
+    show MissionRadioAssessment, MissionRadioEvaluator;
 export 'package:drone_simulator/simulation/quadrotor_physics_6dof.dart'
-    show AcroRatePreset, AcroSettings, FlightControlMode, Quat, Vec3, PhysicsSnapshot, PilotStickInput;
+    show
+        AcroRatePreset,
+        AcroSettings,
+        FlightControlMode,
+        Quat,
+        Vec3,
+        PhysicsSnapshot,
+        PilotStickInput;
 export 'package:drone_simulator/simulation/training_manager.dart'
     show TrainingManager;
 
 /// Modo de jogo do simulador.
-enum SimulatorMode { freeFlight, gateRace, timeAttack, freestyle, missions, training }
+enum SimulatorMode {
+  freeFlight,
+  gateRace,
+  timeAttack,
+  freestyle,
+  missions,
+  training
+}
 
 /// Manobras automáticas disparadas pelo rádio equipado.
 enum AutoManeuverType { flipForward, barrelRollRight, powerFlip }
@@ -154,6 +171,8 @@ class SimulatorController extends ChangeNotifier {
   final TrainingManager trainingManager = TrainingManager();
   final BlackboxRecorder blackboxRecorder = BlackboxRecorder();
   String? _selectedMissionId;
+  String? _lastMissionBlockReason;
+  double _appliedPayloadMassKg = 0.0;
   CourseDifficulty _courseDifficulty = CourseDifficulty.medium;
   CourseDirection _courseDirection = CourseDirection.standard;
   DroneTuning _droneTuning = const DroneTuning();
@@ -301,6 +320,8 @@ class SimulatorController extends ChangeNotifier {
         model: _selectedDroneModel,
       ),
     );
+    _appliedPayloadMassKg = _missionManager?.activeCargoMassKg ?? 0.0;
+    sixDof.updatePayloadMassKg(_appliedPayloadMassKg);
     // Mantém a rejeição de vento do GPS equipado coerente após trocar peças.
     _applyMapWind(activeMap);
   }
@@ -378,6 +399,28 @@ class SimulatorController extends ChangeNotifier {
   bool get isMissionMode => _simulatorMode == SimulatorMode.missions;
   bool get isMissionAutopilotActive =>
       isMissionMode && (_missionManager?.autopilotEnabled ?? false);
+  String? get lastMissionBlockReason => _lastMissionBlockReason;
+
+  /// Avalia a cobertura de rádio de uma missão no mapa ativo.
+  MissionRadioAssessment evaluateMissionRadio(AerialMission mission) {
+    return MissionRadioEvaluator.evaluate(
+      mission: mission,
+      radio: activeRadioModel,
+      radioLevel: activeRadioUpgradeLevel,
+      obstacles: WorldGenerator.generateFor(activeMap),
+    );
+  }
+
+  /// Avaliações de todas as missões disponíveis no mapa ativo.
+  List<MissionRadioAssessment> get missionAssessmentsForActiveMap =>
+      availableMissionsForActiveMap.map(evaluateMissionRadio).toList();
+
+  /// Avaliação da missão atualmente carregada (se houver).
+  MissionRadioAssessment? get activeMissionAssessment {
+    final mission = activeMission;
+    if (mission == null) return null;
+    return evaluateMissionRadio(mission);
+  }
   CourseDifficulty get courseDifficulty => _courseDifficulty;
   CourseDirection get courseDirection => _courseDirection;
   DroneTuning get droneTuning => _droneTuning;
@@ -548,8 +591,9 @@ class SimulatorController extends ChangeNotifier {
           : (_raceManager?.score ?? 0.0));
   int get raceGateIndex => _raceManager?.currentGateIndex ?? 0;
   int get raceTotalGates => _raceManager?.totalGates ?? 0;
-  int get raceCombo =>
-      isFreestyle ? (_freestyleManager?.combo ?? 1) : (_raceManager?.combo ?? 1);
+  int get raceCombo => isFreestyle
+      ? (_freestyleManager?.combo ?? 1)
+      : (_raceManager?.combo ?? 1);
   double? get raceBestTime =>
       _raceManager?.bestTime ??
       records.recordFor(activeMap.id).bestTimeForProfile(
@@ -565,7 +609,8 @@ class SimulatorController extends ChangeNotifier {
   bool get isReplaying => _isReplaying;
   bool get isReplayPaused => _isReplayPaused;
   double get replayTimeSeconds => _replayTimeSeconds;
-  double get replayDurationSeconds => _replayTrajectory?.duration ??
+  double get replayDurationSeconds =>
+      _replayTrajectory?.duration ??
       (_lastReplayFrames.length >= 2
           ? _lastReplayFrames.last.t
           : (_recordedGhostFrames.length >= 2
@@ -621,7 +666,9 @@ class SimulatorController extends ChangeNotifier {
       return null;
     }
     final best = raceBestTime;
-    if (best == null || _raceManager!.status != RaceStatus.finished) return null;
+    if (best == null || _raceManager!.status != RaceStatus.finished) {
+      return null;
+    }
     return _raceManager!.elapsedSeconds - best;
   }
 
@@ -735,8 +782,7 @@ class SimulatorController extends ChangeNotifier {
         mode == SimulatorMode.freestyle &&
         !_hasExplicitAcroOverride &&
         !records.hasSavedAcroSettings) {
-      sixDof.acroSettings =
-          AcroSettings.forPreset(AcroRatePreset.freestyle);
+      sixDof.acroSettings = AcroSettings.forPreset(AcroRatePreset.freestyle);
     }
     _applyMapWind(map);
     setSimulatorMode(mode);
@@ -774,7 +820,8 @@ class SimulatorController extends ChangeNotifier {
       case SimulatorMode.gateRace:
         _freestyleManager = null;
         _missionManager = null;
-        _raceManager = _createRaceManager(activeMap, timeAttack: false)..start();
+        _raceManager = _createRaceManager(activeMap, timeAttack: false)
+          ..start();
         _syncSavedBestTimeToRaceManager();
         break;
       case SimulatorMode.timeAttack:
@@ -907,15 +954,96 @@ class SimulatorController extends ChangeNotifier {
     notifyListeners();
   }
 
+  static const Set<String> _legacyMissionIds = {
+    'circuit_4gates',
+    'perimeter_scan',
+    'runway_run',
+    'fpv_slalom',
+    'industrial_slalom',
+    'porto_long_range',
+    'alpine_panorama',
+    'tower_inspection',
+    'roof_precision_landing',
+    'nfz_safe_patrol',
+  };
+
+  bool _shouldEnforceRadioGate(AerialMission mission) =>
+      !_legacyMissionIds.contains(mission.id);
+
+  MissionRadioAssessment _evaluateMissionForMap(
+    AerialMission mission,
+    FlightMap map,
+  ) {
+    return MissionRadioEvaluator.evaluate(
+      mission: mission,
+      radio: activeRadioModel,
+      radioLevel: activeRadioUpgradeLevel,
+      obstacles: WorldGenerator.generateFor(map),
+    );
+  }
+
+  AerialMission? _firstEligibleMissionFor(FlightMap map) {
+    AerialMission? firstLegacy;
+    for (final mission in AerialMission.forMap(map)) {
+      if (_evaluateMissionForMap(mission, map).isEligible) return mission;
+      if (!_shouldEnforceRadioGate(mission)) {
+        firstLegacy ??= mission;
+      }
+    }
+    return firstLegacy;
+  }
+
   AerialMission _resolveSelectedMissionFor(FlightMap map) {
     final missions = AerialMission.forMap(map);
+    AerialMission? selected;
     if (_selectedMissionId != null) {
       for (final m in missions) {
-        if (m.id == _selectedMissionId) return m;
+        if (m.id == _selectedMissionId) {
+          selected = m;
+          break;
+        }
       }
+    }
+    if (selected != null) {
+      final eligible = !_shouldEnforceRadioGate(selected) ||
+          _evaluateMissionForMap(selected, map).isEligible;
+      if (eligible) return selected;
+      final replacement = _firstEligibleMissionFor(map);
+      if (replacement != null) {
+        _selectedMissionId = replacement.id;
+        return replacement;
+      }
+      return selected;
     }
     _selectedMissionId = missions.first.id;
     return missions.first;
+  }
+
+  /// Reavalia a missão carregada quando o rádio muda ou recebe upgrade.
+  void _reassessSelectedMissionRadio() {
+    final mission = _missionManager?.mission;
+    if (mission == null) {
+      _lastMissionBlockReason = null;
+      return;
+    }
+    if (!_shouldEnforceRadioGate(mission)) {
+      _lastMissionBlockReason = null;
+      return;
+    }
+    final assessment = _evaluateMissionForMap(mission, activeMap);
+    if (assessment.isEligible) {
+      _lastMissionBlockReason = null;
+      return;
+    }
+    _lastMissionBlockReason = assessment.statusReason;
+    final replacement = _firstEligibleMissionFor(activeMap);
+    if (replacement == null || replacement.id == mission.id) return;
+    final wasAutopilot = _missionManager?.autopilotEnabled ?? false;
+    _selectedMissionId = replacement.id;
+    _missionManager = _createMissionManager(replacement);
+    if (_simulatorMode == SimulatorMode.missions) {
+      _missionManager!.start(autopilot: wasAutopilot);
+    }
   }
 
   void _applyMissionRecommendedWind(AerialMission mission) {
@@ -1069,6 +1197,9 @@ class SimulatorController extends ChangeNotifier {
       if (_disposed) return;
       final reward = CoinRewardCalculator.forMission(
         isFirstCompletion: isFirstCompletion,
+        kind: manager.mission.kind,
+        tier: manager.mission.tier,
+        cargoMassKg: manager.mission.cargoMassKg,
       );
       if (reward > 0) {
         await records.addCoins(reward);
@@ -1515,7 +1646,33 @@ class SimulatorController extends ChangeNotifier {
   }
 
   /// Seleciona e (se em modo Missões) inicia uma missão aérea no mapa ativo.
-  void selectMission(AerialMission mission, {bool autopilot = false}) {
+  ///
+  /// Aceita tanto um [AerialMission] quanto o id de uma missão do mapa ativo.
+  /// Retorna `false` quando a missão está fora do alcance do rádio equipado.
+  bool selectMission(Object missionOrId, {bool autopilot = false}) {
+    AerialMission? mission;
+    if (missionOrId is AerialMission) {
+      mission = missionOrId;
+    } else if (missionOrId is String) {
+      for (final candidate in AerialMission.forMap(activeMap)) {
+        if (candidate.id == missionOrId) {
+          mission = candidate;
+          break;
+        }
+      }
+    }
+    if (mission == null) return false;
+
+    if (_shouldEnforceRadioGate(mission)) {
+      final assessment = _evaluateMissionForMap(mission, activeMap);
+      if (!assessment.isEligible) {
+        _lastMissionBlockReason = assessment.statusReason;
+        notifyListeners();
+        return false;
+      }
+    }
+
+    _lastMissionBlockReason = null;
     _selectedMissionId = mission.id;
     _missionManager = _createMissionManager(mission);
     if (_simulatorMode == SimulatorMode.missions) {
@@ -1525,9 +1682,10 @@ class SimulatorController extends ChangeNotifier {
       if (autopilot) {
         armAndTakeoff();
       }
-      return;
+      return true;
     }
     notifyListeners();
+    return true;
   }
 
   /// Ativa ou desativa o piloto automático da missão atual.
@@ -1656,6 +1814,18 @@ class SimulatorController extends ChangeNotifier {
           base = const Vec3(4.2, -1.8, 0.2);
           turb = 1.5;
           break;
+        case WorldScenario.industrial:
+          base = const Vec3(2.8, -1.4, 0.0);
+          turb = 1.3;
+          break;
+        case WorldScenario.harbor:
+          base = const Vec3(5.0, -2.2, 0.1);
+          turb = 1.6;
+          break;
+        case WorldScenario.alpine:
+          base = const Vec3(1.6, 1.0, 0.0);
+          turb = 0.9;
+          break;
       }
     }
     final gpsWindRejection = activeGpsPart.windRejection.clamp(0.0, 0.6);
@@ -1667,9 +1837,7 @@ class SimulatorController extends ChangeNotifier {
     _windSpeedMps = sixDof.baseWindWorld.length;
     if (_windSpeedMps > 0.01) {
       _windDirectionDeg =
-          (atan2(sixDof.baseWindWorld.x, sixDof.baseWindWorld.y) *
-                      180.0 /
-                      pi +
+          (atan2(sixDof.baseWindWorld.x, sixDof.baseWindWorld.y) * 180.0 / pi +
                   360.0) %
               360.0;
     }
@@ -1918,7 +2086,8 @@ class SimulatorController extends ChangeNotifier {
     _manualYaw = yaw.clamp(-1.0, 1.0);
     _manualPitch = pitch.clamp(-1.0, 1.0);
     _manualRoll = roll.clamp(-1.0, 1.0);
-    physics.setManualInput(_manualThrottle, _manualYaw, _manualPitch, _manualRoll);
+    physics.setManualInput(
+        _manualThrottle, _manualYaw, _manualPitch, _manualRoll);
 
     if (isMissionAutopilotActive &&
         (_manualThrottle.abs() > 0.15 ||
@@ -2015,6 +2184,7 @@ class SimulatorController extends ChangeNotifier {
     final ok = await records.purchaseRadio(radioId);
     if (ok) {
       _resetRadioFailsafeState();
+      _reassessSelectedMissionRadio();
       _safeNotify();
     }
     return ok;
@@ -2025,6 +2195,7 @@ class SimulatorController extends ChangeNotifier {
     final ok = await records.selectRadio(radioId);
     if (ok) {
       _resetRadioFailsafeState();
+      _reassessSelectedMissionRadio();
       _safeNotify();
     }
     return ok;
@@ -2035,6 +2206,7 @@ class SimulatorController extends ChangeNotifier {
     final ok = await records.upgradeRadio(radioId);
     if (ok) {
       _resetRadioFailsafeState();
+      _reassessSelectedMissionRadio();
       _safeNotify();
     }
     return ok;
@@ -2196,8 +2368,16 @@ class SimulatorController extends ChangeNotifier {
     for (final obstacle in obstacles) {
       if (!obstacle.isWalkableRoof) continue;
       if (!obstacle.coversPoint(east, north)) continue;
-      if (currentAltitude >= obstacle.height - roofSnapMargin &&
-          obstacle.height > surface) {
+      // Obstáculos suspensos (pontes/pórticos) só servem de teto quando o
+      // drone já está acima da base e próximo do topo. Nunca puxam para cima
+      // um drone que esteja voando abaixo do vão.
+      if (obstacle.baseHeight > 0.0) {
+        if (currentAltitude < obstacle.baseHeight) continue;
+        if (currentAltitude < obstacle.height - 1.5) continue;
+      } else if (currentAltitude < obstacle.height - roofSnapMargin) {
+        continue;
+      }
+      if (obstacle.height > surface) {
         surface = obstacle.height;
       }
     }
@@ -2345,10 +2525,10 @@ class SimulatorController extends ChangeNotifier {
     }
 
     _updateThermalAndPower(dt, motorNormalizedRpm);
-    final effectivePower = _isCriticalBatteryFailsafe &&
-            _flightMode == FlightControlMode.acro
-        ? min(_effectivePowerScale, 0.72)
-        : _effectivePowerScale;
+    final effectivePower =
+        _isCriticalBatteryFailsafe && _flightMode == FlightControlMode.acro
+            ? min(_effectivePowerScale, 0.72)
+            : _effectivePowerScale;
 
     var effectiveMode =
         isMissionAutopilotActive ? FlightControlMode.stabilized : _flightMode;
@@ -2474,7 +2654,15 @@ class SimulatorController extends ChangeNotifier {
         crashed: _status == SimulatorStatus.crashed,
         inNoFlyZone: _inNoFlyZone,
         geofenceBreach: _isGeofenceBreach,
+        headingRad: _yaw * pi / 180.0,
+        verticalSpeedMs: snapshot.verticalSpeedMps,
+        isOnGround: snapshot.isGrounded,
       );
+      final desiredPayload = mission.activeCargoMassKg;
+      if ((desiredPayload - _appliedPayloadMassKg).abs() > 1e-6) {
+        _appliedPayloadMassKg = desiredPayload;
+        sixDof.updatePayloadMassKg(desiredPayload);
+      }
     }
 
     if (_simulatorMode == SimulatorMode.training) {
@@ -2614,9 +2802,8 @@ class SimulatorController extends ChangeNotifier {
     final segLenSq = sx * sx + sy * sy;
     final obstacles = WorldGenerator.generateFor(activeMap);
     for (final o in obstacles) {
-      final clearanceR = o.isCylindrical
-          ? o.radius + 3.5
-          : max(o.width, o.depth) * 0.72 + 3.5;
+      final clearanceR =
+          o.isCylindrical ? o.radius + 3.5 : max(o.width, o.depth) * 0.72 + 3.5;
       var t = 0.0;
       if (segLenSq > 1e-4) {
         t = (((o.x - _x) * sx + (o.y - _y) * sy) / segLenSq).clamp(0.0, 1.0);
@@ -2674,10 +2861,9 @@ class SimulatorController extends ChangeNotifier {
 
     final errVx = -vx;
     final errVy = -vy;
-    final pitch = ((errVx * forwardX + errVy * forwardY) * 0.12)
-        .clamp(-0.35, 0.35);
-    final roll =
-        ((errVx * rightX + errVy * rightY) * 0.12).clamp(-0.35, 0.35);
+    final pitch =
+        ((errVx * forwardX + errVy * forwardY) * 0.12).clamp(-0.35, 0.35);
+    final roll = ((errVx * rightX + errVy * rightY) * 0.12).clamp(-0.35, 0.35);
     return PilotStickInput(pitch: pitch, roll: roll);
   }
 
@@ -2730,8 +2916,7 @@ class SimulatorController extends ChangeNotifier {
         _status == SimulatorStatus.takingOff) {
       // GPS de alta confiabilidade de RTH mantém o retorno automático mesmo
       // com perda de GPS, em vez de executar apenas um pouso no local.
-      final gpsRthCapable =
-          !_isGpsLost || activeGpsPart.rthReliability >= 0.85;
+      final gpsRthCapable = !_isGpsLost || activeGpsPart.rthReliability >= 0.85;
       final canRth =
           hasRadioCapability(RadioCapability.returnToHome) && gpsRthCapable;
       if (canRth) {
@@ -2766,8 +2951,7 @@ class SimulatorController extends ChangeNotifier {
 
   void _updateAutoManeuver(double dt) {
     if (_autoManeuverCooldownS > 0.0) {
-      _autoManeuverCooldownS =
-          max(0.0, _autoManeuverCooldownS - dt);
+      _autoManeuverCooldownS = max(0.0, _autoManeuverCooldownS - dt);
     }
 
     if (_activeAutoManeuver == null) return;
@@ -2799,8 +2983,7 @@ class SimulatorController extends ChangeNotifier {
 
     switch (_status) {
       case SimulatorStatus.takingOff:
-        final throttle =
-            ((_takeoffTargetAltitude - _z) * 0.6).clamp(-0.3, 1.0);
+        final throttle = ((_takeoffTargetAltitude - _z) * 0.6).clamp(-0.3, 1.0);
         return PilotStickInput(throttle: throttle);
 
       case SimulatorStatus.rth:
@@ -2854,16 +3037,19 @@ class SimulatorController extends ChangeNotifier {
 
         return PilotStickInput(
           throttle: -1.0,
-          pitch: ((errVx * forwardX + errVy * forwardY) * 0.12)
-              .clamp(-0.4, 0.4),
-          roll: ((errVx * rightX + errVy * rightY) * 0.12)
-              .clamp(-0.4, 0.4),
+          pitch:
+              ((errVx * forwardX + errVy * forwardY) * 0.12).clamp(-0.4, 0.4),
+          roll: ((errVx * rightX + errVy * rightY) * 0.12).clamp(-0.4, 0.4),
         );
 
       case SimulatorStatus.hovering:
       case SimulatorStatus.flying:
         final cp = _missionManager?.activeCheckpoint;
         if (isMissionAutopilotActive && cp != null) {
+          final action = cp.effectiveAction;
+          final isFilming = action == CheckpointAction.filmSubject &&
+              cp.subjectX != null &&
+              cp.subjectY != null;
           final dx = cp.x - _x;
           final dy = cp.y - _y;
           final horizDist = sqrt(dx * dx + dy * dy);
@@ -2887,9 +3073,15 @@ class SimulatorController extends ChangeNotifier {
           final cruiseAlt = _safeCruiseAltitudeTo(cp.x, cp.y, baseTargetAlt);
           final needClimbFirst = _z < cruiseAlt - 2.5 && horizDist > 10.0;
           final maxHorizSpeed = needClimbFirst ? 1.5 : 9.0;
+          final holdForFilming =
+              isFilming && horizDist <= cp.captureRadius * 0.55;
 
-          final desiredVx = (dx * 1.1).clamp(-maxHorizSpeed, maxHorizSpeed);
-          final desiredVy = (dy * 1.1).clamp(-maxHorizSpeed, maxHorizSpeed);
+          final desiredVx = holdForFilming
+              ? 0.0
+              : (dx * 1.1).clamp(-maxHorizSpeed, maxHorizSpeed);
+          final desiredVy = holdForFilming
+              ? 0.0
+              : (dy * 1.1).clamp(-maxHorizSpeed, maxHorizSpeed);
           final errVx = desiredVx - vx;
           final errVy = desiredVy - vy;
 
@@ -2897,9 +3089,19 @@ class SimulatorController extends ChangeNotifier {
           final rightError = errVx * rightX + errVy * rightY;
 
           var yawCmd = 0.0;
-          if (horizDist > 4.0) {
-            final targetYawDeg =
-                (atan2(dx, dy) * 180.0 / pi + 360.0) % 360.0;
+          if (isFilming) {
+            final sx = cp.subjectX! - _x;
+            final sy = cp.subjectY! - _y;
+            if (sx * sx + sy * sy > 1e-6) {
+              final targetYawDeg =
+                  (atan2(sx, sy) * 180.0 / pi + 360.0) % 360.0;
+              var yawErr = targetYawDeg - _yaw;
+              if (yawErr > 180.0) yawErr -= 360.0;
+              if (yawErr < -180.0) yawErr += 360.0;
+              yawCmd = (yawErr * pi / 180.0 * 0.85).clamp(-0.6, 0.6);
+            }
+          } else if (horizDist > 4.0) {
+            final targetYawDeg = (atan2(dx, dy) * 180.0 / pi + 360.0) % 360.0;
             var yawErr = targetYawDeg - _yaw;
             if (yawErr > 180.0) yawErr -= 360.0;
             if (yawErr < -180.0) yawErr += 360.0;
@@ -3007,12 +3209,12 @@ class SimulatorController extends ChangeNotifier {
     final startX = prevX ?? east;
     final startY = prevY ?? north;
     final startZ = prevZ ?? altitude;
-    final segDist =
-        sqrt(pow(east - startX, 2) + pow(north - startY, 2));
+    final segDist = sqrt(pow(east - startX, 2) + pow(north - startY, 2));
     final ccdSamples = segDist > droneRadiusMeters * 0.5
         ? (segDist / (droneRadiusMeters * 0.5)).ceil().clamp(4, 16)
         : 1;
     final velocity = snapshot.velocity;
+    var correctedVelocityZ = velocity.z;
 
     double velocityEast = velocity.x;
     double velocityNorth = velocity.y;
@@ -3047,6 +3249,7 @@ class SimulatorController extends ChangeNotifier {
 
       double? hitX;
       double? hitY;
+      double? hitZ;
       for (var s = 1; s <= ccdSamples; s++) {
         final frac = s / ccdSamples;
         final sx = startX + (east - startX) * frac;
@@ -3059,17 +3262,27 @@ class SimulatorController extends ChangeNotifier {
             sz >= obstacle.height - roofSnapMargin) {
           continue;
         }
-        if (obstacle.collidesAt(sx, sy, droneRadiusMeters)) {
+        if (obstacle.collidesAt(sx, sy, droneRadiusMeters, sz)) {
           hitX = sx;
           hitY = sy;
+          hitZ = sz;
           break;
         }
       }
       if (hitX == null || hitY == null) continue;
 
-      final resolved = obstacle.resolve(hitX, hitY, droneRadiusMeters);
+      final resolved = obstacle.resolve(
+        hitX,
+        hitY,
+        droneRadiusMeters,
+        hitZ ?? altitude,
+      );
       east = resolved.x;
       north = resolved.y;
+      if (resolved.pushedDown) {
+        altitude = resolved.z;
+        if (correctedVelocityZ > 0.0) correctedVelocityZ = 0.0;
+      }
 
       final approaching =
           -(velocityEast * resolved.normalX + velocityNorth * resolved.normalY);
@@ -3117,7 +3330,7 @@ class SimulatorController extends ChangeNotifier {
     final correctedVelocity = Vec3(
       velocityEast - (1.0 + collisionRestitution) * impactSpeed * normalX,
       velocityNorth - (1.0 + collisionRestitution) * impactSpeed * normalY,
-      velocity.z,
+      correctedVelocityZ,
     );
 
     final angularMagnitude =

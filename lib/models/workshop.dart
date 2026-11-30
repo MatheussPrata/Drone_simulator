@@ -2,6 +2,7 @@ import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/models/race_course.dart';
 import 'package:drone_simulator/models/radio.dart';
 import 'package:drone_simulator/models/workshop_parts.dart';
+import 'package:drone_simulator/simulation/mission_manager.dart';
 
 /// Tipo de chassi/estrutura do drone disponível na Oficina.
 enum DroneFrameType {
@@ -590,8 +591,34 @@ class CoinRewardCalculator {
     return (safeScore ~/ 100) + (challengeNewlyCompleted ? 80 : 0);
   }
 
-  static int forMission({required bool isFirstCompletion}) =>
-      isFirstCompletion ? 120 : 20;
+  static int forMission({
+    required bool isFirstCompletion,
+    MissionKind? kind,
+    int tier = 1,
+    double cargoMassKg = 0.0,
+  }) {
+    // Mantém exatamente os valores históricos quando nenhum dado novo é
+    // informado (compatibilidade com testes e chamadas antigas).
+    if (kind == null && tier == 1 && cargoMassKg <= 0.0) {
+      return isFirstCompletion ? 120 : 20;
+    }
+
+    final safeTier = tier.clamp(1, 4);
+    final base = isFirstCompletion ? 120 : 20;
+    final kindMultiplier = switch (kind) {
+      MissionKind.cargoDelivery => 1.30,
+      MissionKind.aerialFilming => 1.18,
+      _ => 1.0,
+    };
+    final tierBonus = (safeTier - 1) * (isFirstCompletion ? 65 : 15);
+    final safeCargo = cargoMassKg <= 0.0 ? 0.0 : cargoMassKg;
+    final cargoBonus = safeCargo <= 0.0
+        ? 0
+        : (safeCargo * (isFirstCompletion ? 160.0 : 45.0)).round();
+
+    final reward = (base * kindMultiplier).round() + tierBonus + cargoBonus;
+    return reward < base ? base : reward;
+  }
 
   static int forTraining({required bool isFirstCompletion}) =>
       isFirstCompletion ? 30 : 0;

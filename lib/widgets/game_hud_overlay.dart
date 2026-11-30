@@ -930,77 +930,293 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: Colors.tealAccent.withOpacity(0.65)),
       ),
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  mm.mission.name.toUpperCase(),
-                  style: const TextStyle(
-                    color: Colors.tealAccent,
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 0.7,
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      mm.mission.name.toUpperCase(),
+                      style: const TextStyle(
+                        color: Colors.tealAccent,
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 0.7,
+                      ),
+                    ),
+                    Text(
+                      cp == null
+                          ? 'Concluída'
+                          : (cp.requireLanding
+                              ? '${cp.label} (pouse no alvo)'
+                              : cp.requiredHoverSec > 0.0
+                                  ? '${cp.label} · HOLD ${(mm.hoverProgressFraction * 100).round()}%'
+                                  : cp.label),
+                      style: const TextStyle(
+                          color: Colors.white70, fontSize: 10.5),
+                    ),
+                  ],
+                ),
+                const SizedBox(width: 10),
+                _divider(),
+                _metric('ALVO', '$cpNumber/${mm.totalCheckpoints}',
+                    Colors.tealAccent),
+                _divider(),
+                _metric(
+                    'DIST', '${dist.toStringAsFixed(0)} m', Colors.greenAccent),
+                _divider(),
+                _metric('TEMPO', formatTime(mm.elapsedSeconds), Colors.white),
+                _divider(),
+                _metric('RÁDIO', '${controller.radioMaxRangeM.round()}m',
+                    Colors.cyanAccent),
+                const SizedBox(width: 8),
+                if (mm.mission.supportsAutopilot)
+                  OutlinedButton.icon(
+                    key: const Key('btn_mission_autopilot'),
+                    onPressed: controller.toggleMissionAutopilot,
+                    icon: Icon(
+                      auto ? Icons.smart_toy : Icons.sports_esports,
+                      size: 14,
+                      color: auto ? Colors.tealAccent : Colors.white70,
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor:
+                          auto ? Colors.tealAccent : Colors.white70,
+                      side: BorderSide(
+                        color: auto ? Colors.tealAccent : Colors.white24,
+                      ),
+                      backgroundColor: auto
+                          ? Colors.tealAccent.withOpacity(0.16)
+                          : Colors.transparent,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
+                      minimumSize: const Size(0, 30),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    label: Text(
+                      auto ? 'AUTO ON' : 'AUTO OFF',
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                   ),
-                ),
-                Text(
-                  cp == null
-                      ? 'Concluída'
-                      : (cp.requireLanding
-                          ? '${cp.label} (pouse no alvo)'
-                          : cp.requiredHoverSec > 0.0
-                              ? '${cp.label} · HOLD ${(mm.hoverProgressFraction * 100).round()}%'
-                              : cp.label),
-                  style: const TextStyle(color: Colors.white70, fontSize: 10.5),
-                ),
               ],
             ),
-            const SizedBox(width: 10),
-            _divider(),
-            _metric(
-                'ALVO', '$cpNumber/${mm.totalCheckpoints}', Colors.tealAccent),
-            _divider(),
-            _metric('DIST', '${dist.toStringAsFixed(0)} m', Colors.greenAccent),
-            _divider(),
-            _metric('TEMPO', formatTime(mm.elapsedSeconds), Colors.white),
-            const SizedBox(width: 8),
-            if (mm.mission.supportsAutopilot)
-              OutlinedButton.icon(
-                key: const Key('btn_mission_autopilot'),
-                onPressed: controller.toggleMissionAutopilot,
-                icon: Icon(
-                  auto ? Icons.smart_toy : Icons.sports_esports,
-                  size: 14,
-                  color: auto ? Colors.tealAccent : Colors.white70,
+          ),
+          if (mm.mission.kind == MissionKind.cargoDelivery ||
+              mm.mission.kind == MissionKind.aerialFilming) ...[
+            const SizedBox(height: 5),
+            SizedBox(
+              width: 340,
+              child: mm.mission.kind == MissionKind.cargoDelivery
+                  ? _buildCargoMissionStrip(mm, cp, dist)
+                  : _buildFilmingMissionStrip(mm, cp),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCargoMissionStrip(
+    MissionManager mm,
+    MissionCheckpoint? cp,
+    double distanceToTarget,
+  ) {
+    final carrying = mm.isCarryingCargo;
+    final isDropoff = cp?.effectiveAction == CheckpointAction.dropoffCargo;
+    final descentSpeed = controller.state.verticalSpeedMs.abs();
+    final highDescent = isDropoff &&
+        distanceToTarget <= 25.0 &&
+        descentSpeed > mm.mission.maxDropoffSpeedMs;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.38),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color:
+              carrying ? Colors.amberAccent.withOpacity(0.65) : Colors.white24,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (carrying)
+            Container(
+              key: const Key('hud_cargo_badge'),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: Colors.amberAccent.withOpacity(0.16),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: Colors.amberAccent),
+              ),
+              child: Text(
+                '📦 CARGA: ${mm.mission.cargoLabel} '
+                '(${mm.mission.cargoMassKg.toStringAsFixed(2)}kg)',
+                style: const TextStyle(
+                  color: Colors.amberAccent,
+                  fontSize: 9,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.3,
                 ),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: auto ? Colors.tealAccent : Colors.white70,
-                  side: BorderSide(
-                    color: auto ? Colors.tealAccent : Colors.white24,
-                  ),
-                  backgroundColor: auto
-                      ? Colors.tealAccent.withOpacity(0.16)
-                      : Colors.transparent,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  minimumSize: const Size(0, 30),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+            ),
+          if (carrying) const SizedBox(height: 3),
+          Text(
+            carrying
+                ? 'Entregue suavemente no Ponto B'
+                : 'Voe ao Ponto A para coletar',
+            style: TextStyle(
+              color: carrying ? Colors.greenAccent : Colors.amberAccent,
+              fontSize: 9.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Row(
+            children: [
+              const Text(
+                'A',
+                style: TextStyle(
+                  color: Colors.amberAccent,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w900,
                 ),
-                label: Text(
-                  auto ? 'AUTO ON' : 'AUTO OFF',
-                  style: const TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.bold,
+              ),
+              Expanded(
+                child: Container(
+                  height: 3,
+                  margin: const EdgeInsets.symmetric(horizontal: 5),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(999),
+                    gradient: LinearGradient(
+                      colors: carrying
+                          ? [Colors.amberAccent, Colors.greenAccent]
+                          : [Colors.amberAccent, Colors.white24],
+                    ),
                   ),
                 ),
               ),
+              const Text(
+                'B',
+                style: TextStyle(
+                  color: Colors.greenAccent,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                isDropoff
+                    ? '${distanceToTarget.toStringAsFixed(0)}m · '
+                        'descida ≤ ${mm.mission.maxDropoffSpeedMs.toStringAsFixed(1)} m/s'
+                    : 'alvo A',
+                style: const TextStyle(color: Colors.white54, fontSize: 8.5),
+              ),
+            ],
+          ),
+          if (highDescent) ...[
+            const SizedBox(height: 3),
+            Text(
+              '⚠️ Descida forte: ${descentSpeed.toStringAsFixed(1)} m/s '
+              '(máx ${mm.mission.maxDropoffSpeedMs.toStringAsFixed(1)} m/s)',
+              key: const Key('hud_cargo_descent_warning'),
+              style: const TextStyle(
+                color: Colors.redAccent,
+                fontSize: 8.5,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
           ],
-        ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFilmingMissionStrip(
+    MissionManager mm,
+    MissionCheckpoint? cp,
+  ) {
+    final isFilmTarget = cp?.effectiveAction == CheckpointAction.filmSubject;
+    final recording = mm.isRecording;
+    final percent = (mm.filmingProgress * 100).round().clamp(0, 100);
+    final color = recording
+        ? Colors.redAccent
+        : (isFilmTarget ? Colors.amberAccent : Colors.cyanAccent);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.38),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withOpacity(0.55)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Container(
+                key: const Key('hud_filming_rec_badge'),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: color.withOpacity(0.16),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: color),
+                ),
+                child: Text(
+                  '● REC $percent%',
+                  style: TextStyle(
+                    color: color,
+                    fontSize: 9,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.3,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  recording
+                      ? 'Gravando o alvo'
+                      : (isFilmTarget
+                          ? mm.framingHint
+                          : 'Voe até o ponto de filmagem'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: recording ? Colors.redAccent : Colors.white70,
+                    fontSize: 8.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+              key: const Key('hud_filming_progress_bar'),
+              value: mm.filmingProgress,
+              minHeight: 4,
+              backgroundColor: Colors.white12,
+              valueColor: AlwaysStoppedAnimation<Color>(color),
+            ),
+          ),
+        ],
       ),
     );
   }

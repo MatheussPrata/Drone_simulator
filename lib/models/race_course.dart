@@ -121,10 +121,16 @@ class RaceCourse {
     final course = switch (scenario) {
       WorldScenario.urban =>
         _urban(map.id, obstacles, difficulty: difficulty, direction: direction),
-      WorldScenario.forest =>
-        _forest(map.id, obstacles, difficulty: difficulty, direction: direction),
-      WorldScenario.canyon =>
-        _canyon(map.id, obstacles, difficulty: difficulty, direction: direction),
+      WorldScenario.forest => _forest(map.id, obstacles,
+          difficulty: difficulty, direction: direction),
+      WorldScenario.canyon => _canyon(map.id, obstacles,
+          difficulty: difficulty, direction: direction),
+      WorldScenario.industrial => _industrial(map.id, obstacles,
+          difficulty: difficulty, direction: direction),
+      WorldScenario.harbor => _harbor(map.id, obstacles,
+          difficulty: difficulty, direction: direction),
+      WorldScenario.alpine => _alpine(map.id, obstacles,
+          difficulty: difficulty, direction: direction),
     };
     _cache[key] = course;
     return course;
@@ -229,6 +235,105 @@ class RaceCourse {
     );
   }
 
+  // ── Complexo Industrial: slalom entre containers e pórticos ──
+  static RaceCourse _industrial(
+    String mapId,
+    List<WorldObstacle> obstacles, {
+    required CourseDifficulty difficulty,
+    required CourseDirection direction,
+  }) {
+    final baseCandidates = <(double, double, double)>[
+      (0, 70, 12),
+      (70, 100, 16),
+      (140, 60, 20),
+      (170, -10, 24),
+      (140, -80, 28),
+      (70, -130, 32),
+      (0, -160, 36),
+      (-80, -120, 34),
+      (-130, -40, 26),
+      (-70, 20, 16),
+    ];
+    return RaceCourse(
+      mapId: mapId,
+      name: 'Circuito Industrial',
+      difficulty: difficulty,
+      direction: direction,
+      gates: _buildVariantGates(
+        baseCandidates,
+        obstacles,
+        difficulty: difficulty,
+        direction: direction,
+      ),
+    );
+  }
+
+  // ── Porto & Costa: travessia do cais ao cargueiro e à ilha ──
+  static RaceCourse _harbor(
+    String mapId,
+    List<WorldObstacle> obstacles, {
+    required CourseDifficulty difficulty,
+    required CourseDirection direction,
+  }) {
+    final baseCandidates = <(double, double, double)>[
+      (0, 80, 14),
+      (100, 120, 18),
+      (220, 90, 24),
+      (350, 20, 30),
+      (420, 20, 40),
+      (500, -80, 36),
+      (600, -180, 32),
+      (500, -260, 28),
+      (300, -300, 24),
+      (150, -220, 18),
+    ];
+    return RaceCourse(
+      mapId: mapId,
+      name: 'Circuito do Porto',
+      difficulty: difficulty,
+      direction: direction,
+      gates: _buildVariantGates(
+        baseCandidates,
+        obstacles,
+        difficulty: difficulty,
+        direction: direction,
+      ),
+    );
+  }
+
+  // ── Vale Alpino: volta ao lago e ao mirante ──
+  static RaceCourse _alpine(
+    String mapId,
+    List<WorldObstacle> obstacles, {
+    required CourseDifficulty difficulty,
+    required CourseDirection direction,
+  }) {
+    final baseCandidates = <(double, double, double)>[
+      (0, 70, 12),
+      (80, 120, 18),
+      (160, 90, 24),
+      (240, 20, 30),
+      (220, -120, 32),
+      (140, -200, 28),
+      (20, -200, 24),
+      (-100, -160, 20),
+      (-200, -80, 16),
+      (-160, 30, 14),
+    ];
+    return RaceCourse(
+      mapId: mapId,
+      name: 'Circuito do Vale',
+      difficulty: difficulty,
+      direction: direction,
+      gates: _buildVariantGates(
+        baseCandidates,
+        obstacles,
+        difficulty: difficulty,
+        direction: direction,
+      ),
+    );
+  }
+
   static List<RaceGate> _buildVariantGates(
     List<(double, double, double)> baseCandidates,
     List<WorldObstacle> obstacles, {
@@ -322,7 +427,7 @@ class RaceCourse {
   }) {
     var z = baseZ;
     for (final obstacle in obstacles) {
-      if (!obstacle.collidesAt(x, y, clearanceRadius)) continue;
+      if (!obstacle.collidesAt(x, y, clearanceRadius, z)) continue;
       final clearance = obstacle.height + 3.0;
       if (clearance > z) z = clearance;
     }

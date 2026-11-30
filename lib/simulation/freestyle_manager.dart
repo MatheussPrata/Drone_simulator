@@ -42,6 +42,43 @@ class FreestyleChallenge {
         );
       case 'distrito_urbano':
       case 'drone_park':
+        return const FreestyleChallenge(
+          mapId: 'distrito_urbano',
+          title: 'Desafio Urbano',
+          description: 'Faça 3.000 pts e 3 manobras distintas sem cair.',
+          targetScore: 3000.0,
+          requireNoCrash: true,
+          minDistinctTricks: 3,
+        );
+      case 'bando_industrial':
+        return const FreestyleChallenge(
+          mapId: 'bando_industrial',
+          title: 'Desafio Industrial',
+          description:
+              'Faça 3.200 pts, 3 manobras distintas e passe sob os pórticos.',
+          targetScore: 3200.0,
+          requireNoCrash: true,
+          minDistinctTricks: 3,
+        );
+      case 'porto_costeiro':
+        return const FreestyleChallenge(
+          mapId: 'porto_costeiro',
+          title: 'Desafio do Porto',
+          description:
+              'Faça 4.000 pts e 3 manobras distintas sem cair na baía.',
+          targetScore: 4000.0,
+          requireNoCrash: true,
+          minDistinctTricks: 3,
+        );
+      case 'vale_alpino':
+        return const FreestyleChallenge(
+          mapId: 'vale_alpino',
+          title: 'Desafio Alpino',
+          description: 'Faça 3.600 pts e 3 manobras distintas sobre o vale.',
+          targetScore: 3600.0,
+          requireNoCrash: true,
+          minDistinctTricks: 3,
+        );
       default:
         return const FreestyleChallenge(
           mapId: 'distrito_urbano',
@@ -283,8 +320,7 @@ class FreestyleManager {
     }
 
     if (!awardedSplitS && _accPitch.abs() >= fullFlipThreshold) {
-      final altSwing =
-          _loopMinAlt.isFinite ? (_loopMaxAlt - _loopMinAlt) : 0.0;
+      final altSwing = _loopMinAlt.isFinite ? (_loopMaxAlt - _loopMinAlt) : 0.0;
       if (altSwing >= 4.5 && _loopPeakSpeedKmh >= 25.0) {
         _awardTrick('POWER LOOP', 400.0);
       } else {

@@ -52,8 +52,7 @@ class _World3dViewState extends State<World3dView> {
   String? _lastRaceStatus;
   int _lastRaceCountdownCeil = -1;
   bool _racePushed = false;
-  String? _lastMissionId;
-  int _lastMissionIndex = -1;
+  String? _lastMissionSignature;
   bool _missionPushed = false;
   String? _lastDroneAppearanceKey;
   TimeOfDayPreset? _lastLightingPreset;
@@ -83,8 +82,7 @@ class _World3dViewState extends State<World3dView> {
     _lastRaceStatus = null;
     _lastRaceCountdownCeil = -1;
     _racePushed = false;
-    _lastMissionId = null;
-    _lastMissionIndex = -1;
+    _lastMissionSignature = null;
     _missionPushed = false;
     _lastDroneAppearanceKey = null;
     _lastLightingPreset = null;
@@ -477,8 +475,7 @@ class _World3dViewState extends State<World3dView> {
     if (!controller.isMissionMode || mission == null || manager == null) {
       if (_missionPushed) {
         _missionPushed = false;
-        _lastMissionId = null;
-        _lastMissionIndex = -1;
+        _lastMissionSignature = null;
         _webViewController!
             .runJavaScript("window.updateMissionState('{\"active\":false}');")
             .catchError((Object error) {
@@ -489,20 +486,42 @@ class _World3dViewState extends State<World3dView> {
     }
 
     final activeIndex = manager.currentCheckpointIndex;
-    if (_missionPushed &&
-        _lastMissionId == mission.id &&
-        _lastMissionIndex == activeIndex) {
+    final activeCheckpoint = manager.activeCheckpoint;
+    final cargoLabel = mission.cargoLabel;
+    final signature = '${mission.id}|$activeIndex|${mission.kind.name}|'
+        '${manager.isCarryingCargo}|$cargoLabel|${manager.isRecording}|'
+        '${manager.isSubjectFramed}|'
+        '${manager.filmingProgress.toStringAsFixed(3)}|'
+        '${activeCheckpoint?.effectiveAction.name ?? ''}|'
+        '${activeCheckpoint?.subjectX}|${activeCheckpoint?.subjectY}|'
+        '${activeCheckpoint?.subjectZ}';
+    if (_missionPushed && _lastMissionSignature == signature) {
       return;
     }
 
     _missionPushed = true;
-    _lastMissionId = mission.id;
-    _lastMissionIndex = activeIndex;
-    final json = mission
-        .toJsonString(activeIndex: activeIndex, active: true)
+    _lastMissionSignature = signature;
+    final missionJson = mission.toJsonString(
+      activeIndex: activeIndex,
+      active: true,
+    );
+    final subjectX = activeCheckpoint?.subjectX;
+    final subjectY = activeCheckpoint?.subjectY;
+    final subjectZ = activeCheckpoint?.subjectZ;
+    final body = ('${missionJson.substring(0, missionJson.length - 1)},'
+            '"kind":"${mission.kind.name}",'
+            '"isCarryingCargo":${manager.isCarryingCargo},'
+            '"cargoLabel":${jsonEncode(cargoLabel)},'
+            '"isRecording":${manager.isRecording},'
+            '"isSubjectFramed":${manager.isSubjectFramed},'
+            '"filmingProgress":${manager.filmingProgress.toStringAsFixed(3)},'
+            '"activeAction":"${activeCheckpoint?.effectiveAction.name ?? ''}",'
+            '"subjectX":${subjectX?.toStringAsFixed(2) ?? 'null'},'
+            '"subjectY":${subjectY?.toStringAsFixed(2) ?? 'null'},'
+            '"subjectZ":${subjectZ?.toStringAsFixed(2) ?? 'null'}}')
         .replaceAll("'", "\\'");
     _webViewController!
-        .runJavaScript("window.updateMissionState('$json');")
+        .runJavaScript("window.updateMissionState('$body');")
         .catchError((Object error) {
       debugPrint('Erro ao enviar missão ao WebView: $error');
     });

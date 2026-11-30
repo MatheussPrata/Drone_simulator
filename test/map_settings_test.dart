@@ -8,7 +8,8 @@ import 'package:drone_simulator/widgets/telemetry_hud.dart';
 
 void main() {
   group('Etapa 3 - Seletor de Camada de Mapa e Locais de Voo', () {
-    test('SimulatorController alterna camada de mapa entre Satélite e Ruas', () {
+    test('SimulatorController alterna camada de mapa entre Satélite e Ruas',
+        () {
       final controller = SimulatorController();
       expect(controller.isSatellite, isTrue);
 
@@ -30,12 +31,19 @@ void main() {
       controller.dispose();
     });
 
-    test('3 cenários temáticos estão modelados com nomes fiéis ao cenário 3D', () {
+    test('6 cenários temáticos estão modelados com nomes fiéis ao cenário 3D',
+        () {
       final locations = FlightMap.predefinedTakeoffLocations;
-      expect(locations.length, 3);
+      expect(locations.length, 6);
 
-      expect(locations.map((l) => l.name).toList(),
-          ['Distrito Urbano', 'Parque Florestal', 'Cânion & Represa']);
+      expect(locations.map((l) => l.name).toList(), [
+        'Distrito Urbano',
+        'Parque Florestal',
+        'Cânion & Represa',
+        'Complexo Industrial',
+        'Porto & Costa',
+        'Vale Alpino',
+      ]);
 
       final urbano = locations.firstWhere((l) => l.id == 'distrito_urbano');
       expect(urbano.name, 'Distrito Urbano');
@@ -45,12 +53,12 @@ void main() {
 
       final floresta = locations.firstWhere((l) => l.id == 'parque_florestal');
       expect(floresta.name, 'Parque Florestal');
-      expect(floresta.radiusMeters, 500.0);
+      expect(floresta.radiusMeters, 550.0);
       expect(floresta.noFlyZones, isEmpty);
 
       final canion = locations.firstWhere((l) => l.id == 'canion_represa');
       expect(canion.name, 'Cânion & Represa');
-      expect(canion.radiusMeters, 500.0);
+      expect(canion.radiusMeters, 600.0);
     });
 
     test('Nenhum mapa usa nome de cidade real', () {
@@ -62,7 +70,9 @@ void main() {
       }
     });
 
-    test('Critério de aceite: Selecionar local de decolagem redefine o ponto Home e reseta o voo', () {
+    test(
+        'Critério de aceite: Selecionar local de decolagem redefine o ponto Home e reseta o voo',
+        () {
       final controller = SimulatorController();
 
       // Inicia voo e desloca o drone
@@ -90,7 +100,9 @@ void main() {
       controller.dispose();
     });
 
-    testWidgets('MapSettingsModal permite alternar entre Satélite e Ruas instantaneamente', (tester) async {
+    testWidgets(
+        'MapSettingsModal permite alternar entre Satélite e Ruas instantaneamente',
+        (tester) async {
       final controller = SimulatorController();
 
       await tester.pumpWidget(
@@ -122,7 +134,9 @@ void main() {
       controller.dispose();
     });
 
-    testWidgets('MapSettingsModal exibe os 3 cenários temáticos e permite seleção', (tester) async {
+    testWidgets(
+        'MapSettingsModal exibe os 3 cenários temáticos e permite seleção',
+        (tester) async {
       final controller = SimulatorController();
 
       await tester.pumpWidget(
@@ -158,7 +172,9 @@ void main() {
       controller.dispose();
     });
 
-    testWidgets('TelemetryHud exibe botão discreto de camadas e abre o MapSettingsModal', (tester) async {
+    testWidgets(
+        'TelemetryHud exibe botão discreto de camadas e abre o MapSettingsModal',
+        (tester) async {
       final controller = SimulatorController();
 
       await tester.pumpWidget(
@@ -188,7 +204,9 @@ void main() {
       controller.dispose();
     });
 
-    testWidgets('MiniMapPip exibe botão discreto de camadas no canto do minimapa', (tester) async {
+    testWidgets(
+        'MiniMapPip exibe botão discreto de camadas no canto do minimapa',
+        (tester) async {
       final controller = SimulatorController();
 
       await tester.pumpWidget(

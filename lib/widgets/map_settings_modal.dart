@@ -7,6 +7,19 @@ import 'package:drone_simulator/models/workshop.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
 import 'package:drone_simulator/ui/screens/workshop_screen.dart';
 
+const Set<String> _legacyMissionIds = {
+  'circuit_4gates',
+  'perimeter_scan',
+  'runway_run',
+  'fpv_slalom',
+  'industrial_slalom',
+  'porto_long_range',
+  'alpine_panorama',
+  'tower_inspection',
+  'roof_precision_landing',
+  'nfz_safe_patrol',
+};
+
 /// Modal para configuração de camadas de mapa (Satélite / Ruas)
 /// e seleção de locais pré-definidos de decolagem (Home 0,0).
 class MapSettingsModal extends StatelessWidget {
@@ -315,15 +328,64 @@ class MapSettingsModal extends StatelessWidget {
                       runSpacing: 6,
                       children: controller.availableMissionsForActiveMap
                           .map((mission) {
+                        final assessment =
+                            controller.evaluateMissionRadio(mission);
                         final selected =
                             controller.activeMission?.id == mission.id;
-                        return ChoiceChip(
-                          key: Key('modal_mission_${mission.id}'),
-                          label: Text(mission.name,
-                              style: const TextStyle(fontSize: 10.5)),
-                          selected: selected,
-                          selectedColor: Colors.tealAccent.withOpacity(0.25),
-                          onSelected: (_) => controller.selectMission(mission),
+                        final blocked =
+                            !_legacyMissionIds.contains(mission.id) &&
+                                !assessment.isEligible;
+                        final required = assessment.requiredRadioRangeM.round();
+                        final current = assessment.currentRadioRangeM.round();
+                        return Tooltip(
+                          message: assessment.statusReason,
+                          child: ChoiceChip(
+                            key: Key('modal_mission_${mission.id}'),
+                            avatar: blocked
+                                ? const Icon(
+                                    Icons.lock,
+                                    size: 13,
+                                    color: Colors.redAccent,
+                                  )
+                                : (selected
+                                    ? const Icon(
+                                        Icons.check_circle,
+                                        size: 13,
+                                        color: Colors.tealAccent,
+                                      )
+                                    : null),
+                            label: Text(
+                              blocked
+                                  ? '${mission.name} · 🔒 ${required}m'
+                                  : '${mission.name} · $current m',
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: blocked ? Colors.white54 : Colors.white,
+                              ),
+                            ),
+                            selected: selected,
+                            selectedColor: Colors.tealAccent.withOpacity(0.25),
+                            onSelected: (_) {
+                              if (blocked) {
+                                final messenger =
+                                    ScaffoldMessenger.maybeOf(context);
+                                messenger?.hideCurrentSnackBar();
+                                messenger?.showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      'Missão bloqueada: '
+                                      '${assessment.statusReason}',
+                                    ),
+                                    backgroundColor:
+                                        Colors.orangeAccent.shade700,
+                                    duration: const Duration(seconds: 3),
+                                  ),
+                                );
+                                return;
+                              }
+                              controller.selectMission(mission);
+                            },
+                          ),
                         );
                       }).toList(),
                     ),
@@ -1263,6 +1325,19 @@ class MapSettingsModal extends StatelessWidget {
     );
   }
 
+  String _mapCategoryLabel(MapCategory category) {
+    switch (category) {
+      case MapCategory.freeFlight:
+        return 'Voo Livre';
+      case MapCategory.fpv:
+        return 'FPV';
+      case MapCategory.missions:
+        return 'Missões';
+      case MapCategory.mixed:
+        return 'Misto';
+    }
+  }
+
   Widget _buildLocationTile({
     required BuildContext context,
     required FlightMap location,
@@ -1318,6 +1393,61 @@ class MapSettingsModal extends StatelessWidget {
                       fontSize: 10.5,
                     ),
                   ),
+                  if (location.badgeText.isNotEmpty ||
+                      location.recommendedModes.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 4,
+                      runSpacing: 3,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (location.badgeText.isNotEmpty)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.amberAccent.withOpacity(0.12),
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                color: Colors.amberAccent.withOpacity(0.45),
+                              ),
+                            ),
+                            child: Text(
+                              location.badgeText,
+                              style: const TextStyle(
+                                color: Colors.amberAccent,
+                                fontSize: 8.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        for (final category in location.recommendedModes)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.cyanAccent.withOpacity(0.10),
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                color: Colors.cyanAccent.withOpacity(0.32),
+                              ),
+                            ),
+                            child: Text(
+                              _mapCategoryLabel(category),
+                              style: const TextStyle(
+                                color: Colors.cyanAccent,
+                                fontSize: 8.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),

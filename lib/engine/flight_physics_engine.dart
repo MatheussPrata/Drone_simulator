@@ -216,12 +216,14 @@ class FlightPhysicsEngine {
     }
 
     // ── Position update (integração em metros a partir do Home) ──
-    final offsets = GeoMath.offsetToMeters(_state.homePosition, _state.position);
+    final offsets =
+        GeoMath.offsetToMeters(_state.homePosition, _state.position);
     double nextEast = offsets.$1 + _velocityX * dt;
     double nextNorth = offsets.$2 + _velocityY * dt;
 
     // ── Altitude update (com teto máximo do mapa modelado) ──
-    double newAltitude = (_state.altitude + _verticalVelocity * dt).clamp(0.0, _activeMap.maxAltitudeMeters);
+    double newAltitude = (_state.altitude + _verticalVelocity * dt)
+        .clamp(0.0, _activeMap.maxAltitudeMeters);
     bool altitudeBreach = false;
     if (newAltitude >= _activeMap.maxAltitudeMeters) {
       _verticalVelocity = min(0.0, _verticalVelocity);
@@ -258,7 +260,8 @@ class FlightPhysicsEngine {
     final String? nfzName = validation.currentNfzName;
 
     // ── Speed calculation (magnitude 3D real, em km/h) ──
-    final horizontalSpeed = sqrt(_velocityX * _velocityX + _velocityY * _velocityY);
+    final horizontalSpeed =
+        sqrt(_velocityX * _velocityX + _velocityY * _velocityY);
     double speedKmh = sqrt(horizontalSpeed * horizontalSpeed +
             _verticalVelocity * _verticalVelocity) *
         3.6;
@@ -282,8 +285,8 @@ class FlightPhysicsEngine {
 
     if (_state.flightMode == FlightMode.autoMission ||
         _state.flightMode == FlightMode.rtl) {
-      targetPitch =
-          (-(horizontalSpeed / (profile.maxSpeedKmh / 3.6)) * 15.0).clamp(-25.0, 25.0);
+      targetPitch = (-(horizontalSpeed / (profile.maxSpeedKmh / 3.6)) * 15.0)
+          .clamp(-25.0, 25.0);
       targetRoll = 0.0;
     } else if (_state.flightMode == FlightMode.landing) {
       targetPitch = 0.0;
@@ -383,14 +386,21 @@ class FlightPhysicsEngine {
       // Voa acima do obstáculo: sem colisão.
       if (altitude >= obstacle.height) continue;
 
-      if (!obstacle.collidesAt(east, north, droneRadiusMeters)) continue;
+      if (!obstacle.collidesAt(east, north, droneRadiusMeters, altitude)) {
+        continue;
+      }
 
       final double impactSpeed =
           sqrt(_velocityX * _velocityX + _velocityY * _velocityY);
 
-      final resolved = obstacle.resolve(east, north, droneRadiusMeters);
+      final resolved =
+          obstacle.resolve(east, north, droneRadiusMeters, altitude);
       east = resolved.x;
       north = resolved.y;
+      if (resolved.pushedDown) {
+        altitude = resolved.z;
+        if (_verticalVelocity > 0.0) _verticalVelocity = 0.0;
+      }
 
       // Zera a componente normal da velocidade (desliza pela parede).
       final double normalVelocity =
@@ -416,7 +426,8 @@ class FlightPhysicsEngine {
 
   /// Queda livre após colisão violenta, até tocar o solo.
   void _processCrash(double dt) {
-    final offsets = GeoMath.offsetToMeters(_state.homePosition, _state.position);
+    final offsets =
+        GeoMath.offsetToMeters(_state.homePosition, _state.position);
     double east = offsets.$1 + _velocityX * dt;
     double north = offsets.$2 + _velocityY * dt;
     double altitude = _state.altitude + _verticalVelocity * dt;
@@ -603,7 +614,8 @@ class FlightPhysicsEngine {
           ? cruiseSpeed
           : cruiseSpeed * (distance / 20.0).clamp(0.3, 1.0);
 
-      final currentSpeed = sqrt(_velocityX * _velocityX + _velocityY * _velocityY);
+      final currentSpeed =
+          sqrt(_velocityX * _velocityX + _velocityY * _velocityY);
       if (currentSpeed < targetSpeed) {
         _velocityX += sin(headingRad) * profile.accelerationMs2 * dt;
         _velocityY += cos(headingRad) * profile.accelerationMs2 * dt;
@@ -645,7 +657,8 @@ class FlightPhysicsEngine {
     }
 
     // Phase 2: Navigate to home
-    final distance = GeoMath.distanceMeters(_state.position, _state.homePosition);
+    final distance =
+        GeoMath.distanceMeters(_state.position, _state.homePosition);
     final targetBearing = GeoMath.bearing(_state.position, _state.homePosition);
 
     // Smooth heading rotation

@@ -1236,6 +1236,336 @@
         return new THREE.MeshStandardMaterial({ color: c, roughness: 0.9 });
       });
 
+      // ── Materiais e helpers dos novos obstáculos (container, guindaste,
+      //    navio, farol e tabuleiro de ponte) ──
+      var unitCylinderGeo = new THREE.CylinderGeometry(1, 1, 1, 20);
+      var containerColors = [0xb3392e, 0x2f5f9e, 0xd6a12b, 0xd2691e];
+
+      function createContainerTexture(baseHex) {
+        var canvas = document.createElement('canvas');
+        canvas.width = 128;
+        canvas.height = 128;
+        var ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#' + ('000000' + baseHex.toString(16)).slice(-6);
+        ctx.fillRect(0, 0, 128, 128);
+        for (var x = 0; x < 128; x += 10) {
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.20)';
+          ctx.fillRect(x, 0, 2, 128);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
+          ctx.fillRect(x + 4, 0, 1, 128);
+        }
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+        ctx.fillRect(0, 0, 128, 7);
+        ctx.fillRect(0, 121, 128, 7);
+        var tex = new THREE.CanvasTexture(canvas);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        return tex;
+      }
+
+      var containerMats = containerColors.map(function (c) {
+        return new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          map: createContainerTexture(c),
+          roughness: 0.62,
+          metalness: 0.35
+        });
+      });
+      var craneYellowMat = new THREE.MeshStandardMaterial({
+        color: 0xf2a30d,
+        roughness: 0.5,
+        metalness: 0.55
+      });
+      var craneDarkMat = new THREE.MeshStandardMaterial({
+        color: 0x30363b,
+        roughness: 0.65,
+        metalness: 0.45
+      });
+      var shipHullMat = new THREE.MeshStandardMaterial({
+        color: 0x1f2d3d,
+        roughness: 0.6,
+        metalness: 0.45
+      });
+      var shipDeckMat = new THREE.MeshStandardMaterial({
+        color: 0x5c6670,
+        roughness: 0.8,
+        metalness: 0.25
+      });
+      var shipWhiteMat = new THREE.MeshStandardMaterial({
+        color: 0xf1f3f4,
+        roughness: 0.55,
+        metalness: 0.1
+      });
+      var shipMarkMat = new THREE.MeshBasicMaterial({ color: 0xf5f5dc });
+      var lighthouseWhiteMat = new THREE.MeshStandardMaterial({
+        color: 0xf4f4f4,
+        roughness: 0.72
+      });
+      var lighthouseRedMat = new THREE.MeshStandardMaterial({
+        color: 0xc62828,
+        roughness: 0.72
+      });
+      var lighthouseLampMat = new THREE.MeshBasicMaterial({ color: 0xffe066 });
+      var bridgeDeckMat = new THREE.MeshStandardMaterial({
+        color: 0x7c848c,
+        roughness: 0.82,
+        metalness: 0.25
+      });
+      var bridgeRailMat = new THREE.MeshStandardMaterial({
+        color: 0xc9ced3,
+        roughness: 0.7,
+        metalness: 0.3
+      });
+
+      function addObstacleMesh(mesh) {
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        obstaclesGroup.add(mesh);
+        return mesh;
+      }
+
+      function addObstacleBox(mat, x, y, z, w, h, d, ry, rz) {
+        var mesh = new THREE.Mesh(unitBoxGeo, mat);
+        mesh.position.set(x, y, z);
+        mesh.scale.set(w, h, d);
+        if (ry) mesh.rotation.y = ry;
+        if (rz) mesh.rotation.z = rz;
+        mesh.userData = { sharedGeometry: true };
+        return addObstacleMesh(mesh);
+      }
+
+      function addObstacleCylinder(mat, x, y, z, radius, h) {
+        var mesh = new THREE.Mesh(unitCylinderGeo, mat);
+        mesh.position.set(x, y, z);
+        mesh.scale.set(radius, h, radius);
+        mesh.userData = { sharedGeometry: true };
+        return addObstacleMesh(mesh);
+      }
+
+      function obstacleBase(o) {
+        var b = Number(o.baseHeight);
+        return isFinite(b) && b > 0 ? b : 0;
+      }
+
+      function addContainerObstacle(o, idx) {
+        var base = obstacleBase(o);
+        var top = Math.max(base + 0.6, Number(o.height) || 4.0);
+        var w = Math.max(1.2, Number(o.width) || 6.0);
+        var d = Math.max(1.2, Number(o.depth) || 3.0);
+        var h = top - base;
+        var mat = containerMats[Math.abs(idx) % containerMats.length];
+        addObstacleBox(mat, o.x, base + h * 0.5, -o.y, w, h, d);
+
+        // Faixa superior sutil para reforçar a leitura de container.
+        addObstacleBox(craneDarkMat, o.x, top - 0.16, -o.y, w * 1.01, 0.18, d * 1.01);
+      }
+
+      function addCraneObstacle(o) {
+        var base = obstacleBase(o);
+        var top = Math.max(base + 6.0, Number(o.height) || 30.0);
+        var towerH = top - base;
+        var half = Math.max(1.2, Math.min(Number(o.width) || 6.0, Number(o.depth) || 6.0) * 0.32);
+        var legT = Math.max(0.28, half * 0.18);
+
+        [-half, half].forEach(function (dx) {
+          [-half, half].forEach(function (dz) {
+            addObstacleBox(
+              craneYellowMat,
+              o.x + dx, base + towerH * 0.5, -o.y + dz,
+              legT, towerH, legT
+            );
+          });
+        });
+
+        var levels = 6;
+        for (var i = 1; i <= levels; i++) {
+          var ly = base + (towerH * i) / (levels + 1);
+          addObstacleBox(craneYellowMat, o.x, ly, -o.y - half, half * 2, 0.22, 0.22);
+          addObstacleBox(craneYellowMat, o.x, ly, -o.y + half, half * 2, 0.22, 0.22);
+          addObstacleBox(craneYellowMat, o.x - half, ly, -o.y, 0.22, 0.22, half * 2);
+          addObstacleBox(craneYellowMat, o.x + half, ly, -o.y, 0.22, 0.22, half * 2);
+        }
+
+        // Diagonais frontais para dar aparência de treliça.
+        var diag = Math.sqrt(half * half * 4 + (towerH / (levels + 1)) * (towerH / (levels + 1)));
+        var diagAngle = Math.atan2(towerH / (levels + 1), half * 2);
+        for (var dIdx = 1; dIdx <= levels; dIdx += 2) {
+          var dy = base + (towerH * (dIdx + 0.5)) / (levels + 1);
+          addObstacleBox(
+            craneYellowMat,
+            o.x, dy, -o.y + half,
+            diag, 0.16, 0.16, 0, diagAngle
+          );
+          addObstacleBox(
+            craneYellowMat,
+            o.x, dy, -o.y - half,
+            diag, 0.16, 0.16, 0, -diagAngle
+          );
+        }
+
+        var boomLen = Math.max(16.0, (Number(o.width) || 8.0) * 2.4);
+        var boomY = top - Math.max(0.8, towerH * 0.04);
+        addObstacleBox(
+          craneYellowMat,
+          o.x + boomLen * 0.5 - half, boomY, -o.y,
+          boomLen, Math.max(0.7, half * 0.55), Math.max(0.7, half * 0.5)
+        );
+        addObstacleBox(
+          craneYellowMat,
+          o.x - boomLen * 0.16, boomY, -o.y,
+          boomLen * 0.32, Math.max(0.6, half * 0.42), Math.max(0.6, half * 0.42)
+        );
+        addObstacleBox(
+          craneDarkMat,
+          o.x + half + 0.9, top - towerH * 0.12, -o.y,
+          Math.max(1.6, half * 1.1), Math.max(1.6, half * 1.0), Math.max(1.4, half * 0.9)
+        );
+
+        var beacon = new THREE.Mesh(
+          new THREE.SphereGeometry(Math.max(0.35, half * 0.28), 8, 8),
+          new THREE.MeshBasicMaterial({ color: 0xff3b30 })
+        );
+        beacon.position.set(o.x, top + 0.6, -o.y);
+        addObstacleMesh(beacon);
+      }
+
+      function addShipObstacle(o) {
+        var base = obstacleBase(o);
+        var top = Math.max(base + 2.0, Number(o.height) || 8.0);
+        var w = Math.max(4.0, Number(o.width) || 20.0);
+        var d = Math.max(3.0, Number(o.depth) || 8.0);
+        var hullTop = top - Math.max(0.7, (top - base) * 0.12);
+        var hullH = hullTop - base;
+
+        // Casco naval escuro.
+        addObstacleBox(shipHullMat, o.x, base + hullH * 0.5, -o.y, w, hullH, d);
+
+        // Convés plano caminhável no topo real do obstáculo.
+        addObstacleBox(
+          shipDeckMat,
+          o.x, top - 0.22, -o.y,
+          w * 0.99, 0.44, d * 0.96
+        );
+
+        // Ponte de comando branca na popa.
+        var bridgeW = Math.max(4.0, w * 0.16);
+        var bridgeD = Math.max(3.0, d * 0.72);
+        var bridgeH = Math.max(3.0, (top - base) * 0.42);
+        var bridgeX = o.x - w * 0.5 + bridgeW * 0.6;
+        addObstacleBox(
+          shipWhiteMat,
+          bridgeX, top + bridgeH * 0.5, -o.y,
+          bridgeW, bridgeH, bridgeD
+        );
+        addObstacleBox(
+          shipDeckMat,
+          bridgeX, top + bridgeH + 0.2, -o.y,
+          bridgeW * 1.08, 0.4, bridgeD * 1.08
+        );
+
+        // Heliponto com marcação "H" no convés da proa.
+        var padR = Math.max(2.2, Math.min(d * 0.28, w * 0.16));
+        var padX = o.x + w * 0.2;
+        var pad = new THREE.Mesh(
+          new THREE.CircleGeometry(padR, 32),
+          new THREE.MeshBasicMaterial({
+            color: 0x1f4d2e,
+            transparent: true,
+            opacity: 0.9,
+            side: THREE.DoubleSide
+          })
+        );
+        pad.rotation.x = -Math.PI / 2;
+        pad.position.set(padX, top + 0.03, -o.y);
+        addObstacleMesh(pad);
+
+        var padRing = new THREE.Mesh(
+          new THREE.RingGeometry(padR * 0.82, padR, 32),
+          shipMarkMat
+        );
+        padRing.rotation.x = -Math.PI / 2;
+        padRing.position.set(padX, top + 0.05, -o.y);
+        addObstacleMesh(padRing);
+
+        var barW = Math.max(0.35, padR * 0.16);
+        var barH = padR * 0.95;
+        var barGap = padR * 0.42;
+        [-barGap, barGap].forEach(function (ox) {
+          addObstacleBox(
+            shipMarkMat,
+            padX + ox, top + 0.08, -o.y,
+            barW, 0.04, barH
+          );
+        });
+        addObstacleBox(
+          shipMarkMat,
+          padX, top + 0.08, -o.y,
+          barGap * 2, 0.04, barW
+        );
+      }
+
+      function addLighthouseObstacle(o) {
+        var base = obstacleBase(o);
+        var top = Math.max(base + 4.0, Number(o.height) || 30.0);
+        var radius = Math.max(1.2, Number(o.radius) || 4.0);
+        var segments = 8;
+        var segH = (top - base) / segments;
+        for (var i = 0; i < segments; i++) {
+          var r = radius * (1.0 - 0.22 * (i / segments));
+          var mat = (i % 2 === 0) ? lighthouseWhiteMat : lighthouseRedMat;
+          addObstacleCylinder(
+            mat,
+            o.x, base + segH * (i + 0.5), -o.y,
+            r, segH
+          );
+        }
+
+        // Galeria e lanterna luminosa no topo.
+        addObstacleCylinder(craneDarkMat, o.x, top + 0.5, -o.y, radius * 0.92, 1.0);
+        addObstacleCylinder(
+          lighthouseLampMat,
+          o.x, top + 2.0, -o.y,
+          radius * 0.5, 2.2
+        );
+        addObstacleCylinder(craneDarkMat, o.x, top + 3.4, -o.y, radius * 0.62, 0.6);
+        var cap = new THREE.Mesh(
+          new THREE.ConeGeometry(radius * 0.62, 1.4, 16),
+          lighthouseRedMat
+        );
+        cap.position.set(o.x, top + 4.4, -o.y);
+        addObstacleMesh(cap);
+      }
+
+      function addBridgeDeckObstacle(o) {
+        var base = obstacleBase(o);
+        var top = Math.max(base + 1.0, Number(o.height) || 10.0);
+        var w = Math.max(4.0, Number(o.width) || 20.0);
+        var d = Math.max(2.0, Number(o.depth) || 8.0);
+        var slabH = top - base;
+
+        // Tabuleiro ocupa somente a faixa baseHeight..height, mantendo o vão
+        // livre abaixo de baseHeight para o drone passar.
+        addObstacleBox(
+          bridgeDeckMat,
+          o.x, base + slabH * 0.5, -o.y,
+          w, slabH, d
+        );
+
+        // Muretas laterais cinza-claro no topo.
+        var railH = Math.max(0.8, Math.min(1.4, slabH * 0.22));
+        var railT = Math.max(0.4, Math.min(0.8, d * 0.06));
+        addObstacleBox(
+          bridgeRailMat,
+          o.x, top + railH * 0.5, -o.y - d * 0.5 + railT * 0.5,
+          w, railH, railT
+        );
+        addObstacleBox(
+          bridgeRailMat,
+          o.x, top + railH * 0.5, -o.y + d * 0.5 - railT * 0.5,
+          w, railH, railT
+        );
+      }
+
       var movingObstacles = [];
       var lastExternalMovingUpdate = 0;
       var instDummy = new THREE.Object3D();
@@ -1303,6 +1633,12 @@
           ? new THREE.DodecahedronGeometry(Math.max(1.0, (w + d) * 0.25), 1)
           : new THREE.BoxGeometry(w, h, d);
         var mesh = new THREE.Mesh(geo, movingObstacleMat);
+        if (o.type === 'ship') {
+          mesh.material = shipHullMat;
+        } else if (o.type === 'container') {
+          var cmIdx = Math.abs(Math.round((Number(o.x) || 0) + (Number(o.y) || 0))) % containerMats.length;
+          mesh.material = containerMats[cmIdx];
+        }
         mesh.position.set(Number(o.x) || 0, baseZ, -(Number(o.y) || 0));
         mesh.castShadow = true;
         mesh.receiveShadow = true;
@@ -1466,7 +1802,7 @@
         var concreteBoxMatrices = [];
         var woodBoxMatrices = [];
 
-        data.obstacles.forEach(function (o) {
+        data.obstacles.forEach(function (o, oIndex) {
           var hasMotion = !!(o.isMoving || (o.patrolAmpX && o.patrolAmpX !== 0) || (o.patrolAmpY && o.patrolAmpY !== 0));
           if (hasMotion) {
             addMovingObstacle(o);
@@ -1530,6 +1866,21 @@
             }
             case 'tower':
               addTower(o);
+              break;
+            case 'container':
+              addContainerObstacle(o, oIndex);
+              break;
+            case 'crane':
+              addCraneObstacle(o);
+              break;
+            case 'ship':
+              addShipObstacle(o);
+              break;
+            case 'lighthouse':
+              addLighthouseObstacle(o);
+              break;
+            case 'bridgeDeck':
+              addBridgeDeckObstacle(o);
               break;
             case 'rock': {
               var radius = Math.max(1.0, o.radius || 1.5);
@@ -1688,6 +2039,77 @@
       var droneGroup = new THREE.Group();
       droneGroup.rotation.order = 'YXZ';
       var dronePropellers = [];
+
+      // ── Estado atual da missão (para o pacote de carga e marcadores) ──
+      var missionState = {
+        active: false,
+        kind: '',
+        isCarryingCargo: false,
+        cargoLabel: '',
+        isRecording: false,
+        isSubjectFramed: false,
+        filmingProgress: 0.0,
+        activeAction: ''
+      };
+
+      // Pacote de carga suspenso sob o chassi do drone.
+      var cargoPackageGroup = new THREE.Group();
+      (function buildCargoPackage() {
+        var packageMat = new THREE.MeshStandardMaterial({
+          color: 0xf2a33a,
+          roughness: 0.55,
+          metalness: 0.2
+        });
+        var strapMat = new THREE.MeshStandardMaterial({
+          color: 0x111417,
+          roughness: 0.82,
+          metalness: 0.1
+        });
+        var ledMat = new THREE.MeshBasicMaterial({ color: 0x38ff8a });
+
+        var box = new THREE.Mesh(
+          new THREE.BoxGeometry(0.145, 0.10, 0.145),
+          packageMat
+        );
+        box.position.y = -0.055;
+        box.castShadow = true;
+        cargoPackageGroup.add(box);
+
+        var strapX = new THREE.Mesh(
+          new THREE.BoxGeometry(0.028, 0.112, 0.152),
+          strapMat
+        );
+        strapX.position.y = -0.055;
+        cargoPackageGroup.add(strapX);
+
+        var strapZ = new THREE.Mesh(
+          new THREE.BoxGeometry(0.152, 0.112, 0.028),
+          strapMat
+        );
+        strapZ.position.y = -0.055;
+        cargoPackageGroup.add(strapZ);
+
+        var led = new THREE.Mesh(
+          new THREE.SphereGeometry(0.014, 8, 8),
+          ledMat
+        );
+        led.position.set(0.045, -0.075, 0.076);
+        cargoPackageGroup.add(led);
+
+        [-0.05, 0.05].forEach(function (dx) {
+          [-0.05, 0.05].forEach(function (dz) {
+            var tether = new THREE.Mesh(
+              new THREE.BoxGeometry(0.008, 0.09, 0.008),
+              strapMat
+            );
+            tether.position.set(dx, -0.005, dz);
+            cargoPackageGroup.add(tether);
+          });
+        });
+
+        cargoPackageGroup.visible = false;
+      })();
+      droneGroup.add(cargoPackageGroup);
       var droneAccentMat = null;
       var droneArmMat = null;
       var droneMotorMat = null;
@@ -2886,6 +3308,10 @@
         if (crashLed.parent !== droneGroup) {
           droneGroup.add(crashLed);
         }
+        if (cargoPackageGroup.parent !== droneGroup) {
+          droneGroup.add(cargoPackageGroup);
+        }
+        cargoPackageGroup.visible = !!missionState.isCarryingCargo && missionState.active;
         crashLed.position.set(0, nextType === 'xclass' ? 0.13 : 0.10, nextType === 'xclass' ? 0.24 : 0.18);
 
         clearDroneGroup(ghostGroup, null);
@@ -3742,6 +4168,11 @@
       var missionActiveIndex = 0;
       var missionModeOn = false;
       var missionActiveBeacon = null;
+      var missionAnimatedMarkers = [];
+      var missionSubjectMarker = null;
+      var missionSubjectGlowMats = [];
+      var missionSubjectIsActive = false;
+      var missionStructureKey = null;
 
       function clearMissionMarkers() {
         while (missionGroup.children.length > 0) {
@@ -3750,59 +4181,308 @@
         }
         missionCheckpoints = [];
         missionActiveBeacon = null;
+        missionAnimatedMarkers = [];
+        missionSubjectMarker = null;
+        missionSubjectGlowMats = [];
+        missionSubjectIsActive = false;
+        missionStructureKey = null;
       }
 
-      function buildMissionCheckpoint(cp, isActive, isDone) {
+      function buildMissionStructureKey(data) {
+        var cps = data.checkpoints || [];
+        var parts = [
+          data.id || '',
+          Number(data.activeIndex) || 0,
+          cps.length
+        ];
+        for (var i = 0; i < cps.length; i++) {
+          var c = cps[i] || {};
+          parts.push([
+            c.x, c.y, c.z, c.action,
+            c.requireLanding ? 1 : 0, c.captureRadius,
+            c.subjectX, c.subjectY, c.subjectZ
+          ].join(':'));
+        }
+        return parts.join('|');
+      }
+
+      function applyMissionSubjectFraming() {
+        var framed = missionSubjectIsActive && !!missionState.isSubjectFramed;
+        var color = framed ? 0x00ff88 : 0xffb300;
+        for (var i = 0; i < missionSubjectGlowMats.length; i++) {
+          missionSubjectGlowMats[i].color.setHex(color);
+        }
+      }
+
+      function registerMissionPulse(obj, amp, speed, spin) {
+        missionAnimatedMarkers.push({
+          obj: obj,
+          amp: amp,
+          speed: speed,
+          phase: 0.0,
+          spin: spin || 0.0
+        });
+      }
+
+      function addMissionRing(group, inner, outer, color, opacity, y) {
+        var mat = new THREE.MeshBasicMaterial({
+          color: color,
+          transparent: true,
+          opacity: opacity,
+          side: THREE.DoubleSide,
+          depthWrite: false
+        });
+        var ring = new THREE.Mesh(
+          new THREE.RingGeometry(Math.max(0.3, inner), Math.max(inner + 0.3, outer), 40),
+          mat
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = y || 0.0;
+        group.add(ring);
+        return ring;
+      }
+
+      function addMissionLocalBox(group, mat, w, h, d, x, y, z) {
+        var mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        mesh.position.set(x, y, z);
+        group.add(mesh);
+        return mesh;
+      }
+
+      function buildPickupZone(cpGroup, radius, isActive, isDone) {
+        var color = 0xffa726;
+        var opacity = isActive ? 0.95 : (isDone ? 0.24 : 0.58);
+        addMissionRing(cpGroup, Math.max(0.5, radius - 0.8), radius, color, opacity, 0.02);
+        addMissionRing(
+          cpGroup,
+          Math.max(0.3, radius * 0.48), radius * 0.58,
+          0xffd180, opacity * 0.85, 0.05
+        );
+
+        // Caixa holográfica pulsante no centro da zona de coleta.
+        var holo = new THREE.Group();
+        var size = Math.max(1.4, radius * 0.42);
+        var boxMat = new THREE.MeshBasicMaterial({
+          color: 0xffb74d,
+          transparent: true,
+          opacity: isActive ? 0.30 : 0.16,
+          side: THREE.DoubleSide,
+          depthWrite: false
+        });
+        var holoBox = new THREE.Mesh(new THREE.BoxGeometry(size, size, size), boxMat);
+        holoBox.position.y = size * 0.5 + 0.15;
+        holo.add(holoBox);
+
+        var edgeMat = new THREE.LineBasicMaterial({
+          color: 0xffd180,
+          transparent: true,
+          opacity: isActive ? 0.9 : 0.5
+        });
+        var edges = new THREE.LineSegments(
+          new THREE.EdgesGeometry(holoBox.geometry),
+          edgeMat
+        );
+        edges.position.copy(holoBox.position);
+        holo.add(edges);
+        cpGroup.add(holo);
+        registerMissionPulse(holo, 0.08, 2.4, 0.7);
+
+        // Balizas de canto.
+        var beaconMat = new THREE.MeshBasicMaterial({ color: 0xffc46b });
+        for (var b = 0; b < 4; b++) {
+          var ang = (b / 4) * Math.PI * 2 + Math.PI * 0.25;
+          var bx = Math.cos(ang) * radius * 0.82;
+          var bz = Math.sin(ang) * radius * 0.82;
+          addMissionLocalBox(cpGroup, beaconMat, 0.22, 2.0, 0.22, bx, 1.0, bz);
+        }
+      }
+
+      function buildDropoffZone(cpGroup, radius, isActive, isDone) {
+        var color = 0x00e676;
+        var opacity = isActive ? 0.95 : (isDone ? 0.22 : 0.55);
+
+        var pad = new THREE.Mesh(
+          new THREE.CircleGeometry(radius * 0.96, 44),
+          new THREE.MeshBasicMaterial({
+            color: 0x0b3d2e,
+            transparent: true,
+            opacity: opacity * 0.45,
+            side: THREE.DoubleSide,
+            depthWrite: false
+          })
+        );
+        pad.rotation.x = -Math.PI / 2;
+        pad.position.y = 0.01;
+        cpGroup.add(pad);
+
+        addMissionRing(cpGroup, Math.max(0.5, radius - 0.9), radius, color, opacity, 0.03);
+        addMissionRing(
+          cpGroup,
+          Math.max(0.4, radius * 0.52), radius * 0.66,
+          0x69f0ae, opacity * 0.9, 0.06
+        );
+        var centerRing = addMissionRing(
+          cpGroup,
+          0.3, Math.max(0.9, radius * 0.2),
+          0xffffff, opacity, 0.09
+        );
+        registerMissionPulse(centerRing, 0.22, 2.0, 0.0);
+
+        // Marcação "H" do heliponto.
+        var markMat = new THREE.MeshBasicMaterial({
+          color: 0xd7ffe6,
+          transparent: true,
+          opacity: opacity * 0.9
+        });
+        var barLen = Math.max(1.4, radius * 0.5);
+        var barW = Math.max(0.25, radius * 0.08);
+        var gap = Math.max(0.5, radius * 0.18);
+        addMissionLocalBox(cpGroup, markMat, barW, 0.04, barLen, -gap, 0.11, 0);
+        addMissionLocalBox(cpGroup, markMat, barW, 0.04, barLen, gap, 0.11, 0);
+        addMissionLocalBox(cpGroup, markMat, gap * 2, 0.04, barW, 0, 0.11, 0);
+      }
+
+      function buildFilmZone(cpGroup, cp, radius, isActive, isDone, state) {
+        var cyan = 0x00e5ff;
+        var magenta = 0xff00cc;
+        var ringColor = isActive ? cyan : magenta;
+        var opacity = isActive ? 0.92 : (isDone ? 0.24 : 0.55);
+
+        var outerRing = addMissionRing(
+          cpGroup,
+          Math.max(0.5, radius - 0.8), radius,
+          ringColor, opacity, 0.02
+        );
+        registerMissionPulse(outerRing, 0.05, 1.6, 0.0);
+        addMissionRing(
+          cpGroup,
+          Math.max(0.3, radius * 0.34), radius * 0.48,
+          magenta, opacity * 0.8, 0.05
+        );
+
+        var hasSubject = typeof cp.subjectX === 'number' &&
+          typeof cp.subjectY === 'number' &&
+          typeof cp.subjectZ === 'number';
+        if (!hasSubject) return;
+
+        var framed = !!(state && state.isSubjectFramed && isActive);
+        var beamColor = framed ? 0x00ff88 : 0xffb300;
+        var subject = new THREE.Group();
+        subject.position.set(cp.subjectX, cp.subjectZ, -cp.subjectY);
+
+        var beamH = Math.max(8.0, cp.subjectZ * 0.6 + 6.0);
+        var beamMat = new THREE.MeshBasicMaterial({
+          color: beamColor,
+          transparent: true,
+          opacity: 0.30,
+          side: THREE.DoubleSide,
+          depthWrite: false
+        });
+        beamMat.userData.baseOpacity = 0.30;
+        var beam = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.55, 0.95, beamH, 16, 1, true),
+          beamMat
+        );
+        beam.position.y = beamH * 0.5;
+        subject.add(beam);
+
+        var glowMat = new THREE.MeshBasicMaterial({
+          color: beamColor,
+          transparent: true,
+          opacity: 0.90
+        });
+        glowMat.userData.baseOpacity = 0.90;
+        var glowRadius = Math.max(1.4, radius * 0.12);
+        var glow = new THREE.Mesh(
+          new THREE.SphereGeometry(glowRadius, 16, 16),
+          glowMat
+        );
+        subject.add(glow);
+
+        var torusMat = new THREE.MeshBasicMaterial({
+          color: beamColor,
+          transparent: true,
+          opacity: 0.70
+        });
+        torusMat.userData.baseOpacity = 0.70;
+        var torus = new THREE.Mesh(
+          new THREE.TorusGeometry(Math.max(2.2, radius * 0.18), 0.2, 8, 28),
+          torusMat
+        );
+        torus.rotation.x = -Math.PI / 2;
+        subject.add(torus);
+
+        missionGroup.add(subject);
+        missionSubjectMarker = subject;
+        missionSubjectGlowMats = [beamMat, glowMat, torusMat];
+        missionSubjectIsActive = isActive;
+        registerMissionPulse(glow, 0.14, 3.0, 0.0);
+      }
+
+      function buildMissionCheckpoint(cp, isActive, isDone, state) {
         var cpGroup = new THREE.Group();
         cpGroup.position.set(cp.x, cp.z, -cp.y);
 
-        var color = cp.requireLanding
-          ? 0x00ff88
-          : (isActive ? 0xffcc00 : (isDone ? 0x5f7486 : 0x2de2e6));
+        var action = cp.action ||
+          (cp.requireLanding ? 'land'
+            : (Number(cp.requiredHoverSec) > 0 ? 'hover' : 'flyThrough'));
         var radius = Math.max(2.0, Number(cp.captureRadius) || 6.0);
-        var ringMat = new THREE.MeshBasicMaterial({
-          color: color,
-          transparent: true,
-          opacity: isActive ? 0.92 : (isDone ? 0.18 : 0.45),
-          side: THREE.DoubleSide
-        });
-        var ring = new THREE.Mesh(
-          new THREE.RingGeometry(Math.max(0.4, radius - 0.55), radius, 36),
-          ringMat
-        );
-        ring.rotation.x = -Math.PI / 2;
-        cpGroup.add(ring);
 
-        if (cp.requireLanding) {
-          var innerRing = new THREE.Mesh(
-            new THREE.RingGeometry(0.6, Math.max(1.2, radius * 0.45), 28),
-            new THREE.MeshBasicMaterial({
-              color: 0xffffff,
-              transparent: true,
-              opacity: isActive ? 0.85 : 0.35,
-              side: THREE.DoubleSide
-            })
-          );
-          innerRing.rotation.x = -Math.PI / 2;
-          innerRing.position.y = 0.05;
-          cpGroup.add(innerRing);
+        if (action === 'pickupCargo') {
+          buildPickupZone(cpGroup, radius, isActive, isDone);
+        } else if (action === 'dropoffCargo') {
+          buildDropoffZone(cpGroup, radius, isActive, isDone);
+        } else if (action === 'filmSubject') {
+          buildFilmZone(cpGroup, cp, radius, isActive, isDone, state);
         } else {
-          var pillarH = isActive ? 10.0 : 6.0;
-          var pillar = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.18, 0.32, pillarH, 10, 1, true),
-            new THREE.MeshBasicMaterial({
-              color: color,
-              transparent: true,
-              opacity: isActive ? 0.38 : 0.16,
-              side: THREE.DoubleSide
-            })
+          var color = cp.requireLanding
+            ? 0x00ff88
+            : (isActive ? 0xffcc00 : (isDone ? 0x5f7486 : 0x2de2e6));
+          var ringMat = new THREE.MeshBasicMaterial({
+            color: color,
+            transparent: true,
+            opacity: isActive ? 0.92 : (isDone ? 0.18 : 0.45),
+            side: THREE.DoubleSide
+          });
+          var ring = new THREE.Mesh(
+            new THREE.RingGeometry(Math.max(0.4, radius - 0.55), radius, 36),
+            ringMat
           );
-          cpGroup.add(pillar);
+          ring.rotation.x = -Math.PI / 2;
+          cpGroup.add(ring);
+
+          if (cp.requireLanding) {
+            var innerRing = new THREE.Mesh(
+              new THREE.RingGeometry(0.6, Math.max(1.2, radius * 0.45), 28),
+              new THREE.MeshBasicMaterial({
+                color: 0xffffff,
+                transparent: true,
+                opacity: isActive ? 0.85 : 0.35,
+                side: THREE.DoubleSide
+              })
+            );
+            innerRing.rotation.x = -Math.PI / 2;
+            innerRing.position.y = 0.05;
+            cpGroup.add(innerRing);
+          } else {
+            var pillarH = isActive ? 10.0 : 6.0;
+            var pillar = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.18, 0.32, pillarH, 10, 1, true),
+              new THREE.MeshBasicMaterial({
+                color: color,
+                transparent: true,
+                opacity: isActive ? 0.38 : 0.16,
+                side: THREE.DoubleSide
+              })
+            );
+            cpGroup.add(pillar);
+          }
+
+          if (isActive) {
+            missionActiveBeacon = cpGroup;
+          }
         }
 
-        if (isActive) {
-          missionActiveBeacon = cpGroup;
-        }
         missionGroup.add(cpGroup);
       }
 
@@ -3820,13 +4500,39 @@
 
         missionModeOn = !!data.active;
         missionActiveIndex = Number(data.activeIndex) || 0;
+        missionState.active = missionModeOn;
+        missionState.kind = data.kind || '';
+        missionState.isCarryingCargo = !!data.isCarryingCargo;
+        missionState.cargoLabel = data.cargoLabel || '';
+        missionState.isRecording = !!data.isRecording;
+        missionState.isSubjectFramed = !!data.isSubjectFramed;
+        missionState.filmingProgress = Number(data.filmingProgress) || 0.0;
+        missionState.activeAction = data.activeAction || '';
+        cargoPackageGroup.visible = missionModeOn && missionState.isCarryingCargo;
+
+        var nextStructureKey = buildMissionStructureKey(data);
+        if (missionModeOn &&
+            nextStructureKey === missionStructureKey &&
+            missionGroup.children.length > 0) {
+          // Apenas campos dinâmicos (carga, gravação, progresso) mudaram:
+          // atualiza a coloração do alvo sem reconstruir os marcadores.
+          applyMissionSubjectFraming();
+          return;
+        }
+
         clearMissionMarkers();
 
         if (!missionModeOn) return;
+        missionStructureKey = nextStructureKey;
         var cps = data.checkpoints || [];
         for (var i = 0; i < cps.length; i++) {
           missionCheckpoints.push(cps[i]);
-          buildMissionCheckpoint(cps[i], i === missionActiveIndex, i < missionActiveIndex);
+          buildMissionCheckpoint(
+            cps[i],
+            i === missionActiveIndex,
+            i < missionActiveIndex,
+            data
+          );
         }
         if (missionActiveIndex >= 0 && missionActiveIndex + 1 < missionCheckpoints.length) {
           buildGateTrail(
@@ -4557,9 +5263,34 @@
           var pulseTarget = raceActiveGateGroup || raceGroup.children[0];
           pulseTarget.scale.setScalar(pulse);
         }
-        if (missionModeOn && missionActiveBeacon) {
-          var mPulse = 1.0 + 0.08 * Math.sin(performance.now() / 220.0);
-          missionActiveBeacon.scale.set(mPulse, 1.0, mPulse);
+        if (missionModeOn) {
+          if (missionActiveBeacon) {
+            var mPulse = 1.0 + 0.08 * Math.sin(now / 220.0);
+            missionActiveBeacon.scale.set(mPulse, 1.0, mPulse);
+          }
+          for (var mi = 0; mi < missionAnimatedMarkers.length; mi++) {
+            var marker = missionAnimatedMarkers[mi];
+            if (!marker.obj) continue;
+            var markerScale = 1.0 +
+              marker.amp * Math.sin(now * 0.001 * marker.speed + marker.phase);
+            marker.obj.scale.setScalar(markerScale);
+            if (marker.spin) marker.obj.rotation.y += marker.spin * frameDt;
+          }
+          if (missionSubjectGlowMats.length > 0) {
+            var subjectFramed = missionSubjectIsActive &&
+              !!missionState.isSubjectFramed;
+            var framedBlink = 0.62 + 0.38 * Math.abs(
+              Math.sin(now * (subjectFramed ? 0.006 : 0.0025))
+            );
+            for (var gi = 0; gi < missionSubjectGlowMats.length; gi++) {
+              var glowMaterial = missionSubjectGlowMats[gi];
+              var baseOpacity = glowMaterial.userData &&
+                typeof glowMaterial.userData.baseOpacity === 'number'
+                ? glowMaterial.userData.baseOpacity
+                : glowMaterial.opacity;
+              glowMaterial.opacity = baseOpacity * framedBlink;
+            }
+          }
         }
 
         crashLed.visible = !droneState.isCrashed ||

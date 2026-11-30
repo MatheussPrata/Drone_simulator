@@ -189,6 +189,12 @@ class _MiniMapWidgetState extends State<MiniMapWidget> {
         return const Color(0xFF14261B);
       case WorldScenario.canyon:
         return const Color(0xFF261E16);
+      case WorldScenario.industrial:
+        return const Color(0xFF20262B);
+      case WorldScenario.harbor:
+        return const Color(0xFF142430);
+      case WorldScenario.alpine:
+        return const Color(0xFF17281E);
     }
   }
 
@@ -205,10 +211,10 @@ class _MiniMapWidgetState extends State<MiniMapWidget> {
         : widget.yaw;
     final double radarHeading = ctrl?.radarHeadingDeg ?? curYaw;
     final double mapRotationDeg = _rotateWithDrone ? -radarHeading : 0.0;
-    final bool isGeofenceWarning =
-        ctrl?.isGeofenceWarning ?? ctrl?.physics.state.isGeofenceWarning ?? false;
-    final bool useOfflineVector =
-        _manualOfflineOverride ?? _tileErrorDetected;
+    final bool isGeofenceWarning = ctrl?.isGeofenceWarning ??
+        ctrl?.physics.state.isGeofenceWarning ??
+        false;
+    final bool useOfflineVector = _manualOfflineOverride ?? _tileErrorDetected;
 
     _checkMapChange(activeMap);
 
@@ -316,8 +322,7 @@ class _MiniMapWidgetState extends State<MiniMapWidget> {
         ));
       } else {
         final fill = atRisk ? const Color(0x88EF4444) : const Color(0x3D38BDF8);
-        final border =
-            atRisk ? Colors.redAccent : const Color(0x7738BDF8);
+        final border = atRisk ? Colors.redAccent : const Color(0x7738BDF8);
         polygons.add(_rectPolygon(
           origin: activeMap.center,
           cx: o.x,
@@ -334,7 +339,8 @@ class _MiniMapWidgetState extends State<MiniMapWidget> {
     // ── Linhas táticas: grade offline, rastro, cone de visão e rota para portais ──
     final polylines = <Polyline>[];
     if (useOfflineVector || _tacticalDarkMode) {
-      final gridColor = Colors.cyanAccent.withOpacity(useOfflineVector ? 0.16 : 0.08);
+      final gridColor =
+          Colors.cyanAccent.withOpacity(useOfflineVector ? 0.16 : 0.08);
       for (var d = -500.0; d <= 500.0; d += 100.0) {
         polylines.add(Polyline(
           points: [
@@ -380,7 +386,8 @@ class _MiniMapWidgetState extends State<MiniMapWidget> {
     if (trail.length >= 2) {
       polylines.add(Polyline(
         points: [
-          ...trail.map((p) => FlightMap.metersToLatLng(p.$1, p.$2, activeMap.center)),
+          ...trail.map(
+              (p) => FlightMap.metersToLatLng(p.$1, p.$2, activeMap.center)),
           dronePosition,
         ],
         color: Colors.cyanAccent.withOpacity(0.65),
@@ -389,7 +396,8 @@ class _MiniMapWidgetState extends State<MiniMapWidget> {
     }
 
     // Portais e rota do circuito (Corrida / Time Attack)
-    final raceCourse = (ctrl != null && ctrl.isRaceMode) ? ctrl.raceCourse : null;
+    final raceCourse =
+        (ctrl != null && ctrl.isRaceMode) ? ctrl.raceCourse : null;
     final gateCircles = <CircleMarker>[];
     final gateMarkers = <Marker>[];
     if (raceCourse != null && raceCourse.gates.isNotEmpty) {
@@ -409,8 +417,8 @@ class _MiniMapWidgetState extends State<MiniMapWidget> {
       ));
 
       final activeGate = raceCourse.gates[activeIndex];
-      final activeGateLatLng =
-          FlightMap.metersToLatLng(activeGate.x, activeGate.y, activeMap.center);
+      final activeGateLatLng = FlightMap.metersToLatLng(
+          activeGate.x, activeGate.y, activeMap.center);
       polylines.add(Polyline(
         points: [dronePosition, activeGateLatLng],
         color: Colors.amberAccent,
@@ -472,6 +480,10 @@ class _MiniMapWidgetState extends State<MiniMapWidget> {
         (ctrl != null && ctrl.isMissionMode) ? ctrl.activeMission : null;
     final missionManager =
         (ctrl != null && ctrl.isMissionMode) ? ctrl.missionManager : null;
+    final missionAssessment =
+        activeMission != null ? ctrl?.activeMissionAssessment : null;
+    final outOfRangeCheckpoints =
+        missionAssessment?.outOfRangeCheckpointIndices.toSet() ?? const <int>{};
     final missionCircles = <CircleMarker>[];
     final missionMarkers = <Marker>[];
     if (activeMission != null && activeMission.checkpoints.isNotEmpty) {
@@ -502,11 +514,34 @@ class _MiniMapWidgetState extends State<MiniMapWidget> {
         final cp = activeMission.checkpoints[i];
         final isActive = i == activeIndex;
         final isDone = i < activeIndex;
-        final cpColor = cp.requireLanding
-            ? Colors.greenAccent
-            : (isActive
-                ? Colors.amberAccent
-                : (isDone ? Colors.white38 : Colors.tealAccent));
+        final isOutOfRange = outOfRangeCheckpoints.contains(i);
+        final action = cp.effectiveAction;
+
+        late Color cpColor;
+        late String markerLabel;
+        switch (action) {
+          case CheckpointAction.pickupCargo:
+            cpColor = Colors.amberAccent;
+            markerLabel = 'A';
+            break;
+          case CheckpointAction.dropoffCargo:
+            cpColor = Colors.greenAccent;
+            markerLabel = 'B';
+            break;
+          case CheckpointAction.filmSubject:
+            cpColor = isActive ? Colors.pinkAccent : Colors.cyanAccent;
+            markerLabel = 'REC';
+            break;
+          default:
+            cpColor = cp.requireLanding
+                ? Colors.greenAccent
+                : (isActive
+                    ? Colors.amberAccent
+                    : (isDone ? Colors.white38 : Colors.tealAccent));
+            markerLabel = cp.requireLanding ? 'P' : 'W${i + 1}';
+        }
+        if (isOutOfRange) cpColor = Colors.redAccent;
+
         final pos = FlightMap.metersToLatLng(cp.x, cp.y, activeMap.center);
         missionCircles.add(CircleMarker(
           point: pos,
@@ -514,34 +549,36 @@ class _MiniMapWidgetState extends State<MiniMapWidget> {
           useRadiusInMeter: true,
           color: cpColor.withOpacity(isActive ? 0.30 : 0.12),
           borderColor: cpColor,
-          borderStrokeWidth: isActive ? 2.2 : 1.0,
+          borderStrokeWidth: isActive || isOutOfRange ? 2.2 : 1.0,
         ));
-        if (isActive || cp.requireLanding || widget.showControls) {
-          missionMarkers.add(Marker(
-            point: pos,
-            width: isActive ? 26 : 20,
-            height: isActive ? 26 : 20,
-            child: Container(
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: isActive ? cpColor : Colors.black87,
-                border: Border.all(
-                  color: isActive ? Colors.black : cpColor,
-                  width: 1.2,
-                ),
-              ),
-              child: Text(
-                cp.requireLanding ? 'P' : 'W${i + 1}',
-                style: TextStyle(
-                  color: isActive ? Colors.black : cpColor,
-                  fontSize: isActive ? 9 : 7.5,
-                  fontWeight: FontWeight.w900,
-                ),
+        final isFilm = action == CheckpointAction.filmSubject;
+        final markerExtent =
+            isFilm ? (isActive ? 32.0 : 26.0) : (isActive ? 26.0 : 20.0);
+        missionMarkers.add(Marker(
+          point: pos,
+          width: markerExtent,
+          height: markerExtent,
+          child: Container(
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: (isActive || isOutOfRange) ? cpColor : Colors.black87,
+              border: Border.all(
+                color: isActive ? Colors.black : cpColor,
+                width: 1.2,
               ),
             ),
-          ));
-        }
+            child: Text(
+              markerLabel,
+              style: TextStyle(
+                color: (isActive || isOutOfRange) ? Colors.black : cpColor,
+                fontSize:
+                    isFilm ? (isActive ? 7.5 : 6.5) : (isActive ? 9 : 7.5),
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+          ),
+        ));
       }
     }
 
@@ -563,7 +600,9 @@ class _MiniMapWidgetState extends State<MiniMapWidget> {
               bounds: activeMap.bounds,
             ),
             interactionOptions: InteractionOptions(
-              flags: widget.showControls ? InteractiveFlag.all : InteractiveFlag.none,
+              flags: widget.showControls
+                  ? InteractiveFlag.all
+                  : InteractiveFlag.none,
             ),
           ),
           children: [
@@ -659,6 +698,15 @@ class _MiniMapWidgetState extends State<MiniMapWidget> {
                   borderColor: Colors.blueAccent.withOpacity(0.85),
                   borderStrokeWidth: 1.5,
                 ),
+                if (ctrl != null && ctrl.radioMaxRangeM > 0.0)
+                  CircleMarker(
+                    point: activeMap.homePosition,
+                    radius: ctrl.radioMaxRangeM,
+                    useRadiusInMeter: true,
+                    color: Colors.amberAccent.withOpacity(0.045),
+                    borderColor: Colors.amberAccent.withOpacity(0.55),
+                    borderStrokeWidth: 1.4,
+                  ),
               ],
             ),
 

@@ -316,6 +316,43 @@ class DronePhysicsParams {
 
   /// Distância projetada no eixo X/Y para frame em X (45°).
   double get armOffsetXY => armLengthM * 0.7071067811865476;
+
+  DronePhysicsParams copyWith({
+    double? massKg,
+    double? gravity,
+    double? armLengthM,
+    double? rotorRadiusM,
+    Vec3? inertia,
+    double? rotorInertia,
+    double? maxMotorRadPerSec,
+    double? maxTotalThrustN,
+    double? torqueToThrustRatio,
+    double? motorTimeConstantSec,
+    Vec3? dragAreaCdA,
+    double? bladeFlappingDrag,
+    double? angularDamping,
+    double? airDensitySeaLevel,
+    double? batteryCapacityWh,
+  }) {
+    return DronePhysicsParams(
+      massKg: massKg ?? this.massKg,
+      gravity: gravity ?? this.gravity,
+      armLengthM: armLengthM ?? this.armLengthM,
+      rotorRadiusM: rotorRadiusM ?? this.rotorRadiusM,
+      inertia: inertia ?? this.inertia,
+      rotorInertia: rotorInertia ?? this.rotorInertia,
+      maxMotorRadPerSec: maxMotorRadPerSec ?? this.maxMotorRadPerSec,
+      maxTotalThrustN: maxTotalThrustN ?? this.maxTotalThrustN,
+      torqueToThrustRatio: torqueToThrustRatio ?? this.torqueToThrustRatio,
+      motorTimeConstantSec:
+          motorTimeConstantSec ?? this.motorTimeConstantSec,
+      dragAreaCdA: dragAreaCdA ?? this.dragAreaCdA,
+      bladeFlappingDrag: bladeFlappingDrag ?? this.bladeFlappingDrag,
+      angularDamping: angularDamping ?? this.angularDamping,
+      airDensitySeaLevel: airDensitySeaLevel ?? this.airDensitySeaLevel,
+      batteryCapacityWh: batteryCapacityWh ?? this.batteryCapacityWh,
+    );
+  }
 }
 
 /// Comandos normalizados dos joysticks (-1.0 a 1.0).
@@ -458,6 +495,7 @@ class QuadrotorPhysicsEngine {
   double _simTime = 0.0;
   double _accumulator = 0.0;
   bool _armed = false;
+  double _payloadMassKg = 0.0;
   bool _isGrounded = true;
   double _lastGroundEffect = 1.0;
   bool _inVrs = false;
@@ -507,7 +545,9 @@ class QuadrotorPhysicsEngine {
     DroneProfile profile, {
     DroneTuning? tuning,
     DroneModel? model,
+    double payloadMassKg = 0.0,
   }) {
+    final safePayload = payloadMassKg < 0.0 ? 0.0 : payloadMassKg;
     final DronePhysicsParams base;
     switch (profile.type) {
       case DroneProfileType.mini249g:
@@ -535,7 +575,11 @@ class QuadrotorPhysicsEngine {
         break;
     }
 
-    if (tuning == null && model == null) return base;
+    if (tuning == null && model == null) {
+      return safePayload <= 0.0
+          ? base
+          : base.copyWith(massKg: base.massKg + safePayload);
+    }
 
     final effectiveTuning = tuning ?? const DroneTuning();
     final motor = WorkshopPartsCatalog.motorById(effectiveTuning.motorPartId) ??
@@ -587,7 +631,7 @@ class QuadrotorPhysicsEngine {
             .clamp(0.30, 3.00);
 
     return DronePhysicsParams(
-      massKg: base.massKg * massScale + extraMassKg,
+      massKg: base.massKg * massScale + extraMassKg + safePayload,
       gravity: base.gravity,
       armLengthM: base.armLengthM,
       rotorRadiusM: base.rotorRadiusM,
@@ -609,6 +653,25 @@ class QuadrotorPhysicsEngine {
 
   void updateParams(DronePhysicsParams newParams) {
     params = newParams;
+    _payloadMassKg = 0.0;
+  }
+
+  /// Massa de carga atualmente considerada pelo motor de física.
+  double get payloadMassKg => _payloadMassKg;
+
+  /// Atualiza a massa de carga em voo sem resetar posição, velocidade ou
+  /// atitude. A massa base é preservada e apenas o payload é recalculado.
+  void updatePayloadMassKg(double payloadMassKg) {
+    final safePayload = payloadMassKg < 0.0 ? 0.0 : payloadMassKg;
+    if ((safePayload - _payloadMassKg).abs() < 1e-9) return;
+    final baseMass = params.massKg - _payloadMassKg;
+    if (baseMass <= 0.0) {
+      _payloadMassKg = safePayload;
+      params = params.copyWith(massKg: safePayload);
+      return;
+    }
+    _payloadMassKg = safePayload;
+    params = params.copyWith(massKg: baseMass + safePayload);
   }
 
   bool get isArmed => _armed;

@@ -10,6 +10,7 @@ import 'package:drone_simulator/models/workshop.dart';
 import 'package:drone_simulator/services/records_repository.dart';
 import 'package:drone_simulator/services/remote_catalog_service.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
+import 'package:drone_simulator/simulation/world_generator.dart';
 import 'package:drone_simulator/ui/screens/workshop_screen.dart';
 import 'package:drone_simulator/widgets/game_hud_overlay.dart';
 
@@ -43,6 +44,22 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
   bool _audioEnabled = true;
   bool _hapticsEnabled = true;
   bool _ghostEnabled = true;
+  MapCategory? _mapFilter;
+
+  /// Missões legadas mantêm o acesso histórico sem o gate de rádio, igual ao
+  /// comportamento de seleção do SimulatorController.
+  static const Set<String> _legacyMissionIds = {
+    'circuit_4gates',
+    'perimeter_scan',
+    'runway_run',
+    'fpv_slalom',
+    'industrial_slalom',
+    'porto_long_range',
+    'alpine_panorama',
+    'tower_inspection',
+    'roof_precision_landing',
+    'nfz_safe_patrol',
+  };
 
   @override
   void initState() {
@@ -82,6 +99,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
       if (_records.hasSavedControlSettings) {
         _controlSettings = _records.controlSettings;
       }
+      _refreshMissionSelection(preferEligible: true);
     });
     unawaited(_applyCachedRemoteCatalog());
   }
@@ -105,6 +123,93 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
       });
     } catch (_) {
       // Cache ausente ou inválido não deve impedir a home de abrir.
+    }
+  }
+
+  RadioModel get _activeRadio {
+    final state = _records.workshopState.radioState;
+    return RadioCatalog.byId(state.selectedRadioId) ??
+        RadioCatalog.defaultRadios.first;
+  }
+
+  int get _activeRadioLevel =>
+      _records.workshopState.radioState.upgradeLevelFor(_activeRadio.id);
+
+  double get _activeRadioRange => _activeRadio.rangeForLevel(_activeRadioLevel);
+
+  MissionRadioAssessment _assessMission(AerialMission mission) {
+    return MissionRadioEvaluator.evaluate(
+      mission: mission,
+      radio: _activeRadio,
+      radioLevel: _activeRadioLevel,
+      obstacles: WorldGenerator.generateFor(_selectedMap),
+    );
+  }
+
+  bool _requiresRadioGate(AerialMission mission) =>
+      !_legacyMissionIds.contains(mission.id);
+
+  AerialMission? get _selectedMission {
+    final missions = AerialMission.forMap(_selectedMap);
+    for (final mission in missions) {
+      if (mission.id == _selectedMissionId) return mission;
+    }
+    return missions.isEmpty ? null : missions.first;
+  }
+
+  /// Mantém a seleção de missão coerente com o alcance atual do rádio.
+  void _refreshMissionSelection({bool preferEligible = false}) {
+    final missions = AerialMission.forMap(_selectedMap);
+    if (missions.isEmpty) {
+      _selectedMissionId = null;
+      return;
+    }
+    if (_selectedMissionId == null ||
+        !missions.any((m) => m.id == _selectedMissionId)) {
+      _selectedMissionId = missions.first.id;
+    }
+    if (!preferEligible) return;
+    final selected = _selectedMission;
+    if (selected == null ||
+        !_requiresRadioGate(selected) ||
+        _assessMission(selected).isEligible) {
+      return;
+    }
+    for (final mission in missions) {
+      if (!_requiresRadioGate(mission) || _assessMission(mission).isEligible) {
+        _selectedMissionId = mission.id;
+        return;
+      }
+    }
+  }
+
+  String _mapCategoryLabel(MapCategory category) {
+    switch (category) {
+      case MapCategory.freeFlight:
+        return 'Voo Livre';
+      case MapCategory.fpv:
+        return 'FPV';
+      case MapCategory.missions:
+        return 'Missões';
+      case MapCategory.mixed:
+        return 'Misto';
+    }
+  }
+
+  String _missionKindLabel(MissionKind kind) {
+    switch (kind) {
+      case MissionKind.cargoDelivery:
+        return '📦 Entrega';
+      case MissionKind.aerialFilming:
+        return '🎬 Filmagem';
+      case MissionKind.towerInspection:
+        return '📡 Inspeção';
+      case MissionKind.noFlyPatrol:
+        return '🛡️ Patrulha';
+      case MissionKind.roofPrecisionLanding:
+        return '🏠 Pouso';
+      case MissionKind.waypointRoute:
+        return '🧭 Rota';
     }
   }
 
@@ -139,6 +244,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
         _selectedModel.id,
         fallback: _droneTuning,
       );
+      _refreshMissionSelection(preferEligible: true);
     });
   }
 
@@ -157,16 +263,32 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
           );
         }
       } else if (mode == SimulatorMode.missions) {
-        final missions = AerialMission.forMap(_selectedMap);
-        if (_selectedMissionId == null ||
-            !missions.any((m) => m.id == _selectedMissionId)) {
-          _selectedMissionId = missions.first.id;
-        }
+        _refreshMissionSelection(preferEligible: true);
       }
     });
   }
 
   Future<void> _startFlight() async {
+    if (_selectedMode == SimulatorMode.missions) {
+      final mission = _selectedMission;
+      if (mission != null) {
+        final assessment = _assessMission(mission);
+        if (_requiresRadioGate(mission) && !assessment.isEligible) {
+          ScaffoldMessenger.of(context).hideCurrentSnackBar();
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Missão bloqueada: ${assessment.statusReason}',
+              ),
+              backgroundColor: Colors.orangeAccent.shade700,
+              duration: const Duration(seconds: 3),
+            ),
+          );
+          return;
+        }
+        _selectedMissionId = mission.id;
+      }
+    }
     if (!_records.workshopState.isUnlocked(_selectedModel)) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -1439,28 +1561,23 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'CENÁRIO & RECORDES',
-                    style: TextStyle(
-                      color: Colors.cyanAccent,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 1.0,
-                    ),
+                  Row(
+                    children: [
+                      const Text(
+                        'CENÁRIO',
+                        style: TextStyle(
+                          color: Colors.cyanAccent,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 1.0,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(child: _buildMapFilterChips()),
+                    ],
                   ),
                   const SizedBox(height: 5),
-                  Row(
-                    children: FlightMap.availableMaps.map((map) {
-                      final selected = _selectedMap.id == map.id;
-                      final rec = _records.recordFor(map.id);
-                      return Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 3),
-                          child: _buildMapCard(map, rec, selected),
-                        ),
-                      );
-                    }).toList(),
-                  ),
+                  _buildMapSelector(),
                   const SizedBox(height: 7),
                   const Text(
                     'DRONE & MODO DE CONTROLE',
@@ -1653,31 +1770,36 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                   ],
                   if (_selectedMode == SimulatorMode.missions) ...[
                     const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      children:
-                          AerialMission.forMap(_selectedMap).map((mission) {
-                        final selected = _selectedMissionId == mission.id;
-                        final done = _records
-                            .recordFor(_selectedMap.id)
-                            .completedMissions
-                            .contains(mission.id);
-                        return ChoiceChip(
-                          key: Key('home_mission_${mission.id}'),
-                          avatar: done
-                              ? const Icon(Icons.check_circle,
-                                  size: 14, color: Colors.greenAccent)
-                              : null,
-                          label: Text(mission.name,
-                              style: const TextStyle(fontSize: 10)),
-                          selected: selected,
-                          selectedColor: Colors.tealAccent.withOpacity(0.24),
-                          onSelected: (_) =>
-                              setState(() => _selectedMissionId = mission.id),
-                        );
-                      }).toList(),
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'MISSÕES DISPONÍVEIS',
+                            style: TextStyle(
+                              color: Colors.tealAccent,
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 0.8,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '📡 ${_activeRadio.name} · '
+                          '${_activeRadioRange.round()}m',
+                          style: const TextStyle(
+                            color: Colors.cyanAccent,
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                     ),
+                    const SizedBox(height: 4),
+                    for (final mission in AerialMission.forMap(_selectedMap))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 5),
+                        child: _buildHomeMissionCard(mission),
+                      ),
                   ],
                 ],
               ),
@@ -1712,6 +1834,170 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
     );
   }
 
+  Widget _buildHomeMissionCard(AerialMission mission) {
+    final assessment = _assessMission(mission);
+    final selected = _selectedMissionId == mission.id;
+    final done = _records
+        .recordFor(_selectedMap.id)
+        .completedMissions
+        .contains(mission.id);
+    final eligible = !_requiresRadioGate(mission) || assessment.isEligible;
+    final reward = CoinRewardCalculator.forMission(
+      isFirstCompletion: !done,
+      kind: mission.kind,
+      tier: mission.tier,
+      cargoMassKg: mission.cargoMassKg,
+    );
+    final borderColor = eligible
+        ? (selected ? Colors.tealAccent : Colors.white12)
+        : Colors.redAccent.withOpacity(0.75);
+
+    void selectMission() {
+      if (!eligible) {
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(assessment.statusReason),
+            backgroundColor: Colors.redAccent.shade700,
+            duration: const Duration(seconds: 3),
+          ),
+        );
+        return;
+      }
+      setState(() => _selectedMissionId = mission.id);
+    }
+
+    return Opacity(
+      opacity: eligible ? 1.0 : 0.66,
+      child: InkWell(
+        key: Key('home_mission_${mission.id}'),
+        onTap: selectMission,
+        borderRadius: BorderRadius.circular(9),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          decoration: BoxDecoration(
+            color: selected
+                ? Colors.tealAccent.withOpacity(0.13)
+                : Colors.black.withOpacity(0.24),
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(
+              color: borderColor,
+              width: selected || !eligible ? 1.3 : 0.9,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${_missionKindLabel(mission.kind)} · ${mission.name}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: selected ? Colors.tealAccent : Colors.white,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  if (done)
+                    const Icon(Icons.check_circle,
+                        size: 13, color: Colors.greenAccent),
+                  if (!eligible) ...[
+                    const SizedBox(width: 3),
+                    const Icon(Icons.lock, size: 13, color: Colors.redAccent),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 3),
+              Wrap(
+                spacing: 7,
+                runSpacing: 2,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    '${assessment.maxCheckpointDistanceM.round()}m',
+                    style: const TextStyle(
+                      color: Colors.greenAccent,
+                      fontSize: 9,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    '🪙 ~$reward',
+                    style: const TextStyle(
+                      color: Colors.amberAccent,
+                      fontSize: 9,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    eligible
+                        ? '📶 ${assessment.currentRadioRangeM.round()}m'
+                        : '🔒 Requer rádio ≥ '
+                            '${assessment.requiredRadioRangeM.round()}m · '
+                            'Atual: ${assessment.currentRadioRangeM.round()}m',
+                    style: TextStyle(
+                      color: eligible ? Colors.cyanAccent : Colors.redAccent,
+                      fontSize: 8.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+              if (!eligible) ...[
+                const SizedBox(height: 4),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        assessment.statusReason,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white60,
+                          fontSize: 8.5,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    SizedBox(
+                      height: 24,
+                      child: OutlinedButton(
+                        key: Key('home_mission_improve_${mission.id}'),
+                        onPressed: _openWorkshop,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.amberAccent,
+                          side: BorderSide(
+                            color: Colors.amberAccent.withOpacity(0.75),
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          minimumSize: const Size(0, 24),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: const Text(
+                          'MELHORAR RÁDIO',
+                          style: TextStyle(
+                            fontSize: 8,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _variantChip({
     required Key key,
     required String label,
@@ -1727,6 +2013,89 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
       visualDensity: VisualDensity.compact,
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       onSelected: (_) => onTap(),
+    );
+  }
+
+  Widget _buildMapFilterChips() {
+    final filters = <(String, MapCategory?)>[
+      ('Todos', null),
+      ('Voo Livre', MapCategory.freeFlight),
+      ('FPV', MapCategory.fpv),
+      ('Missões', MapCategory.missions),
+    ];
+    return Wrap(
+      spacing: 5,
+      runSpacing: 4,
+      children: filters.map((entry) {
+        final selected = _mapFilter == entry.$2;
+        final label = entry.$1;
+        final category = entry.$2;
+        return ChoiceChip(
+          key: Key('home_map_filter_${category?.name ?? 'all'}'),
+          label: Text(label, style: const TextStyle(fontSize: 9.5)),
+          selected: selected,
+          visualDensity: VisualDensity.compact,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          selectedColor: Colors.cyanAccent.withOpacity(0.24),
+          onSelected: (_) => setState(() => _mapFilter = category),
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _buildMapSelector() {
+    final maps = FlightMap.availableMaps.where((map) {
+      final category = _mapFilter;
+      if (category == null) return true;
+      return map.recommendedModes.contains(category);
+    }).toList();
+    if (maps.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 12),
+        child: Text(
+          'Nenhum mapa para este foco.',
+          style: TextStyle(color: Colors.white54, fontSize: 10.5),
+        ),
+      );
+    }
+    return SizedBox(
+      height: 112,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < maps.length; i++)
+              Padding(
+                padding: EdgeInsets.only(right: i == maps.length - 1 ? 0 : 6),
+                child: _buildMapCard(
+                  maps[i],
+                  _records.recordFor(maps[i].id),
+                  _selectedMap.id == maps[i].id,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _mapFocusTag(MapCategory category) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+      decoration: BoxDecoration(
+        color: Colors.cyanAccent.withOpacity(0.10),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: Colors.cyanAccent.withOpacity(0.28)),
+      ),
+      child: Text(
+        _mapCategoryLabel(category),
+        style: const TextStyle(
+          color: Colors.cyanAccent,
+          fontSize: 8,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
     );
   }
 
@@ -1766,59 +2135,75 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
         break;
     }
 
-    return InkWell(
-      key: Key('home_map_${map.id}'),
-      onTap: () => setState(() {
-        _selectedMap = map;
-        final missions = AerialMission.forMap(map);
-        if (_selectedMissionId == null ||
-            !missions.any((m) => m.id == _selectedMissionId)) {
-          _selectedMissionId = missions.first.id;
-        }
-      }),
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-          color: selected
-              ? Colors.cyanAccent.withOpacity(0.16)
-              : Colors.black.withOpacity(0.30),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: selected ? Colors.cyanAccent : Colors.white12,
-            width: selected ? 1.5 : 1.0,
+    return SizedBox(
+      width: 122,
+      child: InkWell(
+        key: Key('home_map_${map.id}'),
+        onTap: () => setState(() {
+          _selectedMap = map;
+          _refreshMissionSelection(preferEligible: true);
+        }),
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.all(7),
+          decoration: BoxDecoration(
+            color: selected
+                ? Colors.cyanAccent.withOpacity(0.16)
+                : Colors.black.withOpacity(0.30),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: selected ? Colors.cyanAccent : Colors.white12,
+              width: selected ? 1.5 : 1.0,
+            ),
           ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Text(
-                    map.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: selected ? Colors.cyanAccent : Colors.white,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.bold,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      map.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: selected ? Colors.cyanAccent : Colors.white,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
+                  _medalBadge(medal),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                map.badgeText.isEmpty ? map.name : map.badgeText,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.amberAccent,
+                  fontSize: 9,
+                  fontWeight: FontWeight.w600,
                 ),
-                _medalBadge(medal),
-              ],
-            ),
-            const SizedBox(height: 3),
-            Text(
-              recordText,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Colors.amberAccent, fontSize: 10),
-            ),
-          ],
+              ),
+              const SizedBox(height: 3),
+              Wrap(
+                spacing: 3,
+                runSpacing: 2,
+                children: map.recommendedModes.map(_mapFocusTag).toList(),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                recordText,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white54, fontSize: 8.5),
+              ),
+            ],
+          ),
         ),
       ),
     );

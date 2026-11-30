@@ -13,6 +13,11 @@ enum ObstacleType {
   dam,
   pillar,
   hangar,
+  container,
+  crane,
+  ship,
+  lighthouse,
+  bridgeDeck,
 }
 
 /// Zona de água (lago, rio, represa ou costa) compartilhada entre física e 3D.
@@ -82,6 +87,10 @@ class WorldObstacle {
   /// Altura/ topo do obstáculo em metros (relativo ao solo).
   final double height;
 
+  /// Base do obstáculo em metros (relativo ao solo). Acima de zero permite
+  /// que o drone passe livremente por baixo (pontes, pórticos e passarelas).
+  final double baseHeight;
+
   /// Raio de colisão para obstáculos cilíndricos. Zero = caixa.
   final double radius;
 
@@ -108,6 +117,7 @@ class WorldObstacle {
     this.width = 0.0,
     this.depth = 0.0,
     required this.height,
+    this.baseHeight = 0.0,
     this.radius = 0.0,
     this.isMoving = false,
     this.patrolAmpX = 0.0,
@@ -131,6 +141,7 @@ class WorldObstacle {
       width: width,
       depth: depth,
       height: height,
+      baseHeight: baseHeight,
       radius: radius,
       isMoving: isMoving,
       patrolAmpX: patrolAmpX,
@@ -148,11 +159,26 @@ class WorldObstacle {
   bool get isWalkableRoof =>
       type == ObstacleType.building ||
       type == ObstacleType.hangar ||
-      type == ObstacleType.dam;
+      type == ObstacleType.dam ||
+      type == ObstacleType.container ||
+      type == ObstacleType.ship ||
+      type == ObstacleType.bridgeDeck;
 
   /// Verifica se o ponto ([px], [py]) colide com o obstáculo considerando o
   /// raio do drone em [droneRadius].
-  bool collidesAt(double px, double py, double droneRadius) {
+  ///
+  /// [z] é a altitude do centro do drone. Quando informada, obstáculos com
+  /// [baseHeight] maior que zero deixam o drone passar livremente por baixo
+  /// (ex.: pontes e pórticos) e também não colidem quando o drone está acima
+  /// do topo (pouso no convés/telhado).
+  bool collidesAt(double px, double py, double droneRadius, [double z = 0.0]) {
+    if (!_overlapsFootprint(px, py, droneRadius)) return false;
+    if (baseHeight > 0.0 && z < baseHeight - droneRadius) return false;
+    if (z >= height) return false;
+    return true;
+  }
+
+  bool _overlapsFootprint(double px, double py, double droneRadius) {
     if (isCylindrical) {
       final dx = px - x;
       final dy = py - y;
@@ -175,17 +201,51 @@ class WorldObstacle {
 
   /// Empurra o ponto para fora do obstáculo, retornando a nova posição e a
   /// normal de impacto (usada para zerar a componente normal da velocidade).
-  ({double x, double y, double normalX, double normalY}) resolve(
+  ///
+  /// Quando [z] está na faixa inferior de um obstáculo suspenso
+  /// ([baseHeight] > 0), a resolução é vertical para baixo, mantendo o drone
+  /// abaixo do convés/pórtico. Caso contrário a resolução é horizontal.
+  ({
+    double x,
+    double y,
+    double normalX,
+    double normalY,
+    double z,
+    bool pushedDown,
+  }) resolve(
     double px,
     double py,
-    double droneRadius,
-  ) {
+    double droneRadius, [
+    double z = 0.0,
+  ]) {
+    // Colisão com a face inferior de um obstáculo suspenso: empurra para baixo.
+    if (baseHeight > 0.0 &&
+        _overlapsFootprint(px, py, droneRadius) &&
+        z >= baseHeight - droneRadius &&
+        z < baseHeight) {
+      return (
+        x: px,
+        y: py,
+        normalX: 0.0,
+        normalY: 0.0,
+        z: baseHeight - droneRadius,
+        pushedDown: true,
+      );
+    }
+
     if (isCylindrical) {
       final dx = px - x;
       final dy = py - y;
       final dist = sqrt(dx * dx + dy * dy);
       if (dist <= 0.0001) {
-        return (x: px, y: py + radius + droneRadius, normalX: 0.0, normalY: 1.0);
+        return (
+          x: px,
+          y: py + radius + droneRadius,
+          normalX: 0.0,
+          normalY: 1.0,
+          z: z,
+          pushedDown: false,
+        );
       }
       final nx = dx / dist;
       final ny = dy / dist;
@@ -195,6 +255,8 @@ class WorldObstacle {
         y: y + ny * targetDist,
         normalX: nx,
         normalY: ny,
+        z: z,
+        pushedDown: false,
       );
     }
 
@@ -206,10 +268,24 @@ class WorldObstacle {
 
     if (penetrationX < penetrationY) {
       final nx = (px - x) >= 0 ? 1.0 : -1.0;
-      return (x: x + nx * halfW, y: py, normalX: nx, normalY: 0.0);
+      return (
+        x: x + nx * halfW,
+        y: py,
+        normalX: nx,
+        normalY: 0.0,
+        z: z,
+        pushedDown: false,
+      );
     }
     final ny = (py - y) >= 0 ? 1.0 : -1.0;
-    return (x: px, y: y + ny * halfD, normalX: 0.0, normalY: ny);
+    return (
+      x: px,
+      y: y + ny * halfD,
+      normalX: 0.0,
+      normalY: ny,
+      z: z,
+      pushedDown: false,
+    );
   }
 
   Map<String, dynamic> toJson() => {
@@ -220,6 +296,7 @@ class WorldObstacle {
         'width': double.parse(width.toStringAsFixed(2)),
         'depth': double.parse(depth.toStringAsFixed(2)),
         'height': double.parse(height.toStringAsFixed(2)),
+        'baseHeight': double.parse(baseHeight.toStringAsFixed(2)),
         'radius': double.parse(radius.toStringAsFixed(2)),
         'isMoving': isMoving,
         'patrolAmpX': double.parse(patrolAmpX.toStringAsFixed(2)),

@@ -5,7 +5,7 @@ import 'package:drone_simulator/models/flight_map.dart';
 import 'package:drone_simulator/models/world_obstacle.dart';
 
 /// Cenário geométrico/temático de um mapa de voo.
-enum WorldScenario { urban, forest, canyon }
+enum WorldScenario { urban, forest, canyon, industrial, harbor, alpine }
 
 /// Gerador determinístico único da planta de obstáculos.
 ///
@@ -29,6 +29,12 @@ class WorldGenerator {
       case 'canion_represa':
       case 'fpv_arena':
         return WorldScenario.canyon;
+      case 'bando_industrial':
+        return WorldScenario.industrial;
+      case 'porto_costeiro':
+        return WorldScenario.harbor;
+      case 'vale_alpino':
+        return WorldScenario.alpine;
       default:
         return WorldScenario.urban;
     }
@@ -45,6 +51,9 @@ class WorldGenerator {
       WorldScenario.urban => _buildUrban(),
       WorldScenario.forest => _buildForest(),
       WorldScenario.canyon => _buildCanyon(),
+      WorldScenario.industrial => _buildIndustrial(),
+      WorldScenario.harbor => _buildHarbor(),
+      WorldScenario.alpine => _buildAlpine(),
     };
 
     _cache[key] = obstacles;
@@ -78,6 +87,29 @@ class WorldGenerator {
         ];
       case WorldScenario.urban:
         return const [];
+      case WorldScenario.industrial:
+        return const [];
+      case WorldScenario.harbor:
+        return const [
+          WaterZone(
+            id: 'harbor_bay',
+            x: 0.0,
+            y: -450.0,
+            width: 1700.0,
+            depth: 800.0,
+            surfaceZ: 0.09,
+          ),
+        ];
+      case WorldScenario.alpine:
+        return const [
+          WaterZone(
+            id: 'alpine_lake',
+            x: -220.0,
+            y: -180.0,
+            radius: 165.0,
+            surfaceZ: 0.09,
+          ),
+        ];
     }
   }
 
@@ -120,6 +152,27 @@ class WorldGenerator {
           'ground': '#c9b48c',
           'water': true,
         };
+      case WorldScenario.industrial:
+        return {
+          'sky': '#9aa4ad',
+          'fogDensity': 0.0026,
+          'ground': '#8d8f8a',
+          'water': false,
+        };
+      case WorldScenario.harbor:
+        return {
+          'sky': '#7fb4d6',
+          'fogDensity': 0.0016,
+          'ground': '#d9c9a3',
+          'water': true,
+        };
+      case WorldScenario.alpine:
+        return {
+          'sky': '#a9cbe8',
+          'fogDensity': 0.0013,
+          'ground': '#b9d3a6',
+          'water': true,
+        };
     }
   }
 
@@ -149,6 +202,9 @@ class WorldGenerator {
       final depth = 16 + rand.next() * 22;
       final height = 20 + rand.next() * 65;
 
+      // Área segura de decolagem ao redor do Home.
+      if (bx.abs() < 28 + width / 2 && by.abs() < 28 + depth / 2) continue;
+
       obstacles.add(WorldObstacle(
         id: 'bld_$placed',
         type: ObstacleType.building,
@@ -169,7 +225,7 @@ class WorldGenerator {
       final tx = cos(angle) * dist;
       final ty = sin(angle) * dist;
 
-      if (sqrt(tx * tx + ty * ty) < 9) continue;
+      if (sqrt(tx * tx + ty * ty) < 32) continue;
       if (tx.abs() < 11 || ty.abs() < 11) continue;
       if (_overlapsAny(obstacles, tx, ty, 6.0)) continue;
 
@@ -323,7 +379,7 @@ class WorldGenerator {
       final ty = sin(angle) * dist;
 
       // Clareira de decolagem no centro
-      if (sqrt(tx * tx + ty * ty) < 30) continue;
+      if (sqrt(tx * tx + ty * ty) < 34) continue;
       // Trilhas de terra em cruz
       if (tx.abs() < 10 || ty.abs() < 10) continue;
       if (_overlapsAny(obstacles, tx, ty, 5.0)) continue;
@@ -418,6 +474,18 @@ class WorldGenerator {
       ));
     }
 
+    // Ponte suspensa sobre a represa (vão livre para passagem por baixo).
+    obstacles.add(const WorldObstacle(
+      id: 'canyon_bridge_deck',
+      type: ObstacleType.bridgeDeck,
+      x: 0,
+      y: -250,
+      width: 320,
+      depth: 14,
+      height: 20,
+      baseHeight: 12,
+    ));
+
     // Formação rochosa escalonada nas margens e bordas do cânion
     var rocks = 0;
     for (var i = 0; i < 240 && rocks < 34; i++) {
@@ -491,6 +559,490 @@ class WorldGenerator {
     return obstacles;
   }
 
+  // ────────────────────────────────────────────────────────────
+  // Complexo Industrial — containers, galpões, silos, chaminés e pórticos
+  // ────────────────────────────────────────────────────────────
+
+  static List<WorldObstacle> _buildIndustrial() {
+    final rand = _Mulberry32(_seed + 303);
+    final obstacles = <WorldObstacle>[];
+
+    // Dois pórticos suspensos (passagem livre por baixo).
+    obstacles.addAll(const [
+      WorldObstacle(
+        id: 'industrial_portal_n',
+        type: ObstacleType.bridgeDeck,
+        x: -120,
+        y: 150,
+        width: 130,
+        depth: 12,
+        height: 18,
+        baseHeight: 12,
+      ),
+      WorldObstacle(
+        id: 'industrial_portal_s',
+        type: ObstacleType.bridgeDeck,
+        x: 150,
+        y: -180,
+        width: 130,
+        depth: 12,
+        height: 16,
+        baseHeight: 10,
+      ),
+    ]);
+
+    // Chaminés altas 60-75m em posições fixas, longe da rota dos portais.
+    obstacles.addAll(const [
+      WorldObstacle(
+        id: 'industrial_chimney_1',
+        type: ObstacleType.tower,
+        x: 250,
+        y: 220,
+        height: 68,
+        radius: 5.0,
+      ),
+      WorldObstacle(
+        id: 'industrial_chimney_2',
+        type: ObstacleType.tower,
+        x: 305,
+        y: 175,
+        height: 72,
+        radius: 4.5,
+      ),
+      WorldObstacle(
+        id: 'industrial_chimney_3',
+        type: ObstacleType.tower,
+        x: -265,
+        y: 235,
+        height: 62,
+        radius: 4.2,
+      ),
+      WorldObstacle(
+        id: 'industrial_chimney_4',
+        type: ObstacleType.tower,
+        x: -285,
+        y: -225,
+        height: 75,
+        radius: 5.2,
+      ),
+    ]);
+
+    // Silos cilíndricos.
+    for (final (id, sx, sy, sr, sh) in [
+      ('industrial_silo_1', -210.0, 40.0, 8.0, 30.0),
+      ('industrial_silo_2', -210.0, 70.0, 8.0, 30.0),
+      ('industrial_silo_3', 210.0, -40.0, 9.0, 34.0),
+    ]) {
+      obstacles.add(WorldObstacle(
+        id: id,
+        type: ObstacleType.building,
+        x: sx,
+        y: sy,
+        height: sh,
+        radius: sr,
+      ));
+    }
+
+    // Galpões de apoio.
+    for (final (id, hx, hy, hw, hd) in [
+      ('industrial_hangar_1', -80.0, 210.0, 26.0, 16.0),
+      ('industrial_hangar_2', 90.0, 60.0, 24.0, 15.0),
+      ('industrial_hangar_3', -160.0, -30.0, 22.0, 14.0),
+    ]) {
+      if (!_overlapsAny(obstacles, hx, hy, 10.0)) {
+        obstacles.add(WorldObstacle(
+          id: id,
+          type: ObstacleType.hangar,
+          x: hx,
+          y: hy,
+          width: hw,
+          depth: hd,
+          height: 11,
+        ));
+      }
+    }
+
+    // Pátio de containers (caixas caminháveis).
+    var containers = 0;
+    for (var i = 0; i < 700 && containers < 52; i++) {
+      final angle = rand.next() * pi * 2;
+      final dist = 40 + rand.next() * 410;
+      final cx = cos(angle) * dist;
+      final cy = sin(angle) * dist;
+
+      if (sqrt(cx * cx + cy * cy) < 40) continue;
+      if (_overlapsAny(obstacles, cx, cy, 8.0)) continue;
+
+      final width = 10 + rand.next() * 8;
+      final depth = 4 + rand.next() * 3;
+      final height = 5 + rand.next() * 3;
+      if (cx.abs() < 28 + width / 2 && cy.abs() < 28 + depth / 2) continue;
+      obstacles.add(WorldObstacle(
+        id: 'industrial_container_$containers',
+        type: ObstacleType.container,
+        x: cx,
+        y: cy,
+        width: width,
+        depth: depth,
+        height: height,
+      ));
+      containers++;
+    }
+
+    // Empilhadeiras em patrulha (2 obstáculos móveis).
+    obstacles.addAll(const [
+      WorldObstacle(
+        id: 'industrial_forklift_1',
+        type: ObstacleType.container,
+        x: 70.0,
+        y: -70.0,
+        width: 4.0,
+        depth: 7.0,
+        height: 3.6,
+        isMoving: true,
+        patrolAmpX: 45.0,
+        patrolAmpY: 0.0,
+        patrolSpeed: 0.30,
+        patrolPhase: 0.0,
+      ),
+      WorldObstacle(
+        id: 'industrial_forklift_2',
+        type: ObstacleType.container,
+        x: -90.0,
+        y: 90.0,
+        width: 4.0,
+        depth: 7.0,
+        height: 3.6,
+        isMoving: true,
+        patrolAmpX: 0.0,
+        patrolAmpY: 40.0,
+        patrolSpeed: 0.26,
+        patrolPhase: 1.5,
+      ),
+    ]);
+
+    return obstacles;
+  }
+
+  // ────────────────────────────────────────────────────────────
+  // Porto & Costa — baía, cais, guindastes, farol, cargueiro e ilha
+  // ────────────────────────────────────────────────────────────
+
+  static List<WorldObstacle> _buildHarbor() {
+    final rand = _Mulberry32(_seed + 404);
+    final obstacles = <WorldObstacle>[];
+
+    // Terminal e galpões do cais.
+    obstacles.addAll(const [
+      WorldObstacle(
+        id: 'harbor_terminal',
+        type: ObstacleType.hangar,
+        x: 80,
+        y: 0,
+        width: 34,
+        depth: 22,
+        height: 12,
+      ),
+      WorldObstacle(
+        id: 'harbor_warehouse_1',
+        type: ObstacleType.hangar,
+        x: -120,
+        y: 20,
+        width: 28,
+        depth: 18,
+        height: 10,
+      ),
+      WorldObstacle(
+        id: 'harbor_warehouse_2',
+        type: ObstacleType.hangar,
+        x: -240,
+        y: 10,
+        width: 24,
+        depth: 16,
+        height: 9,
+      ),
+    ]);
+
+    // Guindastes do cais.
+    for (var i = 0; i < 5; i++) {
+      obstacles.add(WorldObstacle(
+        id: 'harbor_crane_$i',
+        type: ObstacleType.crane,
+        x: -220.0 + i * 90.0,
+        y: -105,
+        width: 9,
+        depth: 9,
+        height: 32,
+      ));
+    }
+
+    // Containers enfileirados no cais.
+    var containers = 0;
+    for (var i = 0; i < 160 && containers < 36; i++) {
+      final angle = rand.next() * pi * 2;
+      final dist = 48 + rand.next() * 330;
+      final cx = cos(angle) * dist;
+      final cy = -30 - rand.next() * 45;
+      if (sqrt(cx * cx + cy * cy) < 46) continue;
+      if (_overlapsAny(obstacles, cx, cy, 6.0)) continue;
+
+      final width = 10 + rand.next() * 6;
+      final depth = 4 + rand.next() * 2;
+      if (cx.abs() < 28 + width / 2 && cy.abs() < 28 + depth / 2) continue;
+      final height = 5 + rand.next() * 3;
+      obstacles.add(WorldObstacle(
+        id: 'harbor_container_$containers',
+        type: ObstacleType.container,
+        x: cx,
+        y: cy,
+        width: width,
+        depth: depth,
+        height: height,
+      ));
+      containers++;
+    }
+
+    // Farol costeiro (~420m).
+    obstacles.add(const WorldObstacle(
+      id: 'harbor_lighthouse',
+      type: ObstacleType.lighthouse,
+      x: 420,
+      y: 0,
+      height: 42,
+      radius: 5.5,
+    ));
+
+    // Navio cargueiro com convés caminhável (~640m).
+    obstacles.add(const WorldObstacle(
+      id: 'harbor_cargo_ship',
+      type: ObstacleType.ship,
+      x: 640,
+      y: 0,
+      width: 116,
+      depth: 28,
+      height: 13,
+    ));
+
+    // Ilha com heliponto e torre (~750m).
+    obstacles.addAll(const [
+      WorldObstacle(
+        id: 'harbor_island_pad',
+        type: ObstacleType.hangar,
+        x: 750,
+        y: 0,
+        width: 26,
+        depth: 22,
+        height: 10,
+      ),
+      WorldObstacle(
+        id: 'harbor_island_tower',
+        type: ObstacleType.tower,
+        x: 785,
+        y: 30,
+        height: 34,
+        radius: 4.0,
+      ),
+    ]);
+
+    // Embarcações em patrulha na baía (3 obstáculos móveis).
+    obstacles.addAll(const [
+      WorldObstacle(
+        id: 'harbor_boat_1',
+        type: ObstacleType.ship,
+        x: -100.0,
+        y: -220.0,
+        width: 12.0,
+        depth: 5.0,
+        height: 4.0,
+        isMoving: true,
+        patrolAmpX: 120.0,
+        patrolAmpY: 16.0,
+        patrolSpeed: 0.22,
+        patrolPhase: 0.0,
+      ),
+      WorldObstacle(
+        id: 'harbor_boat_2',
+        type: ObstacleType.ship,
+        x: 180.0,
+        y: -300.0,
+        width: 14.0,
+        depth: 5.5,
+        height: 4.5,
+        isMoving: true,
+        patrolAmpX: 100.0,
+        patrolAmpY: 20.0,
+        patrolSpeed: 0.28,
+        patrolPhase: 1.3,
+      ),
+      WorldObstacle(
+        id: 'harbor_boat_3',
+        type: ObstacleType.ship,
+        x: 380.0,
+        y: -260.0,
+        width: 10.0,
+        depth: 4.5,
+        height: 3.8,
+        isMoving: true,
+        patrolAmpX: 80.0,
+        patrolAmpY: 18.0,
+        patrolSpeed: 0.20,
+        patrolPhase: 2.6,
+      ),
+    ]);
+
+    return obstacles;
+  }
+
+  // ────────────────────────────────────────────────────────────
+  // Vale Alpino — lago, ponte, chalés, teleférico e mirantes
+  // ────────────────────────────────────────────────────────────
+
+  static List<WorldObstacle> _buildAlpine() {
+    final rand = _Mulberry32(_seed + 505);
+    final obstacles = <WorldObstacle>[];
+
+    // Ponte sobre o vale (passagem livre por baixo).
+    obstacles.add(const WorldObstacle(
+      id: 'alpine_bridge',
+      type: ObstacleType.bridgeDeck,
+      x: 0,
+      y: 120,
+      width: 150,
+      depth: 12,
+      height: 20,
+      baseHeight: 12,
+    ));
+
+    // Chalés de montanha.
+    for (final (id, hx, hy, hw, hd, hh) in [
+      ('alpine_chalet_base', -80.0, 210.0, 18.0, 14.0, 9.0),
+      ('alpine_chalet_1', -190.0, 120.0, 15.0, 12.0, 8.0),
+      ('alpine_chalet_2', 160.0, 160.0, 16.0, 12.0, 8.5),
+    ]) {
+      if (!_overlapsAny(obstacles, hx, hy, 8.0)) {
+        obstacles.add(WorldObstacle(
+          id: id,
+          type: ObstacleType.hangar,
+          x: hx,
+          y: hy,
+          width: hw,
+          depth: hd,
+          height: hh,
+        ));
+      }
+    }
+
+    // Mirante e torres do teleférico.
+    obstacles.addAll(const [
+      WorldObstacle(
+        id: 'alpine_lookout',
+        type: ObstacleType.tower,
+        x: 260,
+        y: -180,
+        height: 45,
+        radius: 4.2,
+      ),
+      WorldObstacle(
+        id: 'alpine_cable_tower_1',
+        type: ObstacleType.tower,
+        x: -40,
+        y: -40,
+        height: 38,
+        radius: 3.6,
+      ),
+      WorldObstacle(
+        id: 'alpine_cable_tower_2',
+        type: ObstacleType.tower,
+        x: -140,
+        y: -120,
+        height: 34,
+        radius: 3.4,
+      ),
+    ]);
+
+    // Rochas e árvores ao redor do lago e das encostas.
+    var rocks = 0;
+    for (var i = 0; i < 220 && rocks < 26; i++) {
+      final angle = rand.next() * pi * 2;
+      final dist = 120 + rand.next() * 560;
+      final rx = cos(angle) * dist;
+      final ry = sin(angle) * dist;
+
+      if (sqrt(rx * rx + ry * ry) < 40) continue;
+      // Mantém o espelho do lago livre.
+      if (sqrt(pow(rx + 220, 2) + pow(ry + 180, 2)) < 180) continue;
+      if (_overlapsAny(obstacles, rx, ry, 9.0)) continue;
+
+      final scale = 0.8 + rand.next() * 1.4;
+      obstacles.add(WorldObstacle(
+        id: 'alpine_rock_$rocks',
+        type: ObstacleType.rock,
+        x: rx,
+        y: ry,
+        height: 10.0 * scale,
+        radius: 3.8 * scale,
+      ));
+      rocks++;
+    }
+
+    var trees = 0;
+    for (var i = 0; i < 700 && trees < 130; i++) {
+      final angle = rand.next() * pi * 2;
+      final dist = 20 + rand.next() * 590;
+      final tx = cos(angle) * dist;
+      final ty = sin(angle) * dist;
+
+      if (sqrt(tx * tx + ty * ty) < 34) continue;
+      if (sqrt(pow(tx + 220, 2) + pow(ty + 180, 2)) < 175) continue;
+      if (_overlapsAny(obstacles, tx, ty, 6.0)) continue;
+
+      final scale = 0.9 + rand.next() * 0.9;
+      obstacles.add(WorldObstacle(
+        id: 'alpine_tree_$trees',
+        type: ObstacleType.tree,
+        x: tx,
+        y: ty,
+        height: 11.0 * scale,
+        radius: 2.5 * scale,
+      ));
+      trees++;
+    }
+
+    // Cabines do teleférico em movimento (2 obstáculos móveis).
+    obstacles.addAll(const [
+      WorldObstacle(
+        id: 'alpine_cabin_1',
+        type: ObstacleType.hangar,
+        x: -40.0,
+        y: -40.0,
+        width: 3.0,
+        depth: 3.0,
+        height: 3.0,
+        isMoving: true,
+        patrolAmpX: -100.0,
+        patrolAmpY: -80.0,
+        patrolSpeed: 0.18,
+        patrolPhase: 0.0,
+      ),
+      WorldObstacle(
+        id: 'alpine_cabin_2',
+        type: ObstacleType.hangar,
+        x: 120.0,
+        y: 90.0,
+        width: 3.0,
+        depth: 3.0,
+        height: 3.0,
+        isMoving: true,
+        patrolAmpX: 70.0,
+        patrolAmpY: 60.0,
+        patrolSpeed: 0.21,
+        patrolPhase: 2.0,
+      ),
+    ]);
+
+    return obstacles;
+  }
+
   static bool _overlapsAny(
     List<WorldObstacle> obstacles,
     double x,
@@ -499,8 +1051,7 @@ class WorldGenerator {
   ) {
     for (final o in obstacles) {
       if (o.isCylindrical) {
-        if (sqrt(pow(x - o.x, 2) + pow(y - o.y, 2)) <
-            o.radius + margin) {
+        if (sqrt(pow(x - o.x, 2) + pow(y - o.y, 2)) < o.radius + margin) {
           return true;
         }
       } else if ((x - o.x).abs() < o.width / 2 + margin &&
