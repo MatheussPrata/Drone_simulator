@@ -1,15 +1,15 @@
 # Mapeamento do Projeto — Drone Simulator
 
-> Gerado automaticamente pela skill `project-map-sync` em **2026-11-30 17:13 UTC**.
+> Gerado automaticamente pela skill `project-map-sync` em **2026-11-30 18:31 UTC**.
 > Para atualizar após mudanças no código, execute: `python3 .agents/skills/project-map-sync/scripts/update_project_map.py`
 
 ## Visão Geral Quantitativa
 
 | Métrica | Valor |
 |---|---:|
-| Arquivos Dart em `lib/` | 48 (33,092 linhas) |
+| Arquivos Dart em `lib/` | 48 (33,071 linhas) |
 | Cena 3D (`assets/scene3d/index.html`) | 5,387 linhas |
-| Arquivos de teste em `test/` | 44 (11,366 linhas) |
+| Arquivos de teste em `test/` | 44 (11,376 linhas) |
 | Mapas jogáveis (`FlightMap`) | 6 |
 | Tipos de missão (`MissionKind`) | 6 |
 | Modelos de rádio (`RadioCatalog`) | 4 |
@@ -104,9 +104,9 @@
 | [`lib/simulation/geofence_validator.dart`](lib/simulation/geofence_validator.dart) | 184 | `GeofenceValidationResult`, `GeofenceValidator` |
 | [`lib/simulation/mission_manager.dart`](lib/simulation/mission_manager.dart) | 1286 | `MissionCheckpoint`, `AerialMission`, `MissionManager`, `enum MissionKind`, `enum CheckpointAction`, `enum MissionStatus` |
 | [`lib/simulation/mission_radio_evaluator.dart`](lib/simulation/mission_radio_evaluator.dart) | 375 | `MissionRadioAssessment`, `MissionRadioEvaluator` |
-| [`lib/simulation/quadrotor_physics_6dof.dart`](lib/simulation/quadrotor_physics_6dof.dart) | 1227 | `AcroSettings`, `Vec3`, `Quat`, `DronePhysicsParams`, `PilotStickInput`, `PhysicsSnapshot`, `QuadrotorPhysicsEngine`, `enum FlightControlMode`, `enum AcroRatePreset` |
+| [`lib/simulation/quadrotor_physics_6dof.dart`](lib/simulation/quadrotor_physics_6dof.dart) | 1230 | `AcroSettings`, `Vec3`, `Quat`, `DronePhysicsParams`, `PilotStickInput`, `PhysicsSnapshot`, `QuadrotorPhysicsEngine`, `enum FlightControlMode`, `enum AcroRatePreset` |
 | [`lib/simulation/race_manager.dart`](lib/simulation/race_manager.dart) | 369 | `RaceManager`, `enum RaceStatus` |
-| [`lib/simulation/simulator_controller.dart`](lib/simulation/simulator_controller.dart) | 3402 | `ReplayMarker`, `SimulatorController`, `enum SimulatorMode`, `enum AutoManeuverType`, `enum TimeOfDayPreset`, `enum SimulatorStatus` |
+| [`lib/simulation/simulator_controller.dart`](lib/simulation/simulator_controller.dart) | 3378 | `ReplayMarker`, `SimulatorController`, `enum SimulatorMode`, `enum AutoManeuverType`, `enum TimeOfDayPreset`, `enum SimulatorStatus` |
 | [`lib/simulation/training_manager.dart`](lib/simulation/training_manager.dart) | 390 | `TrainingManager` |
 | [`lib/simulation/world_generator.dart`](lib/simulation/world_generator.dart) | 1090 | `WorldGenerator`, `enum WorldScenario` |
 
@@ -190,7 +190,7 @@
 | [`test/race_scene_and_acro_test.dart`](test/race_scene_and_acro_test.dart) | 65 |
 | [`test/scene3d_asset_test.dart`](test/scene3d_asset_test.dart) | 67 |
 | [`test/simulator_controller_test.dart`](test/simulator_controller_test.dart) | 120 |
-| [`test/six_dof_integration_test.dart`](test/six_dof_integration_test.dart) | 109 |
+| [`test/six_dof_integration_test.dart`](test/six_dof_integration_test.dart) | 119 |
 | [`test/third_person_integration_test.dart`](test/third_person_integration_test.dart) | 149 |
 | [`test/widget_test.dart`](test/widget_test.dart) | 97 |
 | [`test/workshop_and_coins_test.dart`](test/workshop_and_coins_test.dart) | 595 |

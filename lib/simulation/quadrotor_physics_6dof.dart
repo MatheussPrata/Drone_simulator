@@ -1216,6 +1216,9 @@ class QuadrotorPhysicsEngine {
 
   /// Vento 3D com rajadas suaves proporcionais à turbulência configurada.
   Vec3 _computeWindWorld(double t, double altitudeM) {
+    if (turbulenceIntensity <= 0.0001) {
+      return baseWindWorld;
+    }
     final gust =
         turbulenceIntensity * (0.55 + 0.45 * math.sin(t * 0.37 + 0.6));
     return Vec3(

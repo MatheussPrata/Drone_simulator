@@ -25,24 +25,34 @@ void main() {
       expect(controller.flightMode, FlightControlMode.stabilized);
     });
 
-    test('Vento e turbulência mudam por cenário temático', () {
+    test('Sem vento em Céu Limpo não há deriva lateral; clima ventoso ativa vento', () {
       final controller = SimulatorController();
       addTearDown(controller.dispose);
 
-      controller.selectTakeoffLocation(FlightMap.dronePark);
-      expect(controller.activeMap.name, 'Distrito Urbano');
-      expect(controller.windSpeedMps, closeTo(2.236, 0.05));
-      expect(controller.sixDof.turbulenceIntensity, 1.1);
+      for (final map in [
+        FlightMap.dronePark,
+        FlightMap.aeroclube,
+        FlightMap.fpvArena,
+        FlightMap.portoCosteiro,
+      ]) {
+        controller.selectTakeoffLocation(map);
+        expect(controller.windSpeedMps, 0.0);
+        expect(controller.sixDof.turbulenceIntensity, 0.0);
+      }
 
-      controller.selectTakeoffLocation(FlightMap.aeroclube);
-      expect(controller.activeMap.name, 'Parque Florestal');
-      expect(controller.windSpeedMps, closeTo(1.341, 0.05));
-      expect(controller.sixDof.turbulenceIntensity, 0.7);
+      // Hover em Céu Limpo mantém posição lateral estável sem jogar de lado.
+      controller.selectTakeoffLocation(FlightMap.portoCosteiro);
+      controller.armAndTakeoff();
+      for (var i = 0; i < 300; i++) {
+        controller.update(0.016);
+      }
+      expect(controller.x.abs(), lessThan(0.05));
+      expect(controller.y.abs(), lessThan(0.05));
 
-      controller.selectTakeoffLocation(FlightMap.fpvArena);
-      expect(controller.activeMap.name, 'Cânion & Represa');
-      expect(controller.windSpeedMps, closeTo(4.586, 0.05));
-      expect(controller.sixDof.turbulenceIntensity, 1.5);
+      // Ao ativar clima ventoso, o vento e turbulência passam a atuar.
+      controller.setWeatherPreset(WeatherPreset.windy);
+      expect(controller.windSpeedMps, greaterThan(2.0));
+      expect(controller.sixDof.turbulenceIntensity, greaterThan(0.0));
     });
 
     test('Velocidade em km/h sai de zero com a física 6-DOF em voo manual', () {

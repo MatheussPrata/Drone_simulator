@@ -1801,32 +1801,9 @@ class SimulatorController extends ChangeNotifier {
       base = Vec3(sin(dirRad) * spd, cos(dirRad) * spd, 0.0);
       turb = 0.5 + _weatherProfile.gustIntensity * 1.6;
     } else {
-      switch (WorldGenerator.scenarioFor(map)) {
-        case WorldScenario.urban:
-          base = const Vec3(2.0, -1.0, 0.0);
-          turb = 1.1;
-          break;
-        case WorldScenario.forest:
-          base = const Vec3(1.2, 0.6, 0.0);
-          turb = 0.7;
-          break;
-        case WorldScenario.canyon:
-          base = const Vec3(4.2, -1.8, 0.2);
-          turb = 1.5;
-          break;
-        case WorldScenario.industrial:
-          base = const Vec3(2.8, -1.4, 0.0);
-          turb = 1.3;
-          break;
-        case WorldScenario.harbor:
-          base = const Vec3(5.0, -2.2, 0.1);
-          turb = 1.6;
-          break;
-        case WorldScenario.alpine:
-          base = const Vec3(1.6, 1.0, 0.0);
-          turb = 0.9;
-          break;
-      }
+      // Sem vento no modo Céu Limpo: o drone não deriva nem joga de lado.
+      base = Vec3.zero;
+      turb = 0.0;
     }
     final gpsWindRejection = activeGpsPart.windRejection.clamp(0.0, 0.6);
     sixDof.baseWindWorld =
@@ -2496,13 +2473,12 @@ class SimulatorController extends ChangeNotifier {
     final groundHeightM = _computeGroundHeightAt(_x, _y, _z);
     _currentGroundHeightM = groundHeightM;
 
-    // Clima dinâmico + turbulência de esteira perto de prédios/represa.
+    // Clima dinâmico + turbulência de esteira perto de prédios/represa (somente com vento ativo).
     final corridorFactor = _computeCorridorFactor();
     Vec3? externalTurbulenceForce;
     if (_isArmed &&
-        (_weatherProfile.preset != WeatherPreset.clear ||
-            corridorFactor > 0.01 ||
-            _weatherProfile.gustIntensity > 0.25)) {
+        _windMultiplier > 0.001 &&
+        _weatherProfile.preset != WeatherPreset.clear) {
       final weatherWind = _weatherProfile.computeWindVector(
         x: _x,
         y: _y,
