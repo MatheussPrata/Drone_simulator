@@ -168,3 +168,8 @@
 
 ### Próximo Passo Pendente
 - Validar visualmente os 3 novos mapas (Complexo Industrial, Porto & Costa e Vale Alpino) e as missões de Entrega A→B / Filmagem em dispositivo Android real; quando desejar gerar os APKs (Normal e Dev), basta solicitar.
+
+### Ajustes Recentes (HUD em Voo — Centro Desobstruído)
+- **Painéis de modo reposicionados e compactados ([game_hud_overlay.dart](lib/widgets/game_hud_overlay.dart)):** `race_panel`, `freestyle_challenge_pill` e `mission_panel` agora abrem em `top: 48` com `FittedBox(scaleDown)` e largura limitada (310/340 px em telas `>= 740`, 200/204 px em `640x360`), alinhados à direita em telas largas e à esquerda em telas compactas, liberando o centro da tela; alertas/replay descem para `top: 94` e o padding do `race_panel` foi reduzido.
+- **Bússola compactada ([fpv_osd_overlay.dart](lib/widgets/fpv_osd_overlay.dart)):** fita superior reduzida para `220x26` em `top: 48`, `2.8 px/°`, e o texto `AGL · V/S` foi deslocado para `cy + 24`, reduzindo a obstrução central.
+- **Margem lateral da telemetria ([telemetry_hud.dart](lib/widgets/telemetry_hud.dart)):** barra superior ganhou `margin horizontal: 10` e padding `14x6` para respirar nas bordas.

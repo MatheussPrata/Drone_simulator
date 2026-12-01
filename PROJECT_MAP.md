@@ -1,13 +1,13 @@
 # Mapeamento do Projeto — Drone Simulator
 
-> Gerado automaticamente pela skill `project-map-sync` em **2026-12-01 15:08 UTC**.
+> Gerado automaticamente pela skill `project-map-sync` em **2026-12-01 16:30 UTC**.
 > Para atualizar após mudanças no código, execute: `python3 .agents/skills/project-map-sync/scripts/update_project_map.py`
 
 ## Visão Geral Quantitativa
 
 | Métrica | Valor |
 |---|---:|
-| Arquivos Dart em `lib/` | 52 (36,554 linhas) |
+| Arquivos Dart em `lib/` | 52 (36,592 linhas) |
 | Cena 3D (`assets/scene3d/index.html`) | 5,617 linhas |
 | Arquivos de teste em `test/` | 44 (13,596 linhas) |
 | Mapas jogáveis (`FlightMap`) | 6 |
@@ -128,13 +128,13 @@
 | [`lib/widgets/fpv_camera_view.dart`](lib/widgets/fpv_camera_view.dart) | 1232 | `FpvCameraProjector`, `FpvCameraView`, `FpvCameraPainter` |
 | [`lib/widgets/fpv_lens_overlay.dart`](lib/widgets/fpv_lens_overlay.dart) | 156 | `FpvLensOverlay` |
 | [`lib/widgets/fpv_osd_overlay.dart`](lib/widgets/fpv_osd_overlay.dart) | 942 | `FpvOsdMath`, `FpvOsdOverlay`, `FpvOsdPainter` |
-| [`lib/widgets/game_hud_overlay.dart`](lib/widgets/game_hud_overlay.dart) | 1747 | `GameHudOverlay` |
+| [`lib/widgets/game_hud_overlay.dart`](lib/widgets/game_hud_overlay.dart) | 1784 | `GameHudOverlay` |
 | [`lib/widgets/gimbal_slider.dart`](lib/widgets/gimbal_slider.dart) | 243 | `GimbalSlider` |
 | [`lib/widgets/map_settings_modal.dart`](lib/widgets/map_settings_modal.dart) | 1498 | `MapSettingsModal` |
 | [`lib/widgets/mini_map_widget.dart`](lib/widgets/mini_map_widget.dart) | 1206 | `MiniMapWidget` |
 | [`lib/widgets/minimap_pip.dart`](lib/widgets/minimap_pip.dart) | 241 | `MiniMapPip` |
 | [`lib/widgets/pause_menu_overlay.dart`](lib/widgets/pause_menu_overlay.dart) | 443 | `PauseMenuOverlay` |
-| [`lib/widgets/telemetry_hud.dart`](lib/widgets/telemetry_hud.dart) | 941 | `TelemetryHud`, `FlightActionButtons`, `enum HudActionsPlacement` |
+| [`lib/widgets/telemetry_hud.dart`](lib/widgets/telemetry_hud.dart) | 942 | `TelemetryHud`, `FlightActionButtons`, `enum HudActionsPlacement` |
 | [`lib/widgets/training_overlay.dart`](lib/widgets/training_overlay.dart) | 328 | `TrainingOverlay` |
 | [`lib/widgets/unified_settings_sheet.dart`](lib/widgets/unified_settings_sheet.dart) | 761 | `UnifiedSettingsSheet` |
 | [`lib/widgets/virtual_joystick.dart`](lib/widgets/virtual_joystick.dart) | 467 | `VirtualJoystick` |

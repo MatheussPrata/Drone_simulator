@@ -435,10 +435,10 @@ class FpvOsdPainter extends CustomPainter {
   /// Desenha a fita de bússola horizontal superior no estilo HUD aeronáutico/DJI
   void _drawTopCompassTape(
       Canvas canvas, Size size, double cx, double homeBearing) {
-    const double compassTop = 64.0; // Logo abaixo da barra de telemetria
-    const double tapeWidth = 320.0;
-    const double tapeHeight = 32.0;
-    const double pixelsPerDegree = 3.2; // 1° = 3.2 pixels
+    const double compassTop = 48.0; // Logo abaixo da barra de telemetria
+    const double tapeWidth = 220.0;
+    const double tapeHeight = 26.0;
+    const double pixelsPerDegree = 2.8; // 1° = 2.8 pixels
     const double halfWidth = tapeWidth / 2.0;
 
     final tapeRect = Rect.fromCenter(
@@ -714,7 +714,7 @@ class FpvOsdPainter extends CustomPainter {
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      tpStats.paint(canvas, Offset(cx - tpStats.width / 2.0, cy + 16.0));
+      tpStats.paint(canvas, Offset(cx - tpStats.width / 2.0, cy + 24.0));
     }
   }
 

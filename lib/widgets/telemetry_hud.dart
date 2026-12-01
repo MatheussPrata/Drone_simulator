@@ -149,7 +149,8 @@ class TelemetryHud extends StatelessWidget {
           children: [
             // ── Barra Superior de Telemetria ──
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              margin: const EdgeInsets.symmetric(horizontal: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
               decoration: BoxDecoration(
                 color: Colors.black.withOpacity(0.85),
                 borderRadius:

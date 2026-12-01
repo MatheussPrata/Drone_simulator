@@ -78,13 +78,18 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
             !finished &&
             !controller.isPaused;
 
+        final screenWidth = MediaQuery.sizeOf(context).width;
+        final isWideHud = screenWidth >= 740;
+        const modePanelTop = 48.0;
+        const alertTop = 94.0;
+
         return SafeArea(
           child: RepaintBoundary(
             child: Stack(
               children: [
                 if (replaying)
                   Positioned(
-                    top: 74,
+                    top: alertTop,
                     left: 12,
                     right: 12,
                     child: Center(
@@ -98,7 +103,7 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
                   ),
                 if (hasTopAlertBadges && !replaying)
                   Positioned(
-                    top: 56,
+                    top: alertTop,
                     left: 12,
                     right: 12,
                     child: IgnorePointer(
@@ -142,17 +147,40 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
                     !crashed &&
                     !finished)
                   Positioned(
-                    top: hasTopAlertBadges ? 82 : 74,
-                    left: 0,
-                    right: 0,
-                    child: RepaintBoundary(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (isRace) IgnorePointer(child: _buildRacePanel()),
-                          if (isFreestyle && freestyle != null)
-                            _buildFreestylePanel(freestyle),
-                        ],
+                    top: modePanelTop,
+                    left: isWideHud ? null : 14,
+                    right: isWideHud ? 72 : null,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: isWideHud ? 310 : 200,
+                      ),
+                      child: RepaintBoundary(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: isWideHud
+                              ? CrossAxisAlignment.end
+                              : CrossAxisAlignment.start,
+                          children: [
+                            if (isRace)
+                              IgnorePointer(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: isWideHud
+                                      ? Alignment.topRight
+                                      : Alignment.topLeft,
+                                  child: _buildRacePanel(),
+                                ),
+                              ),
+                            if (isFreestyle && freestyle != null)
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: isWideHud
+                                    ? Alignment.topRight
+                                    : Alignment.topLeft,
+                                child: _buildFreestylePanel(freestyle),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -163,12 +191,21 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
                     !missionFailed &&
                     !finished)
                   Positioned(
-                    top: hasTopAlertBadges ? 82 : 74,
-                    left: 8,
-                    right: 8,
-                    child: Center(
+                    top: modePanelTop,
+                    left: isWideHud ? null : 14,
+                    right: isWideHud ? 72 : null,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: isWideHud ? 340 : 204,
+                      ),
                       child: RepaintBoundary(
-                        child: _buildMissionPanel(mission),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: isWideHud
+                              ? Alignment.topRight
+                              : Alignment.topLeft,
+                          child: _buildMissionPanel(mission),
+                        ),
                       ),
                     ),
                   ),
@@ -763,7 +800,7 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
 
     return Container(
       key: const Key('race_panel'),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
         color: Colors.black.withOpacity(0.72),
         borderRadius: BorderRadius.circular(12),
