@@ -18,7 +18,204 @@ import 'package:drone_simulator/widgets/mini_map_widget.dart';
 
 void main() {
   group('Página Inicial, Novos Modos, Acro Aprimorado, Recordes e Ghost', () {
-    testWidgets('HomeMenuScreen cabe em 640x360 sem overflow e inicia voo configurado',
+    test('SessionPreferences serializa, copia e persiste com chave dedicada',
+        () async {
+      const prefs = SessionPreferences(
+        mode: SimulatorMode.freestyle,
+        mapId: 'parque_florestal',
+        difficulty: CourseDifficulty.pro,
+        direction: CourseDirection.reverse,
+        timeOfDay: TimeOfDayPreset.sunset,
+        weather: WeatherPreset.rainy,
+        audioEnabled: false,
+        hapticsEnabled: true,
+      );
+
+      final decoded = SessionPreferences.fromJson(prefs.toJson());
+      expect(decoded, equals(prefs));
+      expect(decoded.timeOfDay, TimeOfDayPreset.sunset);
+      expect(decoded.weather, WeatherPreset.rainy);
+
+      final copied = prefs.copyWith(audioEnabled: true);
+      expect(copied.audioEnabled, isTrue);
+      expect(copied.hapticsEnabled, isTrue);
+      expect(copied.mode, prefs.mode);
+      expect(copied.mapId, prefs.mapId);
+      expect(copied.difficulty, prefs.difficulty);
+      expect(copied.direction, prefs.direction);
+      expect(copied.timeOfDay, prefs.timeOfDay);
+      expect(copied.weather, prefs.weather);
+
+      final store = InMemoryKeyValueStore();
+      final repo = RecordsRepository(store: store);
+      await repo.loadAll();
+      expect(repo.hasSavedSessionPreferences, isFalse);
+      expect(repo.sessionPreferences, const SessionPreferences());
+
+      await repo.saveSessionPreferences(prefs);
+      final reloaded = RecordsRepository(store: store);
+      await reloaded.loadAll();
+      expect(reloaded.hasSavedSessionPreferences, isTrue);
+      expect(reloaded.sessionPreferences, prefs);
+
+      // Retrocompatibilidade: JSON antigo sem a chave de sessão continua válido.
+      final legacyStore = InMemoryKeyValueStore();
+      await legacyStore.setString(RecordsRepository.storageKey, '{}');
+      final legacyRepo = RecordsRepository(store: legacyStore);
+      await legacyRepo.loadAll();
+      expect(legacyRepo.hasSavedSessionPreferences, isFalse);
+      expect(legacyRepo.sessionPreferences, const SessionPreferences());
+    });
+
+    test('SessionPreferences.hasCompletedOnboarding inicia falso e persiste',
+        () {
+      const prefs = SessionPreferences();
+      expect(prefs.hasCompletedOnboarding, isFalse);
+
+      final decoded = SessionPreferences.fromJson(prefs.toJson());
+      expect(decoded.hasCompletedOnboarding, isFalse);
+      expect(decoded, equals(prefs));
+
+      final completed = prefs.copyWith(hasCompletedOnboarding: true);
+      expect(completed.hasCompletedOnboarding, isTrue);
+      expect(completed.mode, prefs.mode);
+      expect(
+        SessionPreferences.fromJson(completed.toJson()).hasCompletedOnboarding,
+        isTrue,
+      );
+    });
+
+    testWidgets(
+        'Home exibe banner de boas-vindas na primeira execução e persiste ao concluir',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(640, 360));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final store = InMemoryKeyValueStore();
+      final repo = RecordsRepository(store: store);
+      await repo.loadAll();
+      expect(repo.sessionPreferences.hasCompletedOnboarding, isFalse);
+
+      await tester.pumpWidget(
+        DroneSimulatorApp(showHomeOnStart: true, recordsRepository: repo),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('home_onboarding_banner')), findsOneWidget);
+      expect(find.text('Entendi / Começar'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('btn_onboarding_start')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('home_onboarding_banner')), findsNothing);
+      expect(repo.sessionPreferences.hasCompletedOnboarding, isTrue);
+
+      final reloaded = RecordsRepository(store: store);
+      await reloaded.loadAll();
+      expect(reloaded.sessionPreferences.hasCompletedOnboarding, isTrue);
+    });
+
+    testWidgets(
+        'Home não reexibe o onboarding quando já concluído em sessão anterior',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(640, 360));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final repo = RecordsRepository(store: InMemoryKeyValueStore());
+      await repo.saveSessionPreferences(
+        const SessionPreferences(hasCompletedOnboarding: true),
+      );
+
+      await tester.pumpWidget(
+        DroneSimulatorApp(showHomeOnStart: true, recordsRepository: repo),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('home_onboarding_banner')), findsNothing);
+    });
+
+    testWidgets(
+        'Home em 640x360 usa layout responsivo e mantém controles tocáveis',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(640, 360));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final repo = RecordsRepository(store: InMemoryKeyValueStore());
+      await tester.pumpWidget(
+        DroneSimulatorApp(showHomeOnStart: true, recordsRepository: repo),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(FittedBox), findsNothing);
+      expect(find.text('Pôr do Sol'), findsOneWidget);
+      expect(find.byKey(const Key('btn_home_audio')), findsOneWidget);
+      expect(find.byKey(const Key('btn_home_haptics')), findsOneWidget);
+
+      final startSize =
+          tester.getSize(find.byKey(const Key('btn_start_simulator')));
+      expect(startSize.height, greaterThanOrEqualTo(44.0));
+
+      final audioSize = tester.getSize(find.byKey(const Key('btn_home_audio')));
+      final hapticsSize =
+          tester.getSize(find.byKey(const Key('btn_home_haptics')));
+      expect(audioSize.width, greaterThanOrEqualTo(40.0));
+      expect(audioSize.height, greaterThanOrEqualTo(40.0));
+      expect(hapticsSize.width, greaterThanOrEqualTo(40.0));
+      expect(hapticsSize.height, greaterThanOrEqualTo(40.0));
+
+      expect(find.byKey(const Key('mode_freeFlight')), findsOneWidget);
+      expect(find.byKey(const Key('mode_gateRace')), findsOneWidget);
+      expect(find.byKey(const Key('mode_timeAttack')), findsOneWidget);
+      expect(find.byKey(const Key('mode_freestyle')), findsOneWidget);
+      expect(find.byKey(const Key('mode_missions')), findsOneWidget);
+    });
+
+    testWidgets(
+        'Home restaura e persiste áudio e hápticos de forma independente',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(640, 360));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final store = InMemoryKeyValueStore();
+      final repo = RecordsRepository(store: store);
+      await repo.saveSessionPreferences(
+        const SessionPreferences(
+          timeOfDay: TimeOfDayPreset.sunset,
+          audioEnabled: false,
+          hapticsEnabled: true,
+        ),
+      );
+
+      await tester.pumpWidget(
+        DroneSimulatorApp(showHomeOnStart: true, recordsRepository: repo),
+      );
+      await tester.pumpAndSettle();
+
+      expect(repo.sessionPreferences.audioEnabled, isFalse);
+      expect(repo.sessionPreferences.hapticsEnabled, isTrue);
+      expect(repo.sessionPreferences.timeOfDay, TimeOfDayPreset.sunset);
+      expect(find.text('Pôr do Sol'), findsOneWidget);
+      expect(find.byIcon(Icons.volume_off), findsOneWidget);
+      expect(find.byIcon(Icons.vibration), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('btn_home_haptics')));
+      await tester.pumpAndSettle();
+      expect(repo.sessionPreferences.audioEnabled, isFalse);
+      expect(repo.sessionPreferences.hapticsEnabled, isFalse);
+
+      await tester.tap(find.byKey(const Key('btn_home_audio')));
+      await tester.pumpAndSettle();
+      expect(repo.sessionPreferences.audioEnabled, isTrue);
+      expect(repo.sessionPreferences.hapticsEnabled, isFalse);
+      expect(find.byIcon(Icons.volume_up), findsOneWidget);
+      expect(find.byIcon(Icons.smartphone), findsOneWidget);
+    });
+
+    testWidgets(
+        'HomeMenuScreen cabe em 640x360 sem overflow e inicia voo configurado',
         (tester) async {
       await tester.binding.setSurfaceSize(const Size(640, 360));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -41,12 +238,20 @@ void main() {
       expect(find.byKey(const Key('mode_timeAttack')), findsOneWidget);
       expect(find.byKey(const Key('mode_freestyle')), findsOneWidget);
 
+      await tester.ensureVisible(find.byKey(const Key('mode_timeAttack')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('mode_timeAttack')));
-      await tester.pump();
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const Key('home_map_parque_florestal')),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('home_map_parque_florestal')));
-      await tester.pump();
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('home_light_night')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('home_light_night')));
-      await tester.pump();
+      await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const Key('btn_start_simulator')));
       await tester.pump();
@@ -60,7 +265,8 @@ void main() {
       expect(find.byKey(const Key('race_panel')), findsOneWidget);
     });
 
-    test('Acro centrado em throttle=0 mantém voo controlável sem disparar ao espaço',
+    test(
+        'Acro centrado em throttle=0 mantém voo controlável sem disparar ao espaço',
         () {
       final engine = QuadrotorPhysicsEngine(
         baseWindWorld: Vec3.zero,
@@ -81,7 +287,8 @@ void main() {
           reason: 'Stick esquerdo neutro deve pairar suave em Acro para touch');
     });
 
-    test('Acro preset Freestyle permite flip 360° contínuo e é mais ágil que Smooth',
+    test(
+        'Acro preset Freestyle permite flip 360° contínuo e é mais ágil que Smooth',
         () {
       final smooth = QuadrotorPhysicsEngine(
         acroSettings: AcroSettings.forPreset(AcroRatePreset.smooth),
@@ -115,7 +322,8 @@ void main() {
           reason: 'Preset Freestyle deve completar flip 360° em 1.5s');
     });
 
-    test('Time Attack adiciona segundos bônus, cicla portais e encerra ao zerar relógio',
+    test(
+        'Time Attack adiciona segundos bônus, cicla portais e encerra ao zerar relógio',
         () {
       final manager = RaceManager(
         course: RaceCourse.forMap(FlightMap.dronePark),
@@ -168,7 +376,8 @@ void main() {
       expect(manager.status, RaceStatus.finished);
     });
 
-    test('FreestyleManager detecta Flip 360°, Barrel Roll e Voo Rasante com combo',
+    test(
+        'FreestyleManager detecta Flip 360°, Barrel Roll e Voo Rasante com combo',
         () {
       final fs = FreestyleManager()..start();
 
@@ -224,7 +433,8 @@ void main() {
       expect(fs.lastTrickLabel, 'VOO RASANTE');
     });
 
-    test('RecordsRepository persiste medalhas e GhostTrajectory interpola posição',
+    test(
+        'RecordsRepository persiste medalhas e GhostTrajectory interpola posição',
         () async {
       final store = InMemoryKeyValueStore();
       final repo1 = RecordsRepository(store: store);
@@ -234,7 +444,13 @@ void main() {
         const GhostFrame(
             t: 0.0, x: 0, y: 0, z: 10, pitchRad: 0, rollRad: 0, yawRad: 0),
         const GhostFrame(
-            t: 1.0, x: 10, y: 20, z: 14, pitchRad: 0.2, rollRad: 0, yawRad: 1.0),
+            t: 1.0,
+            x: 10,
+            y: 20,
+            z: 14,
+            pitchRad: 0.2,
+            rollRad: 0,
+            yawRad: 1.0),
       ];
 
       final saved = await repo1.saveRaceResult(
@@ -263,7 +479,8 @@ void main() {
       expect(mid.z, closeTo(12.0, 0.05));
     });
 
-    test('Cena 3D inclui Web Audio, luz dinâmica, ghost e câmera Acro quaternion',
+    test(
+        'Cena 3D inclui Web Audio, luz dinâmica, ghost e câmera Acro quaternion',
         () {
       final html = File('assets/scene3d/index.html').readAsStringSync();
       expect(html.contains('AudioContext'), isTrue);
@@ -277,7 +494,8 @@ void main() {
       expect(html.contains('cdn.jsdelivr.net'), isFalse);
     });
 
-    test('Acro recupera o horizonte ao soltar o stick e corta empuxo quando invertido',
+    test(
+        'Acro recupera o horizonte ao soltar o stick e corta empuxo quando invertido',
         () {
       final engine = QuadrotorPhysicsEngine(
         baseWindWorld: Vec3.zero,
@@ -318,7 +536,8 @@ void main() {
           reason: 'Horizon-Flow deve nivelar o drone ao soltar o stick');
     });
 
-    testWidgets('MiniMapWidget exibe camadas táticas de obstáculos, cone e portais',
+    testWidgets(
+        'MiniMapWidget exibe camadas táticas de obstáculos, cone e portais',
         (tester) async {
       final controller = SimulatorController(
         records: RecordsRepository(store: InMemoryKeyValueStore()),

@@ -105,7 +105,17 @@ class FreestyleManager {
 
   bool isActive = false;
   bool isFinished = false;
+
+  /// Houve um crash fatal durante a sessão (não necessariamente não recuperado).
   bool hadCrash = false;
+
+  /// Crash fatal ativo: bloqueia novas pontuações até [recoverFromCrash].
+  bool isCrashed = false;
+
+  /// Houve toque leve/raspão (penaliza combo, mas não encerra a sessão).
+  bool hadLightContact = false;
+  int lightContactsCount = 0;
+
   bool challengeCompleted = false;
   double remainingSeconds = sessionDurationSeconds;
   double score = 0.0;
@@ -136,6 +146,8 @@ class FreestyleManager {
   double _gapCooldownSec = 0.0;
   double _underBridgeHoldSec = 0.0;
   double _underBridgeCooldownSec = 0.0;
+  double _lightContactCooldownSec = 0.0;
+  bool _fatalCrashRecovered = false;
 
   FreestyleManager({
     this.challenge,
@@ -150,10 +162,18 @@ class FreestyleManager {
     return (score / c.targetScore).clamp(0.0, 1.0);
   }
 
+  /// O desafio só é invalidado por crash fatal que não foi recuperado.
+  bool get challengeInvalidated => hadCrash && !_fatalCrashRecovered;
+
   void start() {
     isActive = true;
     isFinished = false;
     hadCrash = false;
+    isCrashed = false;
+    hadLightContact = false;
+    lightContactsCount = 0;
+    _fatalCrashRecovered = false;
+    _lightContactCooldownSec = 0.0;
     challengeCompleted = false;
     remainingSeconds = sessionDurationSeconds;
     score = 0.0;
@@ -166,6 +186,40 @@ class FreestyleManager {
     trickBreakdown.clear();
     _gapCooldownSec = 0.0;
     _underBridgeCooldownSec = 0.0;
+    _resetAccumulators();
+  }
+
+  /// Registra um toque leve/raspão: penaliza o combo sem encerrar a sessão
+  /// nem invalidar o desafio.
+  void registerLightContact({double impactSpeedMs = 0.0}) {
+    if (!isActive || isFinished || isCrashed) return;
+    if (_lightContactCooldownSec > 0.0) return;
+    hadLightContact = true;
+    lightContactsCount++;
+    // Penalidade no multiplicador, sem zerar completamente a sessão.
+    combo = math.max(1, combo - 2);
+    _timeSinceTrick = 0.0;
+    _resetAccumulators();
+    _lightContactCooldownSec = 1.5;
+  }
+
+  /// Registra um crash crítico/fatal. Enquanto ativo, bloqueia novas pontuações.
+  void onFatalCrash() {
+    if (!isActive || isFinished) return;
+    if (isCrashed) return;
+    isCrashed = true;
+    hadCrash = true;
+    _fatalCrashRecovered = false;
+    combo = 1;
+    _resetAccumulators();
+  }
+
+  /// Recupera a sessão após um crash fatal (ex.: respawn), mantendo o desafio.
+  void recoverFromCrash() {
+    if (!isCrashed) return;
+    isCrashed = false;
+    _fatalCrashRecovered = true;
+    combo = 1;
     _resetAccumulators();
   }
 
@@ -222,15 +276,16 @@ class FreestyleManager {
     if (_underBridgeCooldownSec > 0.0) {
       _underBridgeCooldownSec = math.max(0.0, _underBridgeCooldownSec - dt);
     }
+    if (_lightContactCooldownSec > 0.0) {
+      _lightContactCooldownSec = math.max(0.0, _lightContactCooldownSec - dt);
+    }
 
     if (_timeSinceTrick > comboWindowSeconds && combo > 1) {
       combo = 1;
     }
 
     if (crashed) {
-      hadCrash = true;
-      combo = 1;
-      _resetAccumulators();
+      onFatalCrash();
       return;
     }
 
@@ -240,6 +295,9 @@ class FreestyleManager {
       onFinished?.call(this);
       return;
     }
+
+    // Crash fatal ativo bloqueia qualquer nova pontuação até a recuperação.
+    if (isCrashed) return;
 
     if (altitude <= 1.2) {
       _accPitch *= 0.85;
@@ -413,9 +471,10 @@ class FreestyleManager {
     final activeChallenge = challenge;
     if (activeChallenge != null &&
         !challengeCompleted &&
+        !isCrashed &&
         score >= activeChallenge.targetScore &&
         trickBreakdown.length >= activeChallenge.minDistinctTricks &&
-        (!activeChallenge.requireNoCrash || !hadCrash)) {
+        (!activeChallenge.requireNoCrash || !challengeInvalidated)) {
       challengeCompleted = true;
       onChallengeCompleted?.call(activeChallenge);
     }

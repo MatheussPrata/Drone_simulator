@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:drone_simulator/models/flight_map.dart';
+import 'package:drone_simulator/models/race_course.dart';
 import 'package:drone_simulator/models/world_obstacle.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
 import 'package:drone_simulator/simulation/world_generator.dart';
@@ -65,6 +66,25 @@ class _MiniMapWidgetState extends State<MiniMapWidget> {
   bool _tileErrorDetected = false;
   String? _lastMapId;
 
+  // Estado do último enquadramento aplicado (evita moveAndRotate por micro-variações).
+  LatLng? _lastAppliedCenter;
+  double? _lastAppliedRotationDeg;
+  double? _lastAppliedZoom;
+
+  // Memoização da geometria estática do mapa (polígonos, NFZs e rotas).
+  String? _cachedScenarioKey;
+  List<Polygon> _cachedScenarioPolygons = const [];
+  String? _cachedNfzCircleKey;
+  List<CircleMarker> _cachedNfzCircles = const [];
+  String? _cachedNfzMarkerKey;
+  List<Marker> _cachedNfzMarkers = const [];
+  RaceCourse? _cachedRaceCourse;
+  String? _cachedRaceMapId;
+  Polyline? _cachedRaceRoute;
+  AerialMission? _cachedMission;
+  String? _cachedMissionMapId;
+  Polyline? _cachedMissionRoute;
+
   @override
   void initState() {
     super.initState();
@@ -110,9 +130,31 @@ class _MiniMapWidgetState extends State<MiniMapWidget> {
   void _safeMove(LatLng center, double zoom, double rotationDeg) {
     try {
       _mapController.moveAndRotate(center, zoom, rotationDeg);
+      _rememberCamera(center, zoom, rotationDeg);
     } catch (_) {
       // MapController pode ainda não estar anexado antes do 1º frame em testes.
     }
+  }
+
+  bool _shouldApplyCamera(LatLng center, double zoom, double rotationDeg) {
+    final last = _lastAppliedCenter;
+    if (last == null) return true;
+    final dLat = (center.latitude - last.latitude) * 111320.0;
+    final dLng = (center.longitude - last.longitude) *
+        111320.0 *
+        cos(last.latitude * pi / 180.0);
+    final movedMeters = sqrt(dLat * dLat + dLng * dLng);
+    final rotRaw =
+        (rotationDeg - (_lastAppliedRotationDeg ?? rotationDeg)).abs();
+    final rotDelta = min(rotRaw, 360.0 - rotRaw);
+    final zoomDelta = (zoom - (_lastAppliedZoom ?? zoom)).abs();
+    return movedMeters > 0.4 || rotDelta > 1.0 || zoomDelta > 0.05;
+  }
+
+  void _rememberCamera(LatLng center, double zoom, double rotationDeg) {
+    _lastAppliedCenter = center;
+    _lastAppliedZoom = zoom;
+    _lastAppliedRotationDeg = rotationDeg;
   }
 
   void _onControllerUpdate() {
@@ -128,13 +170,22 @@ class _MiniMapWidgetState extends State<MiniMapWidget> {
         final currentLatLng =
             FlightMap.metersToLatLng(ctrl.x, ctrl.y, activeMap.center);
         try {
-          _mapController.moveAndRotate(
-              currentLatLng, _mapController.camera.zoom, rotDeg);
+          final zoom = _mapController.camera.zoom;
+          if (_shouldApplyCamera(currentLatLng, zoom, rotDeg)) {
+            _mapController.moveAndRotate(currentLatLng, zoom, rotDeg);
+            _rememberCamera(currentLatLng, zoom, rotDeg);
+          }
         } catch (_) {}
       } else if (_rotateWithDrone) {
-        try {
-          _mapController.rotate(rotDeg);
-        } catch (_) {}
+        final lastRot = _lastAppliedRotationDeg;
+        final rotRaw = lastRot == null ? 360.0 : (rotDeg - lastRot).abs();
+        final rotDelta = min(rotRaw, 360.0 - rotRaw);
+        if (lastRot == null || rotDelta > 1.0) {
+          try {
+            _mapController.rotate(rotDeg);
+            _lastAppliedRotationDeg = rotDeg;
+          } catch (_) {}
+        }
       }
     }
     setState(() {});
@@ -198,6 +249,198 @@ class _MiniMapWidgetState extends State<MiniMapWidget> {
     }
   }
 
+  /// Polígonos estáticos do cenário, recalculados apenas quando o mapa ou o
+  /// estilo offline/tático mudam.
+  List<Polygon> _scenarioPolygonsFor({
+    required FlightMap activeMap,
+    required WorldScenario scenario,
+    required bool tacticalDarkMode,
+    required bool useOfflineVector,
+  }) {
+    final key =
+        '${activeMap.id}|${scenario.name}|$tacticalDarkMode|$useOfflineVector';
+    if (_cachedScenarioKey == key) return _cachedScenarioPolygons;
+
+    final polygons = <Polygon>[];
+    if (scenario == WorldScenario.canyon) {
+      polygons.add(_rectPolygon(
+        origin: activeMap.center,
+        cx: 10,
+        cy: -250,
+        width: 900,
+        depth: 560,
+        fill: const Color(0x551B7BA6),
+        border: const Color(0x8838BDF8),
+        borderWidth: 1.0,
+      ));
+      polygons.add(_rectPolygon(
+        origin: activeMap.center,
+        cx: -5,
+        cy: -60,
+        width: 430,
+        depth: 11,
+        fill: const Color(0x7794A3B8),
+        border: const Color(0xBBCBD5E1),
+        borderWidth: 1.0,
+      ));
+    } else if (scenario == WorldScenario.urban &&
+        (tacticalDarkMode || useOfflineVector)) {
+      polygons.add(_rectPolygon(
+        origin: activeMap.center,
+        cx: 0,
+        cy: 0,
+        width: 22,
+        depth: 980,
+        fill: const Color(0x55334155),
+        border: const Color(0x4464748B),
+        borderWidth: 0.6,
+      ));
+      polygons.add(_rectPolygon(
+        origin: activeMap.center,
+        cx: 0,
+        cy: 0,
+        width: 980,
+        depth: 22,
+        fill: const Color(0x55334155),
+        border: const Color(0x4464748B),
+        borderWidth: 0.6,
+      ));
+    } else if (scenario == WorldScenario.forest &&
+        (tacticalDarkMode || useOfflineVector)) {
+      polygons.add(_rectPolygon(
+        origin: activeMap.center,
+        cx: 0,
+        cy: 0,
+        width: 14,
+        depth: 960,
+        fill: const Color(0x446D4C41),
+        border: const Color(0x558D6E63),
+        borderWidth: 0.6,
+      ));
+      polygons.add(_rectPolygon(
+        origin: activeMap.center,
+        cx: 0,
+        cy: 0,
+        width: 960,
+        depth: 14,
+        fill: const Color(0x446D4C41),
+        border: const Color(0x558D6E63),
+        borderWidth: 0.6,
+      ));
+    }
+
+    _cachedScenarioKey = key;
+    _cachedScenarioPolygons = polygons;
+    return polygons;
+  }
+
+  List<CircleMarker> _nfzCirclesFor(FlightMap map) {
+    final key = '${map.id}|${map.noFlyZones.length}';
+    if (_cachedNfzCircleKey == key) return _cachedNfzCircles;
+    final circles = map.noFlyZones
+        .map(
+          (nfz) => CircleMarker(
+            point: nfz.center,
+            radius: nfz.radiusMeters,
+            useRadiusInMeter: true,
+            color: Colors.red.withOpacity(0.26),
+            borderColor: Colors.redAccent,
+            borderStrokeWidth: 2.0,
+          ),
+        )
+        .toList();
+    _cachedNfzCircleKey = key;
+    _cachedNfzCircles = circles;
+    return circles;
+  }
+
+  List<Marker> _nfzMarkersFor(FlightMap map) {
+    final key = '${map.id}|${map.noFlyZones.length}';
+    if (_cachedNfzMarkerKey == key) return _cachedNfzMarkers;
+    final markers = map.noFlyZones
+        .map(
+          (nfz) => Marker(
+            point: nfz.center,
+            width: 100,
+            height: 24,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+              decoration: BoxDecoration(
+                color: Colors.black87,
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(color: Colors.redAccent, width: 1),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.block, color: Colors.redAccent, size: 11),
+                  const SizedBox(width: 3),
+                  Flexible(
+                    child: Text(
+                      nfz.name,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.redAccent,
+                        fontSize: 9,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        )
+        .toList();
+    _cachedNfzMarkerKey = key;
+    _cachedNfzMarkers = markers;
+    return markers;
+  }
+
+  Polyline _raceRouteFor(RaceCourse course, FlightMap map) {
+    if (identical(_cachedRaceCourse, course) &&
+        _cachedRaceMapId == map.id &&
+        _cachedRaceRoute != null) {
+      return _cachedRaceRoute!;
+    }
+    final routePoints = [
+      ...course.gates
+          .map((g) => FlightMap.metersToLatLng(g.x, g.y, map.center)),
+      FlightMap.metersToLatLng(
+          course.gates.first.x, course.gates.first.y, map.center),
+    ];
+    final polyline = Polyline(
+      points: routePoints,
+      color: Colors.white24,
+      strokeWidth: 1.2,
+    );
+    _cachedRaceCourse = course;
+    _cachedRaceMapId = map.id;
+    _cachedRaceRoute = polyline;
+    return polyline;
+  }
+
+  Polyline? _missionRouteFor(AerialMission mission, FlightMap map) {
+    if (identical(_cachedMission, mission) &&
+        _cachedMissionMapId == map.id &&
+        _cachedMissionRoute != null) {
+      return _cachedMissionRoute!;
+    }
+    if (mission.checkpoints.length < 2) return null;
+    final polyline = Polyline(
+      points: mission.checkpoints
+          .map((c) => FlightMap.metersToLatLng(c.x, c.y, map.center))
+          .toList(),
+      color: Colors.tealAccent.withOpacity(0.45),
+      strokeWidth: 1.6,
+    );
+    _cachedMission = mission;
+    _cachedMissionMapId = map.id;
+    _cachedMissionRoute = polyline;
+    return polyline;
+  }
+
   @override
   Widget build(BuildContext context) {
     final ctrl = widget.controller;
@@ -226,73 +469,14 @@ class _MiniMapWidgetState extends State<MiniMapWidget> {
     final backdropColor = _offlineBackdropColor(scenario);
 
     // ── Geometria do cenário + obstáculos retangulares (prédios, barragem, pilares) ──
-    final polygons = <Polygon>[];
-    if (scenario == WorldScenario.canyon) {
-      polygons.add(_rectPolygon(
-        origin: activeMap.center,
-        cx: 10,
-        cy: -250,
-        width: 900,
-        depth: 560,
-        fill: const Color(0x551B7BA6),
-        border: const Color(0x8838BDF8),
-        borderWidth: 1.0,
-      ));
-      polygons.add(_rectPolygon(
-        origin: activeMap.center,
-        cx: -5,
-        cy: -60,
-        width: 430,
-        depth: 11,
-        fill: const Color(0x7794A3B8),
-        border: const Color(0xBBCBD5E1),
-        borderWidth: 1.0,
-      ));
-    } else if (scenario == WorldScenario.urban &&
-        (_tacticalDarkMode || useOfflineVector)) {
-      polygons.add(_rectPolygon(
-        origin: activeMap.center,
-        cx: 0,
-        cy: 0,
-        width: 22,
-        depth: 980,
-        fill: const Color(0x55334155),
-        border: const Color(0x4464748B),
-        borderWidth: 0.6,
-      ));
-      polygons.add(_rectPolygon(
-        origin: activeMap.center,
-        cx: 0,
-        cy: 0,
-        width: 980,
-        depth: 22,
-        fill: const Color(0x55334155),
-        border: const Color(0x4464748B),
-        borderWidth: 0.6,
-      ));
-    } else if (scenario == WorldScenario.forest &&
-        (_tacticalDarkMode || useOfflineVector)) {
-      polygons.add(_rectPolygon(
-        origin: activeMap.center,
-        cx: 0,
-        cy: 0,
-        width: 14,
-        depth: 960,
-        fill: const Color(0x446D4C41),
-        border: const Color(0x558D6E63),
-        borderWidth: 0.6,
-      ));
-      polygons.add(_rectPolygon(
-        origin: activeMap.center,
-        cx: 0,
-        cy: 0,
-        width: 960,
-        depth: 14,
-        fill: const Color(0x446D4C41),
-        border: const Color(0x558D6E63),
-        borderWidth: 0.6,
-      ));
-    }
+    final polygons = <Polygon>[
+      ..._scenarioPolygonsFor(
+        activeMap: activeMap,
+        scenario: scenario,
+        tacticalDarkMode: _tacticalDarkMode,
+        useOfflineVector: useOfflineVector,
+      ),
+    ];
 
     final obstacleCircles = <CircleMarker>[];
     for (final o in obstacles) {
@@ -404,17 +588,7 @@ class _MiniMapWidgetState extends State<MiniMapWidget> {
       final activeIndex = ctrl!.raceGateIndex;
       final nextIndex = (activeIndex + 1) % raceCourse.gates.length;
 
-      final routePoints = [
-        ...raceCourse.gates
-            .map((g) => FlightMap.metersToLatLng(g.x, g.y, activeMap.center)),
-        FlightMap.metersToLatLng(raceCourse.gates.first.x,
-            raceCourse.gates.first.y, activeMap.center),
-      ];
-      polylines.add(Polyline(
-        points: routePoints,
-        color: Colors.white24,
-        strokeWidth: 1.2,
-      ));
+      polylines.add(_raceRouteFor(raceCourse, activeMap));
 
       final activeGate = raceCourse.gates[activeIndex];
       final activeGateLatLng = FlightMap.metersToLatLng(
@@ -488,15 +662,9 @@ class _MiniMapWidgetState extends State<MiniMapWidget> {
     final missionMarkers = <Marker>[];
     if (activeMission != null && activeMission.checkpoints.isNotEmpty) {
       final activeIndex = missionManager?.currentCheckpointIndex ?? 0;
-      final missionPoints = activeMission.checkpoints
-          .map((c) => FlightMap.metersToLatLng(c.x, c.y, activeMap.center))
-          .toList();
-      if (missionPoints.length >= 2) {
-        polylines.add(Polyline(
-          points: missionPoints,
-          color: Colors.tealAccent.withOpacity(0.45),
-          strokeWidth: 1.6,
-        ));
+      final missionRoute = _missionRouteFor(activeMission, activeMap);
+      if (missionRoute != null) {
+        polylines.add(missionRoute);
       }
       if (activeIndex < activeMission.checkpoints.length) {
         final activeCp = activeMission.checkpoints[activeIndex];
@@ -677,16 +845,7 @@ class _MiniMapWidgetState extends State<MiniMapWidget> {
                   borderColor: Colors.amberAccent.withOpacity(0.35),
                   borderStrokeWidth: 1.2,
                 ),
-                ...activeMap.noFlyZones.map(
-                  (nfz) => CircleMarker(
-                    point: nfz.center,
-                    radius: nfz.radiusMeters,
-                    useRadiusInMeter: true,
-                    color: Colors.red.withOpacity(0.26),
-                    borderColor: Colors.redAccent,
-                    borderStrokeWidth: 2.0,
-                  ),
-                ),
+                ..._nfzCirclesFor(activeMap),
                 ...obstacleCircles,
                 ...gateCircles,
                 ...missionCircles,
@@ -744,43 +903,7 @@ class _MiniMapWidgetState extends State<MiniMapWidget> {
                     ),
                   ),
                 ),
-                if (widget.showControls)
-                  ...activeMap.noFlyZones.map(
-                    (nfz) => Marker(
-                      point: nfz.center,
-                      width: 100,
-                      height: 24,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 4, vertical: 1),
-                        decoration: BoxDecoration(
-                          color: Colors.black87,
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(color: Colors.redAccent, width: 1),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(Icons.block,
-                                color: Colors.redAccent, size: 11),
-                            const SizedBox(width: 3),
-                            Flexible(
-                              child: Text(
-                                nfz.name,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.redAccent,
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
+                if (widget.showControls) ..._nfzMarkersFor(activeMap),
                 ...gateMarkers,
                 ...missionMarkers,
                 if (ghost != null)

@@ -78,132 +78,158 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
             !finished &&
             !controller.isPaused;
 
-        return Stack(
-          children: [
-            if (replaying)
-              Positioned(
-                top: 74,
-                left: 12,
-                right: 12,
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 620),
-                    child: _buildReplayBar(context),
+        return SafeArea(
+          child: RepaintBoundary(
+            child: Stack(
+              children: [
+                if (replaying)
+                  Positioned(
+                    top: 74,
+                    left: 12,
+                    right: 12,
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 620),
+                        child: RepaintBoundary(
+                          child: _buildReplayBar(context),
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-              ),
-            if (hasTopAlertBadges && !replaying)
-              Positioned(
-                top: 56,
-                left: 12,
-                right: 12,
-                child: IgnorePointer(
-                  child: Center(
-                    child: Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      alignment: WrapAlignment.center,
-                      children: [
-                        if (controller.isGpsLost)
-                          _statusBadge(
-                            key: const Key('badge_gps_lost'),
-                            icon: Icons.gps_off_rounded,
-                            label: 'SEM GPS · MANUAL',
-                            color: Colors.amberAccent,
+                if (hasTopAlertBadges && !replaying)
+                  Positioned(
+                    top: 56,
+                    left: 12,
+                    right: 12,
+                    child: IgnorePointer(
+                      child: Center(
+                        child: RepaintBoundary(
+                          child: Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            alignment: WrapAlignment.center,
+                            children: [
+                              if (controller.isGpsLost)
+                                _statusBadge(
+                                  key: const Key('badge_gps_lost'),
+                                  icon: Icons.gps_off_rounded,
+                                  label: 'SEM GPS · MANUAL',
+                                  color: Colors.amberAccent,
+                                ),
+                              if (controller.isCriticalBatteryFailsafe)
+                                _statusBadge(
+                                  key: const Key('badge_critical_battery'),
+                                  icon: Icons.battery_alert_rounded,
+                                  label: 'BATERIA CRÍTICA',
+                                  color: Colors.redAccent,
+                                ),
+                              if (isRace && penaltySeconds > 0.0)
+                                _statusBadge(
+                                  key: const Key('badge_race_penalty'),
+                                  icon: Icons.timer_off_outlined,
+                                  label:
+                                      '+${penaltySeconds.toStringAsFixed(0)}s',
+                                  color: Colors.deepOrangeAccent,
+                                ),
+                            ],
                           ),
-                        if (controller.isCriticalBatteryFailsafe)
-                          _statusBadge(
-                            key: const Key('badge_critical_battery'),
-                            icon: Icons.battery_alert_rounded,
-                            label: 'BATERIA CRÍTICA',
-                            color: Colors.redAccent,
-                          ),
-                        if (isRace && penaltySeconds > 0.0)
-                          _statusBadge(
-                            key: const Key('badge_race_penalty'),
-                            icon: Icons.timer_off_outlined,
-                            label: '+${penaltySeconds.toStringAsFixed(0)}s',
-                            color: Colors.deepOrangeAccent,
-                          ),
-                      ],
+                        ),
+                      ),
+                    ),
+                  ),
+                if ((isRace || isFreestyle) &&
+                    !replaying &&
+                    !crashed &&
+                    !finished)
+                  Positioned(
+                    top: hasTopAlertBadges ? 82 : 74,
+                    left: 0,
+                    right: 0,
+                    child: RepaintBoundary(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (isRace) IgnorePointer(child: _buildRacePanel()),
+                          if (isFreestyle && freestyle != null)
+                            _buildFreestylePanel(freestyle),
+                        ],
+                      ),
+                    ),
+                  ),
+                if (isMission &&
+                    mission != null &&
+                    !replaying &&
+                    !crashed &&
+                    !missionFailed &&
+                    !finished)
+                  Positioned(
+                    top: hasTopAlertBadges ? 82 : 74,
+                    left: 8,
+                    right: 8,
+                    child: Center(
+                      child: RepaintBoundary(
+                        child: _buildMissionPanel(mission),
+                      ),
+                    ),
+                  ),
+                if (isCountdown && !replaying && !crashed)
+                  Center(
+                    child: IgnorePointer(
+                      child: RepaintBoundary(
+                        child: _buildCountdownOverlay(raceManager!),
+                      ),
+                    ),
+                  ),
+                if (crashed)
+                  Center(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: RepaintBoundary(
+                        child: _buildCrashCard(context),
+                      ),
+                    ),
+                  ),
+                if (missionFailed && mission != null)
+                  Center(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: RepaintBoundary(
+                        child: _buildMissionFailedCard(context, mission),
+                      ),
+                    ),
+                  ),
+                if (finished)
+                  Center(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: RepaintBoundary(
+                        child: _buildFinishCard(context),
+                      ),
+                    ),
+                  ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 6,
+                  child: IgnorePointer(
+                    ignoring: !showRadioActions,
+                    child: RepaintBoundary(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _buildRadioSignalBadge(),
+                          if (showRadioActions) ...[
+                            const SizedBox(height: 4),
+                            _buildRadioActionsBar(),
+                          ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-            if ((isRace || isFreestyle) && !replaying && !crashed && !finished)
-              Positioned(
-                top: hasTopAlertBadges ? 82 : 74,
-                left: 0,
-                right: 0,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (isRace) IgnorePointer(child: _buildRacePanel()),
-                    if (isFreestyle && freestyle != null)
-                      _buildFreestylePanel(freestyle),
-                  ],
-                ),
-              ),
-            if (isMission &&
-                mission != null &&
-                !replaying &&
-                !crashed &&
-                !missionFailed &&
-                !finished)
-              Positioned(
-                top: hasTopAlertBadges ? 82 : 74,
-                left: 8,
-                right: 8,
-                child: Center(
-                  child: _buildMissionPanel(mission),
-                ),
-              ),
-            if (isCountdown && !replaying && !crashed)
-              Center(
-                child: IgnorePointer(
-                  child: _buildCountdownOverlay(raceManager!),
-                ),
-              ),
-            if (crashed)
-              Center(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: _buildCrashCard(context),
-                ),
-              ),
-            if (missionFailed && mission != null)
-              Center(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: _buildMissionFailedCard(context, mission),
-                ),
-              ),
-            if (finished)
-              Center(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: _buildFinishCard(context),
-                ),
-              ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 6,
-              child: IgnorePointer(
-                ignoring: !showRadioActions,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _buildRadioSignalBadge(),
-                    if (showRadioActions) ...[
-                      const SizedBox(height: 4),
-                      _buildRadioActionsBar(),
-                    ],
-                  ],
-                ),
-              ),
+              ],
             ),
-          ],
+          ),
         );
       },
     );
@@ -522,7 +548,11 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
   Widget _buildReplayBar(BuildContext context) {
     final duration = math.max(0.1, controller.replayDurationSeconds);
     final current = controller.replayTimeSeconds.clamp(0.0, duration);
-    final isThirdPerson = controller.cameraMode == CameraViewMode.thirdPerson;
+    final (cameraLabel, cameraIcon) = switch (controller.cameraMode) {
+      CameraViewMode.fpv => ('FPV', Icons.videocam),
+      CameraViewMode.thirdPerson => ('3ªP', Icons.accessibility_new),
+      CameraViewMode.orbit => ('ÓRBITA', Icons.threesixty),
+    };
 
     return Container(
       key: const Key('replay_controls_bar'),
@@ -672,9 +702,8 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
                 const SizedBox(width: 6),
                 _replayActionButton(
                   key: const Key('btn_replay_camera'),
-                  icon:
-                      isThirdPerson ? Icons.accessibility_new : Icons.videocam,
-                  label: isThirdPerson ? '3ªP' : 'FPV',
+                  icon: cameraIcon,
+                  label: cameraLabel,
                   color: Colors.lightGreenAccent,
                   onTap: controller.toggleCameraMode,
                 ),

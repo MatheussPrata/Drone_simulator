@@ -94,6 +94,12 @@ class WorldObstacle {
   /// Raio de colisão para obstáculos cilíndricos. Zero = caixa.
   final double radius;
 
+  /// Indica se o obstáculo é apenas um colisor complementar de uma peça já
+  /// desenhada pela malha principal (ex.: lança do guindaste, superestrutura
+  /// do navio e paredões do cânion). Quando verdadeiro, o renderer 3D não
+  /// cria geometria duplicada, mas a física continua colidindo normalmente.
+  final bool collisionOnly;
+
   /// Indica se o obstáculo possui movimento de patrulha/tráfego.
   final bool isMoving;
 
@@ -119,6 +125,7 @@ class WorldObstacle {
     required this.height,
     this.baseHeight = 0.0,
     this.radius = 0.0,
+    this.collisionOnly = false,
     this.isMoving = false,
     this.patrolAmpX = 0.0,
     this.patrolAmpY = 0.0,
@@ -143,6 +150,7 @@ class WorldObstacle {
       height: height,
       baseHeight: baseHeight,
       radius: radius,
+      collisionOnly: collisionOnly,
       isMoving: isMoving,
       patrolAmpX: patrolAmpX,
       patrolAmpY: patrolAmpY,
@@ -298,6 +306,7 @@ class WorldObstacle {
         'height': double.parse(height.toStringAsFixed(2)),
         'baseHeight': double.parse(baseHeight.toStringAsFixed(2)),
         'radius': double.parse(radius.toStringAsFixed(2)),
+        'collisionOnly': collisionOnly,
         'isMoving': isMoving,
         'patrolAmpX': double.parse(patrolAmpX.toStringAsFixed(2)),
         'patrolAmpY': double.parse(patrolAmpY.toStringAsFixed(2)),

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:drone_simulator/models/flight_map.dart';
 import 'package:drone_simulator/models/race_course.dart';
+import 'package:drone_simulator/services/records_repository.dart';
 import 'package:drone_simulator/simulation/race_manager.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
 import 'package:drone_simulator/simulation/world_generator.dart';
@@ -127,6 +128,80 @@ void main() {
       expect(manager.status, RaceStatus.racing);
       expect(manager.currentGateIndex, 0);
       expect(manager.score, 0);
+    });
+
+    test('Time Attack com 0 portais não permite salvar recorde', () {
+      final manager = RaceManager(
+        course: RaceCourse.forMap(FlightMap.dronePark),
+        timeAttackMode: true,
+      )..start();
+
+      expect(manager.crossedCount, 0);
+      expect(manager.canSaveTimeAttackRecord, isFalse);
+
+      // Deixa o tempo esgotar sem cruzar nenhum portal.
+      for (var i = 0; i < 320 && manager.status == RaceStatus.racing; i++) {
+        manager.update(
+          dt: 0.1,
+          x: 0.0,
+          y: 0.0,
+          z: 5.0,
+          speedKmh: 0.0,
+          crashed: false,
+        );
+      }
+      expect(manager.status, RaceStatus.finished);
+      expect(manager.gatesCleared, 0);
+      expect(manager.crossedCount, 0);
+      expect(manager.canSaveTimeAttackRecord, isFalse);
+
+      // Com ao menos um portal cruzado, o resultado passa a ser salvável.
+      final withGate = RaceManager(
+        course: RaceCourse.forMap(FlightMap.dronePark),
+        timeAttackMode: true,
+      )..start();
+      final gate = withGate.activeGate!;
+      withGate.update(
+        dt: 0.1,
+        x: gate.x,
+        y: gate.y,
+        z: gate.z,
+        speedKmh: 15.0,
+        crashed: false,
+      );
+      expect(withGate.crossedCount, 1);
+      expect(withGate.canSaveTimeAttackRecord, isTrue);
+    });
+
+    test('Controller bloqueia recorde e moedas de Time Attack sem portais',
+        () async {
+      final store = InMemoryKeyValueStore();
+      final repo = RecordsRepository(store: store);
+      await repo.loadAll();
+      final controller = SimulatorController(records: repo);
+      addTearDown(controller.dispose);
+
+      controller.setSimulatorMode(SimulatorMode.timeAttack);
+      controller.startRace(withCountdown: false);
+      final coinsBefore = controller.coins;
+
+      for (var i = 0;
+          i < 400 && controller.raceStatus == RaceStatus.racing;
+          i++) {
+        controller.update(0.1);
+      }
+
+      expect(controller.raceStatus, RaceStatus.finished);
+      expect(controller.raceGatesCleared, 0);
+      expect(controller.canSaveTimeAttackResult, isFalse);
+      expect(controller.lastRunWasNewRecord, isFalse);
+      expect(controller.lastEarnedCoins, 0);
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        repo.recordFor(controller.activeMap.id).bestTimeAttackGates,
+        0,
+      );
+      expect(controller.coins, coinsBefore);
     });
 
     test('Controller alterna Voo Livre ↔ Modo Jogo e falha no crash', () {

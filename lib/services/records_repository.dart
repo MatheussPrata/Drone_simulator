@@ -6,9 +6,12 @@ import 'package:drone_simulator/models/control_settings.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/models/race_course.dart';
 import 'package:drone_simulator/models/radio.dart';
+import 'package:drone_simulator/models/time_of_day_preset.dart';
+import 'package:drone_simulator/models/weather_profile.dart';
 import 'package:drone_simulator/models/workshop.dart';
 import 'package:drone_simulator/models/workshop_parts.dart';
 import 'package:drone_simulator/services/backup_service.dart';
+import 'package:drone_simulator/simulation/game_mode_session.dart';
 import 'package:drone_simulator/simulation/quadrotor_physics_6dof.dart';
 
 /// Medalhas de desempenho para corridas cronometradas.
@@ -20,6 +23,156 @@ MedalTier medalForRaceTime(double? seconds) {
   if (seconds <= 58.0) return MedalTier.silver;
   if (seconds <= 80.0) return MedalTier.bronze;
   return MedalTier.none;
+}
+
+/// Preferências da sessão escolhidas na Home (modo, mapa, variante de corrida,
+/// iluminação, clima, áudio e hápticos).
+///
+/// A classe é imutável e serializável para permitir restauração entre aberturas
+/// do app sem acoplar a Home ao armazenamento nativo.
+class SessionPreferences {
+  /// Mapa padrão (`FlightMap.dronePark.id`) usado por compatibilidade.
+  static const String defaultMapId = 'distrito_urbano';
+
+  final SimulatorMode mode;
+  final String mapId;
+  final CourseDifficulty difficulty;
+  final CourseDirection direction;
+  final TimeOfDayPreset timeOfDay;
+  final WeatherPreset weather;
+  final bool audioEnabled;
+  final bool hapticsEnabled;
+  final bool hasCompletedOnboarding;
+
+  const SessionPreferences({
+    this.mode = SimulatorMode.gateRace,
+    this.mapId = defaultMapId,
+    this.difficulty = CourseDifficulty.medium,
+    this.direction = CourseDirection.standard,
+    this.timeOfDay = TimeOfDayPreset.day,
+    this.weather = WeatherPreset.clear,
+    this.audioEnabled = true,
+    this.hapticsEnabled = true,
+    this.hasCompletedOnboarding = false,
+  });
+
+  SessionPreferences copyWith({
+    SimulatorMode? mode,
+    String? mapId,
+    CourseDifficulty? difficulty,
+    CourseDirection? direction,
+    TimeOfDayPreset? timeOfDay,
+    WeatherPreset? weather,
+    bool? audioEnabled,
+    bool? hapticsEnabled,
+    bool? hasCompletedOnboarding,
+  }) {
+    return SessionPreferences(
+      mode: mode ?? this.mode,
+      mapId: mapId ?? this.mapId,
+      difficulty: difficulty ?? this.difficulty,
+      direction: direction ?? this.direction,
+      timeOfDay: timeOfDay ?? this.timeOfDay,
+      weather: weather ?? this.weather,
+      audioEnabled: audioEnabled ?? this.audioEnabled,
+      hapticsEnabled: hapticsEnabled ?? this.hapticsEnabled,
+      hasCompletedOnboarding:
+          hasCompletedOnboarding ?? this.hasCompletedOnboarding,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'mode': mode.name,
+        'mapId': mapId,
+        'difficulty': difficulty.name,
+        'direction': direction.name,
+        'timeOfDay': timeOfDay.name,
+        'weather': weather.name,
+        'audioEnabled': audioEnabled,
+        'hapticsEnabled': hapticsEnabled,
+        'hasCompletedOnboarding': hasCompletedOnboarding,
+      };
+
+  factory SessionPreferences.fromJson(Map<String, dynamic> json) {
+    final rawMapId = json['mapId'];
+    final rawAudio = json['audioEnabled'];
+    final rawHaptics = json['hapticsEnabled'];
+    final rawOnboarding = json['hasCompletedOnboarding'];
+    return SessionPreferences(
+      mode: _enumByName(
+        SimulatorMode.values,
+        json['mode'],
+        SimulatorMode.gateRace,
+      ),
+      mapId:
+          rawMapId is String && rawMapId.isNotEmpty ? rawMapId : defaultMapId,
+      difficulty: _enumByName(
+        CourseDifficulty.values,
+        json['difficulty'],
+        CourseDifficulty.medium,
+      ),
+      direction: _enumByName(
+        CourseDirection.values,
+        json['direction'],
+        CourseDirection.standard,
+      ),
+      timeOfDay: _enumByName(
+        TimeOfDayPreset.values,
+        json['timeOfDay'],
+        TimeOfDayPreset.day,
+      ),
+      weather: _enumByName(
+        WeatherPreset.values,
+        json['weather'],
+        WeatherPreset.clear,
+      ),
+      audioEnabled: rawAudio is bool ? rawAudio : true,
+      hapticsEnabled: rawHaptics is bool ? rawHaptics : true,
+      hasCompletedOnboarding:
+          rawOnboarding is bool ? rawOnboarding : false,
+    );
+  }
+
+  static T _enumByName<T extends Enum>(
+    List<T> values,
+    Object? raw,
+    T fallback,
+  ) {
+    if (raw is String) {
+      for (final value in values) {
+        if (value.name == raw) return value;
+      }
+    }
+    return fallback;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SessionPreferences &&
+          runtimeType == other.runtimeType &&
+          mode == other.mode &&
+          mapId == other.mapId &&
+          difficulty == other.difficulty &&
+          direction == other.direction &&
+          timeOfDay == other.timeOfDay &&
+          weather == other.weather &&
+          audioEnabled == other.audioEnabled &&
+          hapticsEnabled == other.hapticsEnabled &&
+          hasCompletedOnboarding == other.hasCompletedOnboarding;
+
+  @override
+  int get hashCode => Object.hash(
+        mode,
+        mapId,
+        difficulty,
+        direction,
+        timeOfDay,
+        weather,
+        audioEnabled,
+        hapticsEnabled,
+        hasCompletedOnboarding,
+      );
 }
 
 /// Quadro amostrado de trajetória para reprodução do drone fantasma (Ghost).
@@ -146,6 +299,8 @@ class MapRecord {
   final List<GhostFrame> ghostFrames;
   final Map<String, List<GhostFrame>> ghostFramesByProfile;
   final Set<String> completedMissions;
+  final Map<String, int> missionStars;
+  final Map<String, double> missionBestScores;
   final bool freestyleChallengeCompleted;
 
   const MapRecord({
@@ -160,10 +315,17 @@ class MapRecord {
     this.ghostFrames = const [],
     this.ghostFramesByProfile = const {},
     this.completedMissions = const {},
+    this.missionStars = const {},
+    this.missionBestScores = const {},
     this.freestyleChallengeCompleted = false,
   });
 
   MedalTier get medal => medalForRaceTime(bestRaceTimeSec);
+
+  int starsForMission(String missionId) => missionStars[missionId] ?? 0;
+
+  double bestScoreForMission(String missionId) =>
+      missionBestScores[missionId] ?? 0.0;
   GhostTrajectory get ghostTrajectory => GhostTrajectory(ghostFrames);
 
   /// Chave composta que isola recordes/ghosts por perfil, dificuldade e sentido.
@@ -252,6 +414,8 @@ class MapRecord {
     List<GhostFrame>? ghostFrames,
     Map<String, List<GhostFrame>>? ghostFramesByProfile,
     Set<String>? completedMissions,
+    Map<String, int>? missionStars,
+    Map<String, double>? missionBestScores,
     bool? freestyleChallengeCompleted,
   }) {
     return MapRecord(
@@ -266,6 +430,8 @@ class MapRecord {
       ghostFrames: ghostFrames ?? this.ghostFrames,
       ghostFramesByProfile: ghostFramesByProfile ?? this.ghostFramesByProfile,
       completedMissions: completedMissions ?? this.completedMissions,
+      missionStars: missionStars ?? this.missionStars,
+      missionBestScores: missionBestScores ?? this.missionBestScores,
       freestyleChallengeCompleted:
           freestyleChallengeCompleted ?? this.freestyleChallengeCompleted,
     );
@@ -286,6 +452,8 @@ class MapRecord {
             entry.key: entry.value.map((f) => f.toCompactList()).toList(),
         },
         'completedMissions': completedMissions.toList(),
+        'missionStars': missionStars,
+        'missionBestScores': missionBestScores,
         'freestyleChallengeCompleted': freestyleChallengeCompleted,
       };
 
@@ -332,6 +500,22 @@ class MapRecord {
         if (m is String && m.isNotEmpty) m,
     };
 
+    final rawStars =
+        (json['missionStars'] as Map<String, dynamic>?) ?? const {};
+    final missionStars = <String, int>{};
+    for (final entry in rawStars.entries) {
+      final value = entry.value;
+      if (value is num) missionStars[entry.key] = value.toInt();
+    }
+
+    final rawMissionScores =
+        (json['missionBestScores'] as Map<String, dynamic>?) ?? const {};
+    final missionBestScores = <String, double>{};
+    for (final entry in rawMissionScores.entries) {
+      final value = entry.value;
+      if (value is num) missionBestScores[entry.key] = value.toDouble();
+    }
+
     return MapRecord(
       mapId: mapId,
       bestRaceTimeSec: (json['bestRaceTimeSec'] as num?)?.toDouble(),
@@ -346,6 +530,8 @@ class MapRecord {
       ghostFrames: frames,
       ghostFramesByProfile: ghostByProfile,
       completedMissions: Set<String>.unmodifiable(completedMissions),
+      missionStars: Map<String, int>.unmodifiable(missionStars),
+      missionBestScores: Map<String, double>.unmodifiable(missionBestScores),
       freestyleChallengeCompleted:
           (json['freestyleChallengeCompleted'] as bool?) ?? false,
     );
@@ -409,16 +595,24 @@ class RecordsRepository {
   static const String workshopStorageKey = 'drone_simulator_workshop_v1';
   static const String remoteCatalogStorageKey =
       'drone_simulator_remote_catalog_v1';
+  static const String trainingProgressStorageKey =
+      'drone_simulator_training_progress_v1';
+  static const String sessionPreferencesStorageKey =
+      'drone_simulator_session_preferences_v1';
 
   final KeyValueStore _store;
   final bool? _infiniteCoinsOverride;
   final Map<String, MapRecord> _records = {};
+  final Set<String> _completedTrainingIds = <String>{};
+  int _lastTrainingIndex = 0;
   AcroSettings _acroSettings = const AcroSettings();
   bool _hasSavedAcroSettings = false;
   DroneTuning _droneTuning = const DroneTuning();
   bool _hasSavedDroneTuning = false;
   ControlSettings _controlSettings = const ControlSettings();
   bool _hasSavedControlSettings = false;
+  SessionPreferences _sessionPreferences = const SessionPreferences();
+  bool _hasSavedSessionPreferences = false;
   WorkshopState _workshopState;
   bool _loaded = false;
 
@@ -429,6 +623,9 @@ class RecordsRepository {
 
   bool get isLoaded => _loaded;
   Map<String, MapRecord> get allRecords => Map.unmodifiable(_records);
+  Set<String> get completedTrainingIds =>
+      Set<String>.unmodifiable(_completedTrainingIds);
+  int get lastTrainingIndex => _lastTrainingIndex;
   AcroSettings get acroSettings => _acroSettings;
   bool get hasSavedAcroSettings => _hasSavedAcroSettings;
   DroneTuning get droneTuning => _workshopState.tuningForModel(
@@ -438,6 +635,8 @@ class RecordsRepository {
   bool get hasSavedDroneTuning => _hasSavedDroneTuning;
   ControlSettings get controlSettings => _controlSettings;
   bool get hasSavedControlSettings => _hasSavedControlSettings;
+  SessionPreferences get sessionPreferences => _sessionPreferences;
+  bool get hasSavedSessionPreferences => _hasSavedSessionPreferences;
   WorkshopState get workshopState => _workshopState;
   int get coins => _workshopState.coins;
   bool get infiniteCoins => _workshopState.infiniteCoins;
@@ -522,7 +721,50 @@ class RecordsRepository {
         _hasSavedDroneTuning = true;
       }
     }
+    final rawTraining = await _store.getString(trainingProgressStorageKey);
+    if (rawTraining != null && rawTraining.isNotEmpty) {
+      try {
+        final decodedTraining = jsonDecode(rawTraining);
+        if (decodedTraining is Map<String, dynamic>) {
+          _completedTrainingIds
+            ..clear()
+            ..addAll([
+              for (final id in (decodedTraining['completedTrainingIds']
+                      as List<dynamic>?) ??
+                  const [])
+                if (id is String && id.isNotEmpty) id,
+            ]);
+          final idx = decodedTraining['lastTrainingIndex'];
+          if (idx is num) {
+            _lastTrainingIndex = idx.toInt().clamp(0, 9999).toInt();
+          }
+        }
+      } catch (_) {
+        // JSON corrompido não impede o app de iniciar.
+      }
+    }
+    final rawSession = await _store.getString(sessionPreferencesStorageKey);
+    if (rawSession != null && rawSession.isNotEmpty) {
+      try {
+        final decodedSession = jsonDecode(rawSession);
+        if (decodedSession is Map<String, dynamic>) {
+          _sessionPreferences = SessionPreferences.fromJson(decodedSession);
+          _hasSavedSessionPreferences = true;
+        }
+      } catch (_) {
+        // JSON corrompido não impede o app de iniciar.
+      }
+    }
     _loaded = true;
+  }
+
+  Future<void> saveSessionPreferences(SessionPreferences preferences) async {
+    _sessionPreferences = preferences;
+    _hasSavedSessionPreferences = true;
+    await _store.setString(
+      sessionPreferencesStorageKey,
+      jsonEncode(preferences.toJson()),
+    );
   }
 
   Future<void> saveAcroSettings(AcroSettings settings) async {
@@ -607,9 +849,11 @@ class RecordsRepository {
     await _persistWorkshop();
   }
 
-  int _coinsAfterCharge(int price) => _workshopState.infiniteCoins
-      ? _workshopState.coins
-      : _workshopState.coins - price;
+  int _coinsAfterCharge(int price) {
+    if (price <= 0) return _workshopState.coins;
+    if (_workshopState.infiniteCoins) return _workshopState.coins;
+    return math.max(0, _workshopState.coins - price);
+  }
 
   /// Adiciona [amount] moedas (nunca deixando o saldo negativo).
   Future<int> addCoins(int amount) async {
@@ -632,6 +876,7 @@ class RecordsRepository {
   Future<bool> purchaseDroneModel(String modelId) async {
     final model = WorkshopCatalog.byId(modelId);
     if (model == null) return false;
+    if (model.priceCoins < 0) return false;
     if (_workshopState.isOwned(model.id)) return false;
     if (!_workshopState.canAfford(model.priceCoins)) return false;
 
@@ -649,6 +894,7 @@ class RecordsRepository {
   Future<bool> purchasePart(String partId) async {
     final price = WorkshopPartsCatalog.priceOf(partId);
     if (price == null) return false;
+    if (price < 0) return false;
     if (_workshopState.isPartOwned(partId)) return false;
     if (!_workshopState.canAfford(price)) return false;
 
@@ -665,6 +911,7 @@ class RecordsRepository {
   Future<bool> purchaseRadio(String radioId) async {
     final radio = RadioCatalog.byId(radioId);
     if (radio == null) return false;
+    if (radio.priceCoins < 0) return false;
     if (_workshopState.radioState.isOwned(radioId)) return false;
     if (!_workshopState.canAfford(radio.priceCoins)) return false;
 
@@ -701,7 +948,9 @@ class RecordsRepository {
     final radioState = _workshopState.radioState;
     if (!radioState.canUpgrade(radioId)) return false;
     final cost = radioState.nextUpgradeCostFor(radioId);
-    if (cost == null || !_workshopState.canAfford(cost)) return false;
+    if (cost == null || cost < 0 || !_workshopState.canAfford(cost)) {
+      return false;
+    }
 
     final levels = Map<String, int>.from(radioState.upgradeLevelByRadioId)
       ..[radioId] = radioState.upgradeLevelFor(radioId) + 1;
@@ -729,6 +978,39 @@ class RecordsRepository {
   Future<void> setAllDronesUnlocked(bool enabled) async {
     _workshopState = _workshopState.copyWith(allDronesUnlocked: enabled);
     await _persistWorkshop();
+  }
+
+  /// Persiste o progresso da Escola de Voo (exercícios concluídos e índice).
+  Future<void> saveTrainingProgress({
+    required Set<String> completedTrainingIds,
+    required int currentIndex,
+  }) async {
+    _completedTrainingIds
+      ..clear()
+      ..addAll(
+        completedTrainingIds.where((id) => id.isNotEmpty),
+      );
+    _lastTrainingIndex = currentIndex < 0 ? 0 : currentIndex;
+    await _store.setString(
+      trainingProgressStorageKey,
+      jsonEncode({
+        'completedTrainingIds': _completedTrainingIds.toList()..sort(),
+        'lastTrainingIndex': _lastTrainingIndex,
+      }),
+    );
+  }
+
+  /// Limpa o progresso persistido da Escola de Voo.
+  Future<void> resetTrainingProgress() async {
+    _completedTrainingIds.clear();
+    _lastTrainingIndex = 0;
+    await _store.setString(
+      trainingProgressStorageKey,
+      jsonEncode({
+        'completedTrainingIds': const <String>[],
+        'lastTrainingIndex': 0,
+      }),
+    );
   }
 
   /// Registra a recompensa de treino; retorna true apenas na primeira vez.
@@ -880,6 +1162,10 @@ class RecordsRepository {
     required int bestCombo,
   }) async {
     final current = recordFor(mapId);
+    // Sem portais cruzados não há resultado válido a persistir.
+    if (gatesCleared <= 0) {
+      return (isNewRecord: false, record: current);
+    }
     final isNewBest = gatesCleared > current.bestTimeAttackGates ||
         (gatesCleared == current.bestTimeAttackGates &&
             score > current.bestTimeAttackScore);
@@ -920,12 +1206,26 @@ class RecordsRepository {
   Future<MapRecord> saveMissionCompleted({
     required String mapId,
     required String missionId,
+    int stars = 0,
+    double score = 0.0,
   }) async {
     final current = recordFor(mapId);
     final updatedMissions = Set<String>.from(current.completedMissions)
       ..add(missionId);
+    final updatedStars = Map<String, int>.from(current.missionStars);
+    final previousStars = updatedStars[missionId] ?? 0;
+    if (stars > previousStars) {
+      updatedStars[missionId] = stars.clamp(0, 3).toInt();
+    }
+    final updatedScores = Map<String, double>.from(current.missionBestScores);
+    final previousScore = updatedScores[missionId] ?? 0.0;
+    if (score > previousScore) {
+      updatedScores[missionId] = score;
+    }
     final updated = current.copyWith(
       completedMissions: Set<String>.unmodifiable(updatedMissions),
+      missionStars: Map<String, int>.unmodifiable(updatedStars),
+      missionBestScores: Map<String, double>.unmodifiable(updatedScores),
     );
     _records[mapId] = updated;
     await _persist();

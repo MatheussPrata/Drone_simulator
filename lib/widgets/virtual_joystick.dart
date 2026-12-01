@@ -176,7 +176,8 @@ class _VirtualJoystickState extends State<VirtualJoystick> {
   }
 
   void _updatePosition(Offset localPosition) {
-    final center = widget.floating ? (_dynamicOrigin ?? _restCenter) : _restCenter;
+    final center =
+        widget.floating ? (_dynamicOrigin ?? _restCenter) : _restCenter;
     final delta = localPosition - center;
     final distance = delta.distance;
     final maxDistance = _maxDistance;
@@ -313,7 +314,20 @@ class _VirtualJoystickState extends State<VirtualJoystick> {
       );
     }
 
-    return result;
+    final semanticsLabel =
+        widget.label == null ? 'Joystick virtual' : 'Joystick ${widget.label}';
+    return Semantics(
+      container: true,
+      excludeSemantics: true,
+      label: semanticsLabel,
+      hint: widget.interactive
+          ? 'Arraste para controlar o drone'
+          : 'Pré-visualização do joystick',
+      button: widget.interactive,
+      slider: widget.interactive,
+      enabled: widget.interactive,
+      child: result,
+    );
   }
 }
 
@@ -366,7 +380,8 @@ class _JoystickPainter extends CustomPainter {
 
     // Borda do círculo externo
     final borderPaint = Paint()
-      ..color = holdVerticalAxis ? Colors.amberAccent.withOpacity(0.75) : borderColor
+      ..color =
+          holdVerticalAxis ? Colors.amberAccent.withOpacity(0.75) : borderColor
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.0;
     canvas.drawCircle(center, radius, borderPaint);
@@ -405,7 +420,8 @@ class _JoystickPainter extends CustomPainter {
     final shadowPaint = Paint()
       ..color = Colors.black.withOpacity(0.45)
       ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.0);
-    canvas.drawCircle(knobCenter + const Offset(1, 2), stickRadius, shadowPaint);
+    canvas.drawCircle(
+        knobCenter + const Offset(1, 2), stickRadius, shadowPaint);
 
     // Gradiente radial da bolinha
     final knobColor = holdVerticalAxis ? Colors.amberAccent : innerColor;

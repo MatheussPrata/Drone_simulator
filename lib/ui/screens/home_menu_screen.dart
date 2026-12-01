@@ -13,6 +13,15 @@ import 'package:drone_simulator/simulation/simulator_controller.dart';
 import 'package:drone_simulator/simulation/world_generator.dart';
 import 'package:drone_simulator/ui/screens/workshop_screen.dart';
 import 'package:drone_simulator/widgets/game_hud_overlay.dart';
+import 'package:drone_simulator/widgets/unified_settings_sheet.dart';
+
+typedef _ModeOption = ({
+  SimulatorMode mode,
+  String title,
+  String subtitle,
+  IconData icon,
+  Color color,
+});
 
 /// Página inicial em paisagem para selecionar Modo de Jogo, Mapa, Drone e Iluminação.
 class HomeMenuScreen extends StatefulWidget {
@@ -44,22 +53,11 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
   bool _audioEnabled = true;
   bool _hapticsEnabled = true;
   bool _ghostEnabled = true;
+  bool _hasCompletedOnboarding = false;
+  bool _isLoading = true;
+  bool _isStartingFlight = false;
+  String? _loadError;
   MapCategory? _mapFilter;
-
-  /// Missões legadas mantêm o acesso histórico sem o gate de rádio, igual ao
-  /// comportamento de seleção do SimulatorController.
-  static const Set<String> _legacyMissionIds = {
-    'circuit_4gates',
-    'perimeter_scan',
-    'runway_run',
-    'fpv_slalom',
-    'industrial_slalom',
-    'porto_long_range',
-    'alpine_panorama',
-    'tower_inspection',
-    'roof_precision_landing',
-    'nfz_safe_patrol',
-  };
 
   @override
   void initState() {
@@ -84,24 +82,135 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
   }
 
   Future<void> _loadRecords() async {
-    await _records.loadAll();
-    if (!mounted) return;
-    setState(() {
-      _selectedModel = _records.selectedDroneModel;
-      _selectedProfile = _selectedModel.profile;
-      _droneTuning = _records.tuningForModel(
-        _selectedModel.id,
-        fallback: _droneTuning,
+    _isLoading = true;
+    _loadError = null;
+    try {
+      await _records.loadAll();
+      if (!mounted) return;
+      setState(() {
+        _selectedModel = _records.selectedDroneModel;
+        _selectedProfile = _selectedModel.profile;
+        _droneTuning = _records.tuningForModel(
+          _selectedModel.id,
+          fallback: _droneTuning,
+        );
+        if (_records.hasSavedAcroSettings) {
+          _acroSettings = _records.acroSettings;
+        }
+        if (_records.hasSavedControlSettings) {
+          _controlSettings = _records.controlSettings;
+        }
+        if (_records.hasSavedSessionPreferences) {
+          _applySessionPreferences(_records.sessionPreferences);
+        }
+        _refreshMissionSelection(preferEligible: true);
+        _isLoading = false;
+      });
+      unawaited(_applyCachedRemoteCatalog());
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _loadError = error.toString();
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Falha ao carregar recordes: $_loadError'),
+            backgroundColor: Colors.redAccent.shade700,
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      });
+    }
+  }
+
+  /// Restaura na Home as escolhas persistidas da última sessão.
+  void _applySessionPreferences(SessionPreferences preferences) {
+    _selectedMode = preferences.mode;
+    _selectedMap = _mapById(preferences.mapId);
+    _selectedDifficulty = preferences.difficulty;
+    _selectedDirection = preferences.direction;
+    _selectedTimeOfDay = preferences.timeOfDay;
+    _weatherProfile = WeatherProfile.forPreset(preferences.weather);
+    _audioEnabled = preferences.audioEnabled;
+    _hapticsEnabled = preferences.hapticsEnabled;
+    _hasCompletedOnboarding = preferences.hasCompletedOnboarding;
+    if (_selectedMode == SimulatorMode.freestyle) {
+      _selectedFlightMode = FlightControlMode.acro;
+      if (!_records.hasSavedAcroSettings) {
+        _acroSettings = AcroSettings.forPreset(
+          AcroRatePreset.freestyle,
+          fpvUptiltDeg: _acroSettings.fpvUptiltDeg,
+          coordinatedTurn: _acroSettings.coordinatedTurn,
+          floatingJoysticks: _acroSettings.floatingJoysticks,
+          manualAcroThrottle: _acroSettings.manualAcroThrottle,
+        );
+      }
+    }
+  }
+
+  FlightMap _mapById(String mapId) {
+    for (final map in FlightMap.availableMaps) {
+      if (map.id == mapId) return map;
+    }
+    return FlightMap.dronePark;
+  }
+
+  SessionPreferences _currentSessionPreferences() => SessionPreferences(
+        mode: _selectedMode,
+        mapId: _selectedMap.id,
+        difficulty: _selectedDifficulty,
+        direction: _selectedDirection,
+        timeOfDay: _selectedTimeOfDay,
+        weather: _weatherProfile.preset,
+        audioEnabled: _audioEnabled,
+        hapticsEnabled: _hapticsEnabled,
+        hasCompletedOnboarding: _hasCompletedOnboarding,
       );
-      if (_records.hasSavedAcroSettings) {
-        _acroSettings = _records.acroSettings;
-      }
-      if (_records.hasSavedControlSettings) {
-        _controlSettings = _records.controlSettings;
-      }
-      _refreshMissionSelection(preferEligible: true);
-    });
-    unawaited(_applyCachedRemoteCatalog());
+
+  /// Persiste as escolhas atuais sem bloquear a interação da Home.
+  void _persistSessionPreferences() {
+    unawaited(_records.saveSessionPreferences(_currentSessionPreferences()));
+  }
+
+  /// Fecha o banner de boas-vindas da primeira execução.
+  void _completeOnboarding() {
+    if (_hasCompletedOnboarding) return;
+    setState(() => _hasCompletedOnboarding = true);
+    _persistSessionPreferences();
+  }
+
+  /// Abre o painel unificado de ajustes a partir da Home.
+  void _openUnifiedSettingsSheet() {
+    UnifiedSettingsSheet.show(
+      context,
+      keyPrefix: 'home',
+      title: 'Ajustes Unificados',
+      controlSettings: _controlSettings,
+      onControlSettingsChanged: (updated) {
+        setState(() => _controlSettings = updated);
+        _records.saveControlSettings(updated);
+      },
+      weatherProfile: _weatherProfile,
+      onWeatherProfileChanged: (updated) {
+        setState(() => _weatherProfile = updated);
+        _persistSessionPreferences();
+      },
+      timeOfDay: _selectedTimeOfDay,
+      onTimeOfDayChanged: (preset) {
+        setState(() => _selectedTimeOfDay = preset);
+        _persistSessionPreferences();
+      },
+      acroSettings: _acroSettings,
+      onAcroSettingsChanged: (updated) {
+        setState(() => _acroSettings = updated);
+        _records.saveAcroSettings(updated);
+      },
+      records: _records,
+    );
   }
 
   /// Aplica silenciosamente o último catálogo remoto em cache local, se houver.
@@ -147,7 +256,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
   }
 
   bool _requiresRadioGate(AerialMission mission) =>
-      !_legacyMissionIds.contains(mission.id);
+      MissionEligibilityService.requiresRadioGate(mission);
 
   AerialMission? get _selectedMission {
     final missions = AerialMission.forMap(_selectedMap);
@@ -266,69 +375,108 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
         _refreshMissionSelection(preferEligible: true);
       }
     });
+    _persistSessionPreferences();
+  }
+
+  void _selectMap(FlightMap map) {
+    setState(() {
+      _selectedMap = map;
+      _refreshMissionSelection(preferEligible: true);
+    });
+    _persistSessionPreferences();
+  }
+
+  void _selectDirection(CourseDirection direction) {
+    setState(() => _selectedDirection = direction);
+    _persistSessionPreferences();
+  }
+
+  void _selectDifficulty(CourseDifficulty difficulty) {
+    setState(() => _selectedDifficulty = difficulty);
+    _persistSessionPreferences();
+  }
+
+  void _toggleAudio() {
+    setState(() => _audioEnabled = !_audioEnabled);
+    _persistSessionPreferences();
+  }
+
+  void _toggleHaptics() {
+    setState(() => _hapticsEnabled = !_hapticsEnabled);
+    _persistSessionPreferences();
   }
 
   Future<void> _startFlight() async {
-    if (_selectedMode == SimulatorMode.missions) {
-      final mission = _selectedMission;
-      if (mission != null) {
-        final assessment = _assessMission(mission);
-        if (_requiresRadioGate(mission) && !assessment.isEligible) {
-          ScaffoldMessenger.of(context).hideCurrentSnackBar();
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                'Missão bloqueada: ${assessment.statusReason}',
+    if (_isStartingFlight) return;
+    setState(() => _isStartingFlight = true);
+    try {
+      _persistSessionPreferences();
+      if (_selectedMode == SimulatorMode.missions) {
+        final mission = _selectedMission;
+        if (mission != null) {
+          final assessment = _assessMission(mission);
+          if (_requiresRadioGate(mission) && !assessment.isEligible) {
+            ScaffoldMessenger.of(context).hideCurrentSnackBar();
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  'Missão bloqueada: ${assessment.statusReason}',
+                ),
+                backgroundColor: Colors.orangeAccent.shade700,
+                duration: const Duration(seconds: 3),
               ),
-              backgroundColor: Colors.orangeAccent.shade700,
-              duration: const Duration(seconds: 3),
-            ),
-          );
-          return;
+            );
+            return;
+          }
+          _selectedMissionId = mission.id;
         }
-        _selectedMissionId = mission.id;
       }
-    }
-    if (!_records.workshopState.isUnlocked(_selectedModel)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '${_selectedModel.name} precisa ser comprado na Oficina antes de voar.',
+      if (!_records.workshopState.isUnlocked(_selectedModel)) {
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '${_selectedModel.name} precisa ser comprado na Oficina antes de voar.',
+            ),
+            backgroundColor: Colors.amber.shade800,
+            duration: const Duration(seconds: 2),
           ),
-          backgroundColor: Colors.amber.shade800,
-          duration: const Duration(seconds: 2),
+        );
+        await _openWorkshop();
+        return;
+      }
+
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => FlightSimulatorScreen(
+            initialMode: _selectedMode,
+            initialMap: _selectedMap,
+            initialProfile: _selectedModel.profile,
+            initialDroneModel: _selectedModel,
+            initialFlightMode: _selectedFlightMode,
+            initialTimeOfDay: _selectedTimeOfDay,
+            initialAcroSettings: _acroSettings,
+            initialCourseDifficulty: _selectedDifficulty,
+            initialCourseDirection: _selectedDirection,
+            initialMissionId: _selectedMissionId,
+            initialDroneTuning: _records.tuningForModel(
+              _selectedModel.id,
+              fallback: _droneTuning,
+            ),
+            initialWeatherProfile: _weatherProfile,
+            initialAudioEnabled: _audioEnabled,
+            initialHapticsEnabled: _hapticsEnabled,
+            initialGhostEnabled: _ghostEnabled,
+            recordsRepository: _records,
+          ),
         ),
       );
-      await _openWorkshop();
-      return;
+      await _loadRecords();
+    } finally {
+      if (mounted) {
+        setState(() => _isStartingFlight = false);
+      }
     }
-
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => FlightSimulatorScreen(
-          initialMode: _selectedMode,
-          initialMap: _selectedMap,
-          initialProfile: _selectedModel.profile,
-          initialDroneModel: _selectedModel,
-          initialFlightMode: _selectedFlightMode,
-          initialTimeOfDay: _selectedTimeOfDay,
-          initialAcroSettings: _acroSettings,
-          initialCourseDifficulty: _selectedDifficulty,
-          initialCourseDirection: _selectedDirection,
-          initialMissionId: _selectedMissionId,
-          initialDroneTuning: _records.tuningForModel(
-            _selectedModel.id,
-            fallback: _droneTuning,
-          ),
-          initialWeatherProfile: _weatherProfile,
-          initialAudioEnabled: _audioEnabled,
-          initialHapticsEnabled: _hapticsEnabled,
-          initialGhostEnabled: _ghostEnabled,
-          recordsRepository: _records,
-        ),
-      ),
-    );
-    await _loadRecords();
   }
 
   void _openControlsAndBackupSheet() {
@@ -347,6 +495,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
           void applyWeather(WeatherProfile updated) {
             setState(() => _weatherProfile = updated);
             setSheetState(() {});
+            _persistSessionPreferences();
           }
 
           Future<void> exportBackup() async {
@@ -457,23 +606,62 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final actions = Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          TextButton.icon(
+                            key: const Key('btn_home_unified_settings'),
+                            onPressed: () {
+                              Navigator.of(ctx).pop();
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (mounted) _openUnifiedSettingsSheet();
+                              });
+                            },
+                            icon: const Icon(Icons.tune_rounded, size: 14),
+                            label: const Text(
+                              'Ajustes Unificados',
+                              style: TextStyle(fontSize: 10.5),
+                            ),
+                          ),
+                          IconButton(
+                            key: const Key('controls_sheet_close_button'),
+                            onPressed: () => Navigator.of(ctx).pop(),
+                            icon:
+                                const Icon(Icons.close, color: Colors.white70),
+                          ),
+                        ],
+                      );
+                      const title = Text(
                         'Controles, Clima, Áudio & Backup',
                         style: TextStyle(
                           color: Colors.lightBlueAccent,
                           fontSize: 15,
                           fontWeight: FontWeight.bold,
                         ),
-                      ),
-                      IconButton(
-                        key: const Key('controls_sheet_close_button'),
-                        onPressed: () => Navigator.of(ctx).pop(),
-                        icon: const Icon(Icons.close, color: Colors.white70),
-                      ),
-                    ],
+                      );
+                      if (constraints.maxWidth < 440) {
+                        return Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            title,
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: actions,
+                            ),
+                          ],
+                        );
+                      }
+                      return Row(
+                        children: [
+                          Expanded(child: title),
+                          const SizedBox(width: 6),
+                          actions,
+                        ],
+                      );
+                    },
                   ),
                   const SizedBox(height: 6),
                   Flexible(
@@ -1142,6 +1330,14 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
             child: Column(
               children: [
                 _buildHeader(),
+                if (_isLoading) ...[
+                  const SizedBox(height: 4),
+                  const LinearProgressIndicator(
+                    minHeight: 2,
+                    color: Colors.cyanAccent,
+                    backgroundColor: Colors.white12,
+                  ),
+                ],
                 const SizedBox(height: 10),
                 Expanded(
                   child: Row(
@@ -1162,189 +1358,236 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
   }
 
   Widget _buildHeader() {
-    return SizedBox(
-      width: double.infinity,
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        alignment: Alignment.centerLeft,
+    final brand = _buildBrand();
+    final actions = _buildHeaderActions();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final narrow = constraints.maxWidth < 760;
+        if (narrow) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              brand,
+              const SizedBox(height: 6),
+              actions,
+            ],
+          );
+        }
+        return Row(
+          children: [
+            Flexible(flex: 4, child: brand),
+            const SizedBox(width: 12),
+            Expanded(
+              flex: 6,
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: actions,
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildBrand() {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 38,
+          height: 38,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: Colors.cyanAccent.withOpacity(0.6)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.cyanAccent.withOpacity(0.18),
+                blurRadius: 8,
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(9),
+            child: Image.asset(
+              'assets/images/app_logo.png',
+              fit: BoxFit.cover,
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Flexible(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: const [
+              Text(
+                'DRONE SIMULATOR 3D',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1.1,
+                ),
+              ),
+              Text(
+                'Escolha o modo de jogo, cenário e setup de voo',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: Colors.white60, fontSize: 11),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildHeaderActions() {
+    return Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        _buildCoinsBadge(),
+        OutlinedButton.icon(
+          key: const Key('btn_workshop'),
+          onPressed: _openWorkshop,
+          icon: const Icon(
+            Icons.build_rounded,
+            size: 15,
+            color: Colors.amberAccent,
+          ),
+          style: OutlinedButton.styleFrom(
+            side: BorderSide(color: Colors.amberAccent.withOpacity(0.65)),
+            backgroundColor: Colors.amberAccent.withOpacity(0.10),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          ),
+          label: const Text(
+            'OFICINA & GARAGEM',
+            style: TextStyle(
+              color: Colors.amberAccent,
+              fontSize: 11.5,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+        _buildTimeOfDayChips(),
+        _headerToggleButton(
+          key: const Key('btn_home_audio'),
+          tooltip: _audioEnabled ? 'Áudio ligado' : 'Áudio desligado',
+          enabled: _audioEnabled,
+          enabledIcon: Icons.volume_up,
+          disabledIcon: Icons.volume_off,
+          enabledColor: Colors.cyanAccent,
+          onPressed: _toggleAudio,
+        ),
+        _headerToggleButton(
+          key: const Key('btn_home_haptics'),
+          tooltip: _hapticsEnabled ? 'Hápticos ligados' : 'Hápticos desligados',
+          enabled: _hapticsEnabled,
+          enabledIcon: Icons.vibration,
+          disabledIcon: Icons.smartphone,
+          enabledColor: Colors.lightGreenAccent,
+          onPressed: _toggleHaptics,
+        ),
+        OutlinedButton.icon(
+          key: const Key('btn_home_controls_sheet'),
+          onPressed: _openControlsAndBackupSheet,
+          icon: const Icon(Icons.sports_esports_outlined,
+              size: 15, color: Colors.lightBlueAccent),
+          style: OutlinedButton.styleFrom(
+            side: BorderSide(color: Colors.lightBlueAccent.withOpacity(0.55)),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          ),
+          label: const Text(
+            'Controles',
+            style: TextStyle(
+              color: Colors.lightBlueAccent,
+              fontSize: 11.5,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+        OutlinedButton.icon(
+          key: const Key('btn_home_acro_config'),
+          onPressed: _openAcroSheet,
+          icon: const Icon(Icons.tune, size: 15, color: Colors.amberAccent),
+          style: OutlinedButton.styleFrom(
+            side: BorderSide(color: Colors.amberAccent.withOpacity(0.55)),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          ),
+          label: const Text(
+            'Acro',
+            style: TextStyle(
+              color: Colors.amberAccent,
+              fontSize: 11.5,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCoinsBadge() {
+    return InkWell(
+      onTap: _openWorkshop,
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        key: const Key('home_coins_badge'),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(
+          color: Colors.amberAccent.withOpacity(0.14),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: Colors.amberAccent.withOpacity(0.55)),
+        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(10),
-                    border:
-                        Border.all(color: Colors.cyanAccent.withOpacity(0.6)),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.cyanAccent.withOpacity(0.18),
-                        blurRadius: 8,
-                      ),
-                    ],
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(9),
-                    child: Image.asset(
-                      'assets/images/app_logo.png',
-                      fit: BoxFit.cover,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                const Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      'DRONE SIMULATOR 3D',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 1.1,
-                      ),
-                    ),
-                    Text(
-                      'Escolha o modo de jogo, cenário e setup de voo',
-                      style: TextStyle(color: Colors.white60, fontSize: 10.5),
-                    ),
-                  ],
-                ),
-              ],
+            const Icon(
+              Icons.monetization_on_rounded,
+              color: Colors.amberAccent,
+              size: 14,
             ),
-            const SizedBox(width: 12),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                InkWell(
-                  onTap: _openWorkshop,
-                  borderRadius: BorderRadius.circular(18),
-                  child: Container(
-                    key: const Key('home_coins_badge'),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: Colors.amberAccent.withOpacity(0.14),
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(
-                        color: Colors.amberAccent.withOpacity(0.55),
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.monetization_on_rounded,
-                          color: Colors.amberAccent,
-                          size: 14,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          '🪙 ${_records.coinsLabel}',
-                          style: const TextStyle(
-                            color: Colors.amberAccent,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                OutlinedButton.icon(
-                  key: const Key('btn_workshop'),
-                  onPressed: _openWorkshop,
-                  icon: const Icon(
-                    Icons.build_rounded,
-                    size: 15,
-                    color: Colors.amberAccent,
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    side:
-                        BorderSide(color: Colors.amberAccent.withOpacity(0.65)),
-                    backgroundColor: Colors.amberAccent.withOpacity(0.10),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                  ),
-                  label: const Text(
-                    'OFICINA & GARAGEM',
-                    style: TextStyle(
-                      color: Colors.amberAccent,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                _buildTimeOfDayChips(),
-                const SizedBox(width: 4),
-                IconButton(
-                  key: const Key('btn_home_audio'),
-                  tooltip: _audioEnabled ? 'Áudio ligado' : 'Áudio desligado',
-                  constraints: const BoxConstraints(),
-                  padding: const EdgeInsets.all(6),
-                  onPressed: () => setState(() {
-                    _audioEnabled = !_audioEnabled;
-                    _hapticsEnabled = _audioEnabled;
-                  }),
-                  icon: Icon(
-                    _audioEnabled ? Icons.volume_up : Icons.volume_off,
-                    color: _audioEnabled ? Colors.cyanAccent : Colors.white38,
-                    size: 19,
-                  ),
-                ),
-                const SizedBox(width: 5),
-                OutlinedButton.icon(
-                  key: const Key('btn_home_controls_sheet'),
-                  onPressed: _openControlsAndBackupSheet,
-                  icon: const Icon(Icons.sports_esports_outlined,
-                      size: 15, color: Colors.lightBlueAccent),
-                  style: OutlinedButton.styleFrom(
-                    side: BorderSide(
-                        color: Colors.lightBlueAccent.withOpacity(0.55)),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                  ),
-                  label: const Text(
-                    'Controles',
-                    style: TextStyle(
-                      color: Colors.lightBlueAccent,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 5),
-                OutlinedButton.icon(
-                  key: const Key('btn_home_acro_config'),
-                  onPressed: _openAcroSheet,
-                  icon: const Icon(Icons.tune,
-                      size: 15, color: Colors.amberAccent),
-                  style: OutlinedButton.styleFrom(
-                    side:
-                        BorderSide(color: Colors.amberAccent.withOpacity(0.55)),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                  ),
-                  label: const Text(
-                    'Acro',
-                    style: TextStyle(
-                      color: Colors.amberAccent,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              ],
+            const SizedBox(width: 4),
+            Text(
+              '🪙 ${_records.coinsLabel}',
+              style: const TextStyle(
+                color: Colors.amberAccent,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+              ),
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _headerToggleButton({
+    required Key key,
+    required String tooltip,
+    required bool enabled,
+    required IconData enabledIcon,
+    required IconData disabledIcon,
+    required Color enabledColor,
+    required VoidCallback onPressed,
+  }) {
+    return IconButton(
+      key: key,
+      tooltip: tooltip,
+      constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+      padding: const EdgeInsets.all(8),
+      onPressed: onPressed,
+      icon: Icon(
+        enabled ? enabledIcon : disabledIcon,
+        color: enabled ? enabledColor : Colors.white38,
+        size: 19,
       ),
     );
   }
@@ -1360,9 +1603,21 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _lightPill(TimeOfDayPreset.day, Icons.wb_sunny, 'Dia'),
-          _lightPill(TimeOfDayPreset.sunset, Icons.wb_twilight, 'Tarde'),
-          _lightPill(TimeOfDayPreset.night, Icons.nights_stay, 'Noite'),
+          _lightPill(
+            TimeOfDayPreset.day,
+            Icons.wb_sunny,
+            TimeOfDayPreset.day.labelPt,
+          ),
+          _lightPill(
+            TimeOfDayPreset.sunset,
+            Icons.wb_twilight,
+            TimeOfDayPreset.sunset.labelPt,
+          ),
+          _lightPill(
+            TimeOfDayPreset.night,
+            Icons.nights_stay,
+            TimeOfDayPreset.night.labelPt,
+          ),
         ],
       ),
     );
@@ -1372,7 +1627,10 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
     final selected = _selectedTimeOfDay == preset;
     return GestureDetector(
       key: Key('home_light_${preset.name}'),
-      onTap: () => setState(() => _selectedTimeOfDay = preset),
+      onTap: () {
+        setState(() => _selectedTimeOfDay = preset);
+        _persistSessionPreferences();
+      },
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
@@ -1401,8 +1659,55 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
     );
   }
 
+  Widget _buildOnboardingBanner() {
+    return Container(
+      key: const Key('home_onboarding_banner'),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.cyanAccent.withOpacity(0.10),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.cyanAccent.withOpacity(0.45)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.waving_hand_rounded,
+              color: Colors.amberAccent, size: 16),
+          const SizedBox(width: 6),
+          const Expanded(
+            child: Text(
+              'Bem-vindo! Escolha modo, cenário e toque em INICIAR VOO. '
+              'Os ajustes ficam em Controles.',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: Colors.white70, fontSize: 9.5),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Semantics(
+            label: 'Concluir boas-vindas',
+            button: true,
+            child: TextButton(
+              key: const Key('btn_onboarding_start'),
+              onPressed: _completeOnboarding,
+              style: TextButton.styleFrom(
+                foregroundColor: Colors.cyanAccent,
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                minimumSize: const Size(40, 32),
+              ),
+              child: const Text(
+                'Entendi / Começar',
+                style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildModesColumn() {
-    final modes = [
+    final modes = <_ModeOption>[
       (
         mode: SimulatorMode.freeFlight,
         title: 'Voo Livre',
@@ -1471,72 +1776,84 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
           ),
           const SizedBox(height: 6),
           Expanded(
-            child: ListView.separated(
-              itemCount: modes.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 5),
-              itemBuilder: (context, index) {
-                final item = modes[index];
-                final selected = _selectedMode == item.mode;
-                return InkWell(
-                  key: Key('mode_${item.mode.name}'),
-                  onTap: () => _selectMode(item.mode),
-                  borderRadius: BorderRadius.circular(10),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 160),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: selected
-                          ? item.color.withOpacity(0.16)
-                          : Colors.black.withOpacity(0.28),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: selected ? item.color : Colors.white12,
-                        width: selected ? 1.5 : 1.0,
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(item.icon,
-                            color: selected ? item.color : Colors.white54,
-                            size: 18),
-                        const SizedBox(width: 9),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                item.title,
-                                style: TextStyle(
-                                  color: selected ? item.color : Colors.white,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              const SizedBox(height: 1),
-                              Text(
-                                item.subtitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white54,
-                                  fontSize: 9.5,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (selected)
-                          Icon(Icons.check_circle, color: item.color, size: 16),
-                      ],
-                    ),
-                  ),
-                );
-              },
+            child: SingleChildScrollView(
+              padding: EdgeInsets.zero,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (!_hasCompletedOnboarding) ...[
+                    _buildOnboardingBanner(),
+                    const SizedBox(height: 5),
+                  ],
+                  for (var i = 0; i < modes.length; i++) ...[
+                    if (i > 0) const SizedBox(height: 5),
+                    _buildModeTile(modes[i]),
+                  ],
+                ],
+              ),
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildModeTile(_ModeOption item) {
+    final selected = _selectedMode == item.mode;
+    return InkWell(
+      key: Key('mode_${item.mode.name}'),
+      onTap: () => _selectMode(item.mode),
+      borderRadius: BorderRadius.circular(10),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected
+              ? item.color.withOpacity(0.16)
+              : Colors.black.withOpacity(0.28),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? item.color : Colors.white12,
+            width: selected ? 1.5 : 1.0,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              item.icon,
+              color: selected ? item.color : Colors.white54,
+              size: 18,
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    item.title,
+                    style: TextStyle(
+                      color: selected ? item.color : Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    item.subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white54,
+                      fontSize: 9.5,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (selected) Icon(Icons.check_circle, color: item.color, size: 16),
+          ],
+        ),
       ),
     );
   }
@@ -1727,8 +2044,8 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                           selected:
                               _selectedDirection == CourseDirection.standard,
                           color: Colors.cyanAccent,
-                          onTap: () => setState(() =>
-                              _selectedDirection = CourseDirection.standard),
+                          onTap: () =>
+                              _selectDirection(CourseDirection.standard),
                         ),
                         _variantChip(
                           key: const Key('course_dir_reverse'),
@@ -1736,8 +2053,8 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                           selected:
                               _selectedDirection == CourseDirection.reverse,
                           color: Colors.cyanAccent,
-                          onTap: () => setState(() =>
-                              _selectedDirection = CourseDirection.reverse),
+                          onTap: () =>
+                              _selectDirection(CourseDirection.reverse),
                         ),
                         _variantChip(
                           key: const Key('course_diff_easy'),
@@ -1745,8 +2062,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                           selected:
                               _selectedDifficulty == CourseDifficulty.easy,
                           color: Colors.greenAccent,
-                          onTap: () => setState(() =>
-                              _selectedDifficulty = CourseDifficulty.easy),
+                          onTap: () => _selectDifficulty(CourseDifficulty.easy),
                         ),
                         _variantChip(
                           key: const Key('course_diff_medium'),
@@ -1754,16 +2070,15 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                           selected:
                               _selectedDifficulty == CourseDifficulty.medium,
                           color: Colors.amberAccent,
-                          onTap: () => setState(() =>
-                              _selectedDifficulty = CourseDifficulty.medium),
+                          onTap: () =>
+                              _selectDifficulty(CourseDifficulty.medium),
                         ),
                         _variantChip(
                           key: const Key('course_diff_pro'),
                           label: 'Pro',
                           selected: _selectedDifficulty == CourseDifficulty.pro,
                           color: Colors.redAccent,
-                          onTap: () => setState(
-                              () => _selectedDifficulty = CourseDifficulty.pro),
+                          onTap: () => _selectDifficulty(CourseDifficulty.pro),
                         ),
                       ],
                     ),
@@ -1806,25 +2121,45 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          SizedBox(
-            height: 44,
-            child: ElevatedButton.icon(
-              key: const Key('btn_start_simulator'),
-              onPressed: _startFlight,
-              icon: const Icon(Icons.play_arrow_rounded, size: 22),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.cyanAccent,
-                foregroundColor: const Color(0xFF081018),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
+          Semantics(
+            label: 'Iniciar voo no cenário selecionado',
+            button: true,
+            enabled: !_isStartingFlight,
+            child: SizedBox(
+              height: 44,
+              child: ElevatedButton.icon(
+                key: const Key('btn_start_simulator'),
+                onPressed: _isStartingFlight ? null : _startFlight,
+                icon: _isStartingFlight
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.2,
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            Color(0xFF081018),
+                          ),
+                        ),
+                      )
+                    : const Icon(Icons.play_arrow_rounded, size: 22),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.cyanAccent,
+                  foregroundColor: const Color(0xFF081018),
+                  disabledBackgroundColor: Colors.cyanAccent.withOpacity(0.55),
+                  disabledForegroundColor: const Color(0xFF081018),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                 ),
-              ),
-              label: Text(
-                'INICIAR VOO · ${_selectedMap.name.toUpperCase()}',
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0.9,
+                label: Text(
+                  _isStartingFlight
+                      ? 'ABRINDO VOO...'
+                      : 'INICIAR VOO · ${_selectedMap.name.toUpperCase()}',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.9,
+                  ),
                 ),
               ),
             ),
@@ -2139,10 +2474,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
       width: 122,
       child: InkWell(
         key: Key('home_map_${map.id}'),
-        onTap: () => setState(() {
-          _selectedMap = map;
-          _refreshMissionSelection(preferEligible: true);
-        }),
+        onTap: () => _selectMap(map),
         borderRadius: BorderRadius.circular(10),
         child: Container(
           padding: const EdgeInsets.all(7),
@@ -2230,16 +2562,30 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
       key: Key('profile_${profile.type.name}'),
       onTap: () {
         final candidate = WorkshopCatalog.defaultForProfile(profile.type);
-        final unlocked = _records.workshopState.isUnlocked(candidate);
+        if (!_records.workshopState.isUnlocked(candidate)) {
+          ScaffoldMessenger.of(context).hideCurrentSnackBar();
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Perfil ${profile.name} bloqueado. Desbloqueie '
+                '"${candidate.name}" na Oficina & Garagem para voar.',
+              ),
+              backgroundColor: Colors.amber.shade800,
+              duration: const Duration(seconds: 3),
+              action: SnackBarAction(
+                label: 'OFICINA',
+                textColor: Colors.amberAccent,
+                onPressed: _openWorkshop,
+              ),
+            ),
+          );
+          return;
+        }
         setState(() {
           _selectedProfile = profile;
-          if (unlocked) {
-            _selectedModel = candidate;
-          }
+          _selectedModel = candidate;
         });
-        if (unlocked) {
-          _records.selectDroneModel(candidate.id);
-        }
+        _records.selectDroneModel(candidate.id);
       },
       borderRadius: BorderRadius.circular(9),
       child: Container(

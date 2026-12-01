@@ -217,6 +217,44 @@ class Quat {
         w * o.z + x * o.y - y * o.x + z * o.w,
       );
 
+  /// Interpolação esférica (SLERP) entre [a] e [b] pelo parâmetro [t].
+  ///
+  /// Segue sempre o caminho mais curto (inverte um dos quatérnios quando o
+  /// produto escalar é negativo) e usa interpolação linear normalizada no
+  /// limite de quatérnios quase paralelos, evitando divisão por zero.
+  static Quat slerp(Quat a, Quat b, double t) {
+    final clampedT = t.clamp(0.0, 1.0);
+    var dot = a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z;
+    var target = b;
+    if (dot < 0.0) {
+      dot = -dot;
+      target = Quat(-b.w, -b.x, -b.y, -b.z);
+    }
+
+    // Quatérnios quase paralelos: evita sin(theta) ~ 0 e o salto numérico.
+    if (dot > 0.9995) {
+      return Quat(
+        a.w + (target.w - a.w) * clampedT,
+        a.x + (target.x - a.x) * clampedT,
+        a.y + (target.y - a.y) * clampedT,
+        a.z + (target.z - a.z) * clampedT,
+      ).normalized();
+    }
+
+    final theta0 = math.acos(dot.clamp(-1.0, 1.0));
+    final sinTheta0 = math.sin(theta0);
+    final theta = theta0 * clampedT;
+    final sinTheta = math.sin(theta);
+    final scaleA = math.cos(theta) - dot * sinTheta / sinTheta0;
+    final scaleB = sinTheta / sinTheta0;
+    return Quat(
+      a.w * scaleA + target.w * scaleB,
+      a.x * scaleA + target.x * scaleB,
+      a.y * scaleA + target.y * scaleB,
+      a.z * scaleA + target.z * scaleB,
+    ).normalized();
+  }
+
   /// Constrói quatérnio a partir de ângulos de Euler em radianos compatíveis com [toEulerRadians].
   static Quat fromEuler({
     required double pitch,
@@ -344,8 +382,7 @@ class DronePhysicsParams {
       maxMotorRadPerSec: maxMotorRadPerSec ?? this.maxMotorRadPerSec,
       maxTotalThrustN: maxTotalThrustN ?? this.maxTotalThrustN,
       torqueToThrustRatio: torqueToThrustRatio ?? this.torqueToThrustRatio,
-      motorTimeConstantSec:
-          motorTimeConstantSec ?? this.motorTimeConstantSec,
+      motorTimeConstantSec: motorTimeConstantSec ?? this.motorTimeConstantSec,
       dragAreaCdA: dragAreaCdA ?? this.dragAreaCdA,
       bladeFlappingDrag: bladeFlappingDrag ?? this.bladeFlappingDrag,
       angularDamping: angularDamping ?? this.angularDamping,
@@ -504,6 +541,13 @@ class QuadrotorPhysicsEngine {
   Vec3 baseWindWorld;
   double turbulenceIntensity;
 
+  /// Deadzone residual aplicada aos sticks dentro do motor físico.
+  ///
+  /// A deadzone configurável já é aplicada na camada de entrada
+  /// (VirtualJoystick / GamepadInputBridge). O padrão 0.0 evita a aplicação
+  /// em cascata e preserva a resposta linear dos comandos.
+  double inputDeadzone;
+
   // Controladores internos de taxa angular (Body frame: Pitch=X, Roll=Y, Yaw=Z).
   final _PidController _pitchRatePid = _PidController(
     kp: 0.22,
@@ -539,6 +583,7 @@ class QuadrotorPhysicsEngine {
     this.acroSettings = const AcroSettings(),
     this.baseWindWorld = const Vec3(1.8, -0.9, 0.0),
     this.turbulenceIntensity = 1.0,
+    this.inputDeadzone = 0.0,
   });
 
   static DronePhysicsParams paramsForProfile(
@@ -590,9 +635,8 @@ class QuadrotorPhysicsEngine {
     final camera =
         WorkshopPartsCatalog.cameraById(effectiveTuning.cameraPartId) ??
             WorkshopPartsCatalog.defaultCameras.first;
-    final standardCamera =
-        WorkshopPartsCatalog.cameraById('cam_analog_std') ??
-            WorkshopPartsCatalog.defaultCameras.first;
+    final standardCamera = WorkshopPartsCatalog.cameraById('cam_analog_std') ??
+        WorkshopPartsCatalog.defaultCameras.first;
     final battery =
         WorkshopPartsCatalog.batteryById(effectiveTuning.batteryPartId) ??
             WorkshopPartsCatalog.defaultBatteries.first;
@@ -600,8 +644,7 @@ class QuadrotorPhysicsEngine {
         WorkshopPartsCatalog.defaultGpsModules.first;
 
     final tuningW = effectiveTuning.weightMultiplier.clamp(0.80, 1.30);
-    final tuningB =
-        effectiveTuning.batteryCapacityMultiplier.clamp(0.75, 1.50);
+    final tuningB = effectiveTuning.batteryCapacityMultiplier.clamp(0.75, 1.50);
     final modelMass = model?.massMultiplier.clamp(0.60, 2.00) ?? 1.0;
     final modelThrust = model?.thrustMultiplier.clamp(0.60, 2.00) ?? 1.0;
     final modelBattery = model?.batteryMultiplier.clamp(0.50, 2.00) ?? 1.0;
@@ -613,6 +656,14 @@ class QuadrotorPhysicsEngine {
         (propeller.efficiencyMultiplier / motor.batteryDrainMultiplier)
             .clamp(0.30, 3.00);
     final stability = propeller.stabilityMultiplier.clamp(0.50, 2.00);
+
+    // Hélices com dutos ganham amortecimento e proteção contra raspões, ao
+    // custo de um leve arrasto extra e de uma pequena perda de empuxo.
+    final ducted = propeller.ducted;
+    final ductedThrustScale = ducted ? 0.96 : 1.0;
+    final ductedDragScale = ducted ? 1.06 : 1.0;
+    final ductedBladeFlappingScale = ducted ? 1.12 : 1.0;
+    final ductedAngularDampingBonus = ducted ? 0.008 : 0.0;
 
     // Massa extra em relação à câmera padrão: mantém o peso original quando o
     // conjunto stock/default está equipado (compatível com os testes de física).
@@ -638,13 +689,15 @@ class QuadrotorPhysicsEngine {
       inertia: base.inertia * massScale,
       rotorInertia: base.rotorInertia,
       maxMotorRadPerSec: base.maxMotorRadPerSec,
-      maxTotalThrustN: base.maxTotalThrustN * modelThrust * partThrust,
+      maxTotalThrustN:
+          base.maxTotalThrustN * modelThrust * partThrust * ductedThrustScale,
       torqueToThrustRatio: base.torqueToThrustRatio,
       motorTimeConstantSec: base.motorTimeConstantSec,
-      dragAreaCdA: base.dragAreaCdA,
-      bladeFlappingDrag: base.bladeFlappingDrag,
+      dragAreaCdA: base.dragAreaCdA * ductedDragScale,
+      bladeFlappingDrag: base.bladeFlappingDrag * ductedBladeFlappingScale,
       angularDamping: base.angularDamping * (1.0 + (stability - 1.0) * 0.50) +
-          (gps.stabilityMultiplier - 1.0) * 0.35,
+          (gps.stabilityMultiplier - 1.0) * 0.35 +
+          ductedAngularDampingBonus,
       airDensitySeaLevel: base.airDensitySeaLevel,
       batteryCapacityWh:
           base.batteryCapacityWh * batteryScale * batteryPartScale,
@@ -758,8 +811,7 @@ class QuadrotorPhysicsEngine {
       speedMps: _velocity.length,
       verticalSpeedMps: _velocity.z,
       motorNormalizedRpm: List<double>.unmodifiable(
-        _motorOmega
-            .map((w) => (w / params.maxMotorRadPerSec).clamp(0.0, 1.0)),
+        _motorOmega.map((w) => (w / params.maxMotorRadPerSec).clamp(0.0, 1.0)),
       ),
       windVelocityWorld: wind,
       batteryPercent: _batteryPercent,
@@ -798,22 +850,24 @@ class QuadrotorPhysicsEngine {
     // 3. Dinâmica de 1ª ordem dos motores (ESC + inércia das hélices) + queda de tensão/potência.
     final voltageSagFactor = 0.86 + 0.14 * (_batteryPercent / 100.0);
     final clampedPowerScale = powerScale.clamp(0.25, 1.25);
-    final effectiveMaxOmega =
-        params.maxMotorRadPerSec * voltageSagFactor * math.sqrt(clampedPowerScale);
+    final effectiveMaxOmega = params.maxMotorRadPerSec *
+        voltageSagFactor *
+        math.sqrt(clampedPowerScale);
 
     for (int i = 0; i < 4; i++) {
       final targetOmega = _armed
           ? effectiveMaxOmega * math.sqrt(motorCmdNormalized[i].clamp(0.0, 1.0))
           : 0.0;
-      final dOmega = (targetOmega - _motorOmega[i]) / params.motorTimeConstantSec;
+      final dOmega =
+          (targetOmega - _motorOmega[i]) / params.motorTimeConstantSec;
       _motorOmega[i] = math.max(0.0, _motorOmega[i] + dOmega * dt);
     }
 
     // 4. Efeito Solo (Cheeseman-Bennett) e Vortex Ring State (VRS).
     final heightAboveGround = math.max(0.05, _position.z - groundHeightM);
     final ratioR4z = params.rotorRadiusM / (4.0 * heightAboveGround);
-    _lastGroundEffect = (1.0 / (1.0 - math.min(0.32, ratioR4z * ratioR4z)))
-        .clamp(1.0, 1.38);
+    _lastGroundEffect =
+        (1.0 / (1.0 - math.min(0.32, ratioR4z * ratioR4z))).clamp(1.0, 1.38);
 
     final horizSpeed =
         math.sqrt(_velocity.x * _velocity.x + _velocity.y * _velocity.y);
@@ -827,10 +881,14 @@ class QuadrotorPhysicsEngine {
 
     // 5. Empuxos individuais e torques aerodinâmicos dos 4 rotores.
     final thrustScale = densityRatio * _lastGroundEffect * vrsFactor;
-    final t0 = params.kT * _motorOmega[0] * _motorOmega[0] * thrustScale; // FR (CCW)
-    final t1 = params.kT * _motorOmega[1] * _motorOmega[1] * thrustScale; // RL (CCW)
-    final t2 = params.kT * _motorOmega[2] * _motorOmega[2] * thrustScale; // FL (CW)
-    final t3 = params.kT * _motorOmega[3] * _motorOmega[3] * thrustScale; // RR (CW)
+    final t0 =
+        params.kT * _motorOmega[0] * _motorOmega[0] * thrustScale; // FR (CCW)
+    final t1 =
+        params.kT * _motorOmega[1] * _motorOmega[1] * thrustScale; // RL (CCW)
+    final t2 =
+        params.kT * _motorOmega[2] * _motorOmega[2] * thrustScale; // FL (CW)
+    final t3 =
+        params.kT * _motorOmega[3] * _motorOmega[3] * thrustScale; // RR (CW)
 
     final totalThrust = t0 + t1 + t2 + t3;
     final d = params.armOffsetXY;
@@ -905,8 +963,11 @@ class QuadrotorPhysicsEngine {
     );
     final coriolis = _omegaBody.cross(iOmega);
     final dampingTorque = _omegaBody * (-params.angularDamping);
-    final totalTorque =
-        Vec3(tauPitch, tauRoll, tauYaw) + gyroTorque + dampingTorque + vrsBuffet - coriolis;
+    final totalTorque = Vec3(tauPitch, tauRoll, tauYaw) +
+        gyroTorque +
+        dampingTorque +
+        vrsBuffet -
+        coriolis;
 
     final angularAccelBody = Vec3(
       totalTorque.x / params.inertia.x,
@@ -985,8 +1046,11 @@ class QuadrotorPhysicsEngine {
 
     final euler = _orientation.toEulerRadians();
 
-    // Deadzone limpa nos sticks para evitar drift involuntário.
-    double dz(double v) => v.abs() < 0.04 ? 0.0 : v.clamp(-1.0, 1.0);
+    // A deadzone configurável é tratada na camada de entrada. Aqui só aplicamos
+    // uma eventual deadzone residual explícita (padrão 0.0) para não encadear
+    // múltiplas zonas mortas e alterar a curva final do stick.
+    final residualDz = inputDeadzone.clamp(0.0, 0.5);
+    double dz(double v) => v.abs() < residualDz ? 0.0 : v.clamp(-1.0, 1.0);
 
     final stickThrottle = dz(input.throttle);
     final stickPitch = dz(input.pitch);
@@ -1024,8 +1088,9 @@ class QuadrotorPhysicsEngine {
         break;
 
       case FlightControlMode.acro:
-        // Deadzone ligeiramente mais generosa em touch para evitar deriva involuntária.
-        double acroDz(double v) => v.abs() < 0.06 ? 0.0 : v.clamp(-1.0, 1.0);
+        // Mesma deadzone residual configurável usada nos modos estabilizados.
+        double acroDz(double v) =>
+            v.abs() < residualDz ? 0.0 : v.clamp(-1.0, 1.0);
         var rawPitch = acroDz(input.pitch);
         var rawRoll = acroDz(input.roll);
         final rawYaw = acroDz(input.yaw);
@@ -1064,7 +1129,8 @@ class QuadrotorPhysicsEngine {
             if (mag > 0.75) {
               final ramp = ((mag - 0.75) / 0.25).clamp(0.0, 1.0);
               final smoothRamp = ramp * ramp * (3.0 - 2.0 * ramp);
-              final acroRate = stick.sign * (0.45 + 0.55 * smoothRamp) * maxRateRad;
+              final acroRate =
+                  stick.sign * (0.45 + 0.55 * smoothRamp) * maxRateRad;
               return acroRate;
             }
             if (upBodyZ < 0.45) {
@@ -1122,10 +1188,9 @@ class QuadrotorPhysicsEngine {
             voltageSag *
             densityRatio *
             _lastGroundEffect;
-        final hoverCmd = (params.massKg *
-                params.gravity /
-                math.max(1.0, effectiveMaxThrust))
-            .clamp(0.15, 0.72);
+        final hoverCmd =
+            (params.massKg * params.gravity / math.max(1.0, effectiveMaxThrust))
+                .clamp(0.15, 0.72);
 
         if (acroSettings.manualAcroThrottle) {
           // Throttle contínuo direto estilo rádio FPV real (-1.0 = idle 4%, +1.0 = 100%).
@@ -1146,7 +1211,8 @@ class QuadrotorPhysicsEngine {
           final targetVz = stickThrottle * 4.5;
           final vzCmd = _vzPid.update(targetVz - _velocity.z, dt);
           final tiltComp = (1.0 / upBodyZ.clamp(0.50, 1.0)).clamp(1.0, 1.65);
-          collectiveNormalized = (hoverCmd * (1.0 + vzCmd) * tiltComp).clamp(0.05, 0.90);
+          collectiveNormalized =
+              (hoverCmd * (1.0 + vzCmd) * tiltComp).clamp(0.05, 0.90);
         }
         break;
     }
@@ -1219,8 +1285,7 @@ class QuadrotorPhysicsEngine {
     if (turbulenceIntensity <= 0.0001) {
       return baseWindWorld;
     }
-    final gust =
-        turbulenceIntensity * (0.55 + 0.45 * math.sin(t * 0.37 + 0.6));
+    final gust = turbulenceIntensity * (0.55 + 0.45 * math.sin(t * 0.37 + 0.6));
     return Vec3(
       baseWindWorld.x + gust * 0.55 * math.sin(t * 1.7),
       baseWindWorld.y + gust * 0.50 * math.cos(t * 1.3 + 0.4),

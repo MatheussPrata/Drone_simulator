@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -239,6 +240,42 @@ void main() {
         expect(challenge.mapId, map.id);
         expect(challenge.targetScore, greaterThan(0.0));
       }
+    });
+
+    test('obstaclesJson expõe geofence, altitude e noFlyZones reais', () {
+      final map = FlightMap.dronePark;
+      final data =
+          jsonDecode(WorldGenerator.obstaclesJson(map)) as Map<String, dynamic>;
+
+      expect(data['geofenceRadiusMeters'], map.radiusMeters);
+      expect(data['maxAltitudeMeters'], map.maxAltitudeMeters);
+
+      final zones = data['noFlyZones'] as List<dynamic>;
+      expect(zones.length, map.noFlyZones.length);
+      expect(zones, isNotEmpty);
+
+      final zone = zones.first as Map<String, dynamic>;
+      final nfz = map.noFlyZones.first;
+      final offset = FlightMap.latLngToMeters(nfz.center, map.center);
+
+      expect(zone['id'], nfz.id);
+      expect(zone['name'], nfz.name);
+      expect(zone['label'], nfz.name);
+      expect(zone['radius'], nfz.radiusMeters);
+      expect(zone['x'], closeTo(offset.dx, 1.0));
+      expect(zone['y'], closeTo(offset.dy, 1.0));
+      expect(zone['x'], closeTo(120.0, 2.0));
+      expect(zone['y'], closeTo(-280.0, 2.0));
+    });
+
+    test('obstaclesJson retorna noFlyZones vazio quando o mapa não tem NFZ',
+        () {
+      final map = FlightMap.aeroclube;
+      final data =
+          jsonDecode(WorldGenerator.obstaclesJson(map)) as Map<String, dynamic>;
+      expect(data['noFlyZones'], isEmpty);
+      expect(data['geofenceRadiusMeters'], map.radiusMeters);
+      expect(data['maxAltitudeMeters'], map.maxAltitudeMeters);
     });
   });
 }

@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
+import 'package:drone_simulator/models/radio.dart';
 import 'package:drone_simulator/models/workshop.dart';
+import 'package:drone_simulator/models/workshop_parts.dart';
 import 'package:drone_simulator/services/records_repository.dart';
 import 'package:drone_simulator/simulation/quadrotor_physics_6dof.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
@@ -11,11 +13,19 @@ import 'package:drone_simulator/ui/screens/home_menu_screen.dart';
 import 'package:drone_simulator/ui/screens/workshop_screen.dart';
 
 void main() {
+  setUp(() {
+    WorkshopCatalog.resetToDefaults();
+    RadioCatalog.resetToDefaults();
+  });
+  tearDown(() {
+    WorkshopCatalog.resetToDefaults();
+    RadioCatalog.resetToDefaults();
+  });
+
   group('1. Catálogo & Estado da Oficina', () {
-    test('WorkshopCatalog.all possui 8 modelos com IDs únicos e preview ativo',
-        () {
+    test('WorkshopCatalog.all possui 8 modelos com IDs únicos e Modo Loja', () {
       expect(WorkshopCatalog.all.length, 8);
-      expect(WorkshopCatalog.kDefaultAllUnlocked, isTrue);
+      expect(WorkshopCatalog.kDefaultAllUnlocked, isFalse);
 
       final ids = WorkshopCatalog.all.map((m) => m.id).toSet();
       expect(ids.length, 8);
@@ -24,18 +34,25 @@ void main() {
       expect(frameTypes.length, DroneFrameType.values.length);
     });
 
-    test(
-        'Por padrão (allDronesUnlocked: true) todos os 8 modelos estão liberados',
-        () {
+    test('Por padrão o estado inicia em Modo Loja', () {
       final state = WorkshopState.initial();
-      expect(state.allDronesUnlocked, isTrue);
+      expect(state.allDronesUnlocked, isFalse);
       for (final model in WorkshopCatalog.all) {
-        expect(
-          state.isUnlocked(model),
-          isTrue,
-          reason: '${model.id} deveria estar liberado no modo preview',
-        );
+        if (model.unlockedByDefault) {
+          expect(
+            state.isUnlocked(model),
+            isTrue,
+            reason: '${model.id} é gratuito e deveria estar liberado',
+          );
+        } else {
+          expect(
+            state.isUnlocked(model),
+            isFalse,
+            reason: '${model.id} deveria estar bloqueado no Modo Loja',
+          );
+        }
       }
+      expect(state.selectedDroneModelId, 'mini_scout');
     });
 
     test(
@@ -120,6 +137,64 @@ void main() {
       expect(reloaded.allDronesUnlocked, isFalse);
     });
 
+    test('preço negativo é rejeitado e nunca adiciona moedas', () async {
+      final store = InMemoryKeyValueStore();
+      final repo = RecordsRepository(store: store, infiniteCoins: false);
+      await repo.loadAll();
+      await repo.addCoins(100);
+
+      expect(repo.workshopState.canAfford(-1), isFalse);
+      expect(
+        repo.workshopState.copyWith(infiniteCoins: true).canAfford(-1),
+        isFalse,
+      );
+
+      WorkshopCatalog.applyOverrides([
+        const DroneModel(
+          id: 'drone_preco_negativo',
+          name: 'Preço Negativo',
+          category: 'Teste',
+          description: 'Modelo inválido usado para validar guarda de preço.',
+          profile: DroneProfile.fpvRacer,
+          frameType: DroneFrameType.racer,
+          priceCoins: -500,
+          defaultLedHex: '#ffffff',
+          defaultArmHex: '#000000',
+          speedRating: 0.5,
+          agilityRating: 0.5,
+          batteryRating: 0.5,
+          stabilityRating: 0.5,
+        ),
+      ]);
+
+      expect(await repo.purchaseDroneModel('drone_preco_negativo'), isFalse);
+      expect(repo.coins, 100);
+      expect(repo.workshopState.isOwned('drone_preco_negativo'), isFalse);
+
+      RadioCatalog.applyOverrides([
+        const RadioModel(
+          id: 'radio_upgrade_negativo',
+          name: 'Upgrade Negativo',
+          subtitle: 'Rádio inválido usado para validar custo negativo.',
+          tier: 1,
+          priceCoins: 0,
+          baseRangeM: 100,
+          rangeStepM: 10,
+          maxUpgradeLevel: 3,
+          upgradeBaseCost: -300,
+          upgradeCostStep: 0,
+          obstaclePenetration: 0.5,
+          latencyFactor: 1.0,
+          antennaStyle: RadioAntennaStyle.stubby,
+          bodyColorHex: 0xFF263238,
+          accentColorHex: 0xFF00E5FF,
+        ),
+      ]);
+
+      expect(await repo.upgradeRadio('radio_upgrade_negativo'), isFalse);
+      expect(repo.coins, 100);
+    });
+
     test('selectDroneModel rejeita modelo bloqueado no modo loja', () async {
       final repo = RecordsRepository(
           store: InMemoryKeyValueStore(), infiniteCoins: false);
@@ -142,7 +217,9 @@ void main() {
           store: InMemoryKeyValueStore(), infiniteCoins: false);
       await repo.loadAll();
 
-      // No modo preview seleciona um drone pago não comprado.
+      // Ativa o modo preview e seleciona um drone pago não comprado.
+      expect(repo.allDronesUnlocked, isFalse);
+      await repo.setAllDronesUnlocked(true);
       expect(repo.allDronesUnlocked, isTrue);
       expect(await repo.selectDroneModel('heavy_hex'), isTrue);
       expect(repo.selectedDroneModel.id, 'heavy_hex');
@@ -432,6 +509,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 10));
 
       // No modo preview pode selecionar qualquer modelo.
+      await controller.setAllDronesUnlocked(true);
       expect(await controller.selectDroneModel('heavy_hex'), isTrue);
       expect(controller.selectedDroneModel.id, 'heavy_hex');
       expect(controller.activeProfile.type, DroneProfileType.proCine900g);
@@ -451,6 +529,55 @@ void main() {
       expect(await controller.purchaseDroneModel('cine_whoop'), isTrue);
       expect(controller.selectedDroneModel.id, 'cine_whoop');
       expect(controller.workshopState.coins, 250);
+    });
+  });
+
+  group('3b. DroneStatsCalculator (ratings derivados da física)', () {
+    test('normaliza velocidade, agilidade, autonomia e estabilidade', () {
+      final racer = WorkshopCatalog.byId('fpv_racer')!;
+      final longRange = WorkshopCatalog.byId('long_range_7')!;
+
+      final stock = DroneStatsCalculator.forModel(racer);
+      final lr = DroneStatsCalculator.forModel(longRange);
+
+      for (final value in [
+        stock.speed,
+        stock.agility,
+        stock.endurance,
+        stock.stability,
+        lr.speed,
+        lr.agility,
+        lr.endurance,
+        lr.stability,
+      ]) {
+        expect(value, inInclusiveRange(0.0, 1.0));
+      }
+
+      expect(lr.endurance, greaterThan(stock.endurance));
+
+      final turbo = DroneStatsCalculator.forModel(
+        racer,
+        tuning: const DroneTuning(
+          motorPartId: 'motor_turbo_2508',
+          propellerPartId: 'prop_4blade_torque',
+        ),
+      );
+      expect(turbo.speed, greaterThan(stock.speed));
+      expect(turbo.agility, greaterThan(stock.agility));
+
+      final longBattery = DroneStatsCalculator.forModel(
+        racer,
+        tuning: const DroneTuning(batteryPartId: 'battery_liion_lr'),
+      );
+      expect(longBattery.endurance, greaterThan(stock.endurance));
+
+      final ducted = DroneStatsCalculator.forModel(
+        racer,
+        tuning: const DroneTuning(
+          propellerPartId: 'prop_ducted_stealth',
+        ),
+      );
+      expect(ducted.stability, greaterThan(stock.stability));
     });
   });
 
@@ -491,7 +618,7 @@ void main() {
     }
 
     testWidgets(
-        'WorkshopScreen renderiza sem overflow em 640x360, alterna Modo Loja, compra drone e abre aba Tuning',
+        'WorkshopScreen renderiza em 640x360, inicia em Modo Loja, compra drone e abre aba Tuning',
         (tester) async {
       await configureLandscape640x360(tester);
 
@@ -532,10 +659,12 @@ void main() {
       }
       expect(tester.takeException(), isNull);
 
-      // Alterna para MODO LOJA.
-      await tester.tap(find.byKey(const Key('workshop_unlock_mode_toggle')));
-      await tester.pumpAndSettle();
-      expect(find.text('MODO LOJA'), findsOneWidget);
+      // Na build normal o toggle de preview fica oculto e o Modo Loja é padrão.
+      expect(
+        find.byKey(const Key('workshop_unlock_mode_toggle')),
+        findsNothing,
+      );
+      expect(find.text('MODO LOJA'), findsNothing);
       expect(repo.allDronesUnlocked, isFalse);
 
       // Rola de volta para o topo e seleciona cine_whoop (custa 250 moedas).
@@ -544,10 +673,25 @@ void main() {
       await tester.tap(cineCard);
       await tester.pumpAndSettle();
 
-      // Compra cine_whoop pelo botão principal.
+      // Compra cine_whoop pelo botão principal (com confirmação).
       final actionBtn = find.byKey(const Key('workshop_action_button'));
       expect(actionBtn, findsOneWidget);
       await tester.tap(actionBtn);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('workshop_purchase_confirm_dialog')),
+        findsOneWidget,
+      );
+
+      // Cancelar mantém as moedas e não compra o drone.
+      await tester.tap(find.byKey(const Key('workshop_purchase_cancel')));
+      await tester.pumpAndSettle();
+      expect(repo.workshopState.isOwned('cine_whoop'), isFalse);
+      expect(repo.coins, 500);
+
+      await tester.tap(actionBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('workshop_purchase_confirm')));
       await tester.pumpAndSettle();
 
       expect(repo.workshopState.isOwned('cine_whoop'), isTrue);
@@ -559,6 +703,66 @@ void main() {
       // Alterna para aba TUNING.
       await tester.tap(find.byKey(const Key('workshop_tab_tuning')));
       await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        '"Restaurar somente visual" mantém peças e reseta apenas cores/adesivo',
+        (tester) async {
+      await configureLandscape640x360(tester);
+
+      final repo = RecordsRepository(store: InMemoryKeyValueStore());
+      await repo.loadAll();
+
+      const tuning = DroneTuning(
+        ledColorHex: '#ff2e4c',
+        armColorHex: '#5c6773',
+        decalId: 'cyber',
+        decalAccentHex: 0xFF00E5FF,
+        motorPartId: 'motor_pro_2306',
+        motorColorHex: 0xFF42A5F5,
+        propellerPartId: 'prop_ducted_stealth',
+        propellerColorHex: 0xFFFFA726,
+        cameraPartId: 'cam_action_4k',
+        batteryPartId: 'battery_liion_lr',
+        gpsPartId: 'gps_rtk_dual',
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: WorkshopScreen(records: repo, initialTuning: tuning),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('workshop_tab_visual')));
+      await tester.pumpAndSettle();
+
+      final restoreBtn = find.byKey(const Key('workshop_restore_visual_btn'));
+      await tester.ensureVisible(restoreBtn);
+      await tester.tap(restoreBtn);
+      await tester.pumpAndSettle();
+
+      final saved = repo.droneTuning;
+      expect(saved.ledColorHex, repo.selectedDroneModel.defaultLedHex);
+      expect(saved.armColorHex, repo.selectedDroneModel.defaultArmHex);
+      expect(saved.decalId, 'none');
+      expect(
+        saved.motorColorHex,
+        WorkshopPartsCatalog.motorById('motor_pro_2306')!.defaultColorHex,
+      );
+      expect(
+        saved.propellerColorHex,
+        WorkshopPartsCatalog.propellerById('prop_ducted_stealth')!
+            .defaultColorHex,
+      );
+
+      // Peças e tuning funcional permanecem intactos.
+      expect(saved.motorPartId, 'motor_pro_2306');
+      expect(saved.propellerPartId, 'prop_ducted_stealth');
+      expect(saved.cameraPartId, 'cam_action_4k');
+      expect(saved.batteryPartId, 'battery_liion_lr');
+      expect(saved.gpsPartId, 'gps_rtk_dual');
       expect(tester.takeException(), isNull);
     });
 

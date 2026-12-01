@@ -523,6 +523,8 @@ void main() {
         score: 2500,
         bestCombo: 4,
       );
+      await repo.setAllDronesUnlocked(true);
+      await repo.selectDroneModel('fpv_racer');
 
       await tester.pumpWidget(
         DroneSimulatorApp(showHomeOnStart: true, recordsRepository: repo),
@@ -577,8 +579,10 @@ void main() {
       expect(tester.takeException(), isNull);
 
       // Seleciona modo Missões e inicia voo.
+      await tester.ensureVisible(find.byKey(const Key('mode_missions')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('mode_missions')));
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(find.byKey(const Key('home_mission_tower_inspection')),
           findsOneWidget);
       await tester.ensureVisible(
@@ -706,6 +710,244 @@ void main() {
 
       expect(screenRebuilds, 0);
       expect(joystickRebuilds, 0);
+    });
+  });
+
+  group('Bloco 4 — Timeout, Retry, Freestyle e Persistência', () {
+    test('MissionManager aplica timeout e retryFromLastCheckpoint retoma', () {
+      const mission = AerialMission(
+        id: 'timeout_retry',
+        mapId: 'distrito_urbano',
+        name: 'Timeout Retry',
+        description: 'Missão curta para validar timeout e retry',
+        kind: MissionKind.waypointRoute,
+        timeLimitSec: 0.5,
+        checkpoints: [
+          MissionCheckpoint(
+            index: 0,
+            label: 'CP0',
+            x: 0.0,
+            y: 0.0,
+            z: 10.0,
+          ),
+          MissionCheckpoint(
+            index: 1,
+            label: 'CP1',
+            x: 30.0,
+            y: 0.0,
+            z: 10.0,
+          ),
+        ],
+      );
+
+      final manager = MissionManager(mission: mission)..start();
+      expect(manager.isTimed, isTrue);
+      expect(manager.remainingTimeSec, closeTo(0.5, 1e-9));
+
+      manager.update(
+        dt: 0.1,
+        x: 0.0,
+        y: 0.0,
+        z: 10.0,
+        isLanded: false,
+        isGrounded: false,
+        groundHeightM: 0.0,
+        crashed: false,
+        inNoFlyZone: false,
+        geofenceBreach: false,
+      );
+      expect(manager.currentCheckpointIndex, 1);
+
+      // Permanece longe do CP1 até estourar o limite de tempo.
+      for (var i = 0; i < 6; i++) {
+        manager.update(
+          dt: 0.1,
+          x: 200.0,
+          y: 200.0,
+          z: 60.0,
+          isLanded: false,
+          isGrounded: false,
+          groundHeightM: 0.0,
+          crashed: false,
+          inNoFlyZone: false,
+          geofenceBreach: false,
+        );
+      }
+      expect(manager.status, MissionStatus.failed);
+      expect(manager.failureReason, contains('Tempo limite'));
+      expect(manager.isTimedOut, isTrue);
+      expect(manager.currentCheckpointIndex, 1);
+
+      expect(manager.retryFromLastCheckpoint(), isTrue);
+      expect(manager.status, MissionStatus.active);
+      expect(manager.failureReason, isNull);
+      expect(manager.currentCheckpointIndex, 1);
+      expect(manager.remainingTimeSec, closeTo(0.5, 1e-9));
+
+      manager.update(
+        dt: 0.1,
+        x: 30.0,
+        y: 0.0,
+        z: 10.0,
+        isLanded: false,
+        isGrounded: false,
+        groundHeightM: 0.0,
+        crashed: false,
+        inNoFlyZone: false,
+        geofenceBreach: false,
+      );
+      expect(manager.status, MissionStatus.completed);
+    });
+
+    test(
+        'SimulatorController retryMissionFromLastCheckpoint reposiciona o drone',
+        () {
+      final controller = SimulatorController(
+        records: RecordsRepository(store: InMemoryKeyValueStore()),
+      );
+      addTearDown(controller.dispose);
+      controller.setSimulatorMode(SimulatorMode.missions);
+      final manager = controller.missionManager!;
+      final checkpoint = manager.mission.checkpoints.first;
+      manager.abandon();
+
+      expect(controller.canRetryMissionFromLastCheckpoint, isTrue);
+      expect(controller.retryMissionFromLastCheckpoint(), isTrue);
+      expect(controller.missionStatus, MissionStatus.active);
+      expect(controller.isHovering, isTrue);
+      expect(controller.x, closeTo(checkpoint.x, 1e-6));
+      expect(controller.y, closeTo(checkpoint.y, 1e-6));
+    });
+
+    test('Freestyle diferencia toque leve de crash fatal recuperável', () {
+      final fs = FreestyleManager(
+        challenge: const FreestyleChallenge(
+          mapId: 'canion_represa',
+          title: 'Desafio Longo',
+          description: 'Meta alta para não concluir no teste',
+          targetScore: 999999.0,
+          requireNoCrash: true,
+          minDistinctTricks: 1,
+        ),
+      )..start();
+
+      // Gera uma manobra para atingir combo 2.
+      for (var i = 0; i < 20; i++) {
+        fs.update(
+          dt: 1.0 / 60.0,
+          altitude: 10.0,
+          speedKmh: 40.0,
+          verticalSpeedMs: 0.0,
+          omegaPitchRadS: 0.0,
+          omegaRollRadS: 0.0,
+          omegaYawRadS: 0.0,
+          minObstacleClearance: 6.0,
+          crashed: false,
+          underBridge: true,
+        );
+      }
+      expect(fs.combo, greaterThan(1));
+      final scoreBefore = fs.score;
+      final comboBefore = fs.combo;
+
+      // Toque leve: penaliza combo, mas a sessão e o desafio continuam válidos.
+      fs.registerLightContact(impactSpeedMs: 1.5);
+      expect(fs.hadLightContact, isTrue);
+      expect(fs.isFinished, isFalse);
+      expect(fs.combo, lessThan(comboBefore));
+      expect(fs.challengeInvalidated, isFalse);
+      expect(fs.score, scoreBefore);
+
+      // Crash fatal ativo bloqueia novas pontuações e invalida o desafio.
+      fs.onFatalCrash();
+      expect(fs.isCrashed, isTrue);
+      expect(fs.challengeInvalidated, isTrue);
+      final scoreAtCrash = fs.score;
+      for (var i = 0; i < 20; i++) {
+        fs.update(
+          dt: 1.0 / 60.0,
+          altitude: 10.0,
+          speedKmh: 40.0,
+          verticalSpeedMs: 0.0,
+          omegaPitchRadS: 0.0,
+          omegaRollRadS: 0.0,
+          omegaYawRadS: 0.0,
+          minObstacleClearance: 6.0,
+          crashed: false,
+          underBridge: true,
+        );
+      }
+      expect(fs.score, scoreAtCrash);
+
+      // Recuperar do crash fatal mantém o desafio válido.
+      fs.recoverFromCrash();
+      expect(fs.isCrashed, isFalse);
+      expect(fs.challengeInvalidated, isFalse);
+    });
+
+    test('RecordsRepository persiste treino, índice e estrelas/melhor score',
+        () async {
+      final store = InMemoryKeyValueStore();
+      final repo = RecordsRepository(store: store);
+      await repo.loadAll();
+
+      await repo.saveTrainingProgress(
+        completedTrainingIds: const {'stableHover', 'coordinatedTurn'},
+        currentIndex: 2,
+      );
+      await repo.saveMissionCompleted(
+        mapId: FlightMap.dronePark.id,
+        missionId: 'tower_inspection',
+        stars: 2,
+        score: 750.0,
+      );
+      await repo.saveMissionCompleted(
+        mapId: FlightMap.dronePark.id,
+        missionId: 'tower_inspection',
+        stars: 1,
+        score: 900.0,
+      );
+      await repo.saveMissionCompleted(
+        mapId: FlightMap.dronePark.id,
+        missionId: 'tower_inspection',
+        stars: 3,
+        score: 120.0,
+      );
+
+      final record = repo.recordFor(FlightMap.dronePark.id);
+      expect(record.starsForMission('tower_inspection'), 3);
+      expect(record.bestScoreForMission('tower_inspection'), 900.0);
+
+      final reloaded = RecordsRepository(store: store);
+      await reloaded.loadAll();
+      expect(
+        reloaded.completedTrainingIds,
+        containsAll(const ['stableHover', 'coordinatedTurn']),
+      );
+      expect(reloaded.lastTrainingIndex, 2);
+      expect(
+        reloaded.recordFor(FlightMap.dronePark.id).starsForMission(
+              'tower_inspection',
+            ),
+        3,
+      );
+      expect(
+        reloaded.recordFor(FlightMap.dronePark.id).bestScoreForMission(
+              'tower_inspection',
+            ),
+        900.0,
+      );
+
+      final controller = SimulatorController(records: reloaded);
+      addTearDown(controller.dispose);
+      expect(
+        controller.trainingManager.completedIds,
+        containsAll(const [
+          TrainingExerciseId.stableHover,
+          TrainingExerciseId.coordinatedTurn,
+        ]),
+      );
+      expect(controller.trainingManager.currentIndex, 2);
     });
   });
 }

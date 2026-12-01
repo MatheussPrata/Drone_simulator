@@ -8,6 +8,7 @@ import 'package:drone_simulator/services/gamepad_service.dart';
 import 'package:drone_simulator/services/records_repository.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
 import 'package:drone_simulator/ui/screens/home_menu_screen.dart';
+import 'package:drone_simulator/ui/theme/app_theme.dart';
 import 'package:drone_simulator/widgets/fpv_lens_overlay.dart';
 import 'package:drone_simulator/widgets/fpv_osd_overlay.dart';
 import 'package:drone_simulator/widgets/game_hud_overlay.dart';
@@ -18,6 +19,7 @@ import 'package:drone_simulator/widgets/minimap_pip.dart';
 import 'package:drone_simulator/widgets/pause_menu_overlay.dart';
 import 'package:drone_simulator/widgets/telemetry_hud.dart';
 import 'package:drone_simulator/widgets/training_overlay.dart';
+import 'package:drone_simulator/widgets/unified_settings_sheet.dart';
 import 'package:drone_simulator/widgets/virtual_joystick.dart';
 import 'package:drone_simulator/widgets/world_3d_view.dart';
 
@@ -46,14 +48,7 @@ class DroneSimulatorApp extends StatelessWidget {
     return MaterialApp(
       title: 'Drone Simulator',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark().copyWith(
-        scaffoldBackgroundColor: const Color(0xFF101418),
-        colorScheme: const ColorScheme.dark(
-          primary: Colors.cyanAccent,
-          secondary: Colors.orangeAccent,
-          surface: Color(0xFF1E2630),
-        ),
-      ),
+      theme: AppTheme.darkTheme,
       home: showHomeOnStart
           ? HomeMenuScreen(recordsRepository: recordsRepository)
           : const FlightSimulatorScreen(),
@@ -228,6 +223,67 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen>
     }
   }
 
+  /// Abre o painel unificado de ajustes durante o voo.
+  void _openUnifiedSettingsSheet() {
+    UnifiedSettingsSheet.show(
+      context,
+      keyPrefix: 'pause',
+      title: 'Ajustes Unificados',
+      controlSettings: _controller.controlSettings,
+      onControlSettingsChanged: _controller.updateControlSettings,
+      weatherProfile: _controller.weatherProfile,
+      onWeatherProfileChanged: _controller.setWeatherProfile,
+      timeOfDay: _controller.timeOfDay,
+      onTimeOfDayChanged: _controller.setTimeOfDay,
+      acroSettings: _controller.acroSettings,
+      onAcroSettingsChanged: _controller.setAcroSettings,
+      records: _controller.records,
+    );
+  }
+
+  /// Confirma a saída do voo ao pressionar Voltar no Android.
+  Future<void> _handleBackNavigation(bool didPop, Object? result) async {
+    if (didPop) return;
+    final wasPaused = _controller.isPaused;
+    if (!wasPaused) {
+      _controller.pause();
+    }
+    final shouldExit = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        key: const Key('popscope_exit_dialog'),
+        backgroundColor: const Color(0xFF141B24),
+        title: const Text(
+          'Sair do voo?',
+          style: TextStyle(color: Colors.cyanAccent, fontSize: 16),
+        ),
+        content: const Text(
+          'Deseja encerrar a sessão atual e voltar ao menu inicial?',
+          style: TextStyle(color: Colors.white70, fontSize: 12),
+        ),
+        actions: [
+          TextButton(
+            key: const Key('btn_popscope_cancel_exit'),
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: const Text('Continuar voando'),
+          ),
+          ElevatedButton(
+            key: const Key('btn_popscope_confirm_exit'),
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            child: const Text('Sair'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (shouldExit == true) {
+      _controller.resume();
+      _openHomeMenu();
+    } else if (!wasPaused) {
+      _controller.resume();
+    }
+  }
+
   void _applyVirtualStickInputs() {
     final cs = _controller.controlSettings;
     final mapped = mapStickAxes(
@@ -306,7 +362,10 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen>
       StickMode.mode3 => ('PITCH / ROLL', 'THROTTLE / YAW', false),
     };
 
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: _handleBackNavigation,
+      child: Scaffold(
       backgroundColor: const Color(0xFF101418),
       body: Focus(
         autofocus: true,
@@ -325,6 +384,7 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen>
                       key: _world3dKey,
                       controller: _controller,
                       audioSuspended: _isAppBackgrounded || _lastIsPaused,
+                      renderingPaused: _controller.isMapPrimaryView,
                     ),
                   ),
                   if (_isFpvMain && cs.visualEffects.fpvLensEffect)
@@ -469,6 +529,7 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen>
                 onResume: _controller.resume,
                 onOpenSettings: () =>
                     MapSettingsModal.show(context, _controller),
+                onOpenUnifiedSettings: _openUnifiedSettingsSheet,
                 onRestart: () {
                   _controller.resume();
                   if (_controller.isRaceMode ||
@@ -503,6 +564,7 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen>
               ),
           ],
         ),
+      ),
       ),
     );
   }

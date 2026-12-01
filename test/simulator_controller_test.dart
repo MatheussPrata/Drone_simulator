@@ -14,7 +14,9 @@ void main() {
       expect(controller.battery, 100.0);
     });
 
-    test('Flow: Takeoff -> sobe automaticamente até z = 10m e estabiliza em hovering', () {
+    test(
+        'Flow: Takeoff -> sobe automaticamente até z = 10m e estabiliza em hovering',
+        () {
       final controller = SimulatorController();
       controller.armAndTakeoff();
 
@@ -33,7 +35,8 @@ void main() {
       expect(controller.isHovering, true);
     });
 
-    test('Flow: Complete Takeoff -> Move -> Trigger RTH -> Land to (0,0,0)', () {
+    test('Flow: Complete Takeoff -> Move -> Trigger RTH -> Land to (0,0,0)',
+        () {
       final controller = SimulatorController();
 
       // 1. Takeoff
@@ -68,7 +71,8 @@ void main() {
       expect(controller.status, SimulatorStatus.landing);
 
       // 5. Continua descida até o pouso completo
-      while (controller.status == SimulatorStatus.landing && frames < maxFrames) {
+      while (
+          controller.status == SimulatorStatus.landing && frames < maxFrames) {
         controller.update(0.016);
         frames++;
       }
@@ -80,7 +84,9 @@ void main() {
       expect(controller.isArmed, false);
     });
 
-    test('Automatic battery fail-safe triggers RTH when battery drops below 15%', () {
+    test(
+        'Automatic battery fail-safe triggers RTH when battery drops below 15%',
+        () {
       final controller = SimulatorController();
       controller.armAndTakeoff();
 
@@ -115,6 +121,42 @@ void main() {
       expect(controller.z, 0.0);
       expect(controller.battery, 100.0);
       expect(controller.isArmed, false);
+    });
+
+    test('Coalesce notifyListeners em _advanceSimulation com delta grande',
+        () async {
+      final controller = SimulatorController();
+      addTearDown(controller.dispose);
+      await Future<void>.delayed(Duration.zero);
+
+      controller.armAndTakeoff();
+      var notifications = 0;
+      controller.addListener(() => notifications++);
+
+      // Delta de 0.1s dispara múltiplos subpassos de física, mas apenas um
+      // rebuild deve ser publicado ao final do tick.
+      controller.stepSimulationForTest(0.1);
+      expect(notifications, 1);
+
+      // update(dt) chamado diretamente continua notificando normalmente.
+      controller.update(0.016);
+      expect(notifications, 2);
+    });
+
+    test('Revisões granulares avançam uma vez por tick coalescido', () async {
+      final controller = SimulatorController();
+      addTearDown(controller.dispose);
+      await Future<void>.delayed(Duration.zero);
+
+      controller.armAndTakeoff();
+      var hudPulses = 0;
+      controller.hudTick.addListener(() => hudPulses++);
+      final before = controller.telemetryRevision.value;
+
+      controller.stepSimulationForTest(0.1);
+
+      expect(controller.telemetryRevision.value, before + 1);
+      expect(hudPulses, 1);
     });
   });
 }

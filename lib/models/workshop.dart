@@ -1,8 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/models/race_course.dart';
 import 'package:drone_simulator/models/radio.dart';
 import 'package:drone_simulator/models/workshop_parts.dart';
 import 'package:drone_simulator/simulation/mission_manager.dart';
+import 'package:drone_simulator/simulation/quadrotor_physics_6dof.dart';
 
 /// Tipo de chassi/estrutura do drone disponível na Oficina.
 enum DroneFrameType {
@@ -60,9 +63,100 @@ class DroneModel {
   });
 }
 
+/// Ratings normalizados [0..1] derivados diretamente dos parâmetros físicos.
+class DroneStats {
+  final double speed;
+  final double agility;
+  final double endurance;
+  final double stability;
+
+  const DroneStats({
+    required this.speed,
+    required this.agility,
+    required this.endurance,
+    required this.stability,
+  });
+
+  /// Compatibilidade com o antigo rótulo "Bateria" da Oficina.
+  double get battery => endurance;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DroneStats &&
+          speed == other.speed &&
+          agility == other.agility &&
+          endurance == other.endurance &&
+          stability == other.stability;
+
+  @override
+  int get hashCode => Object.hash(speed, agility, endurance, stability);
+}
+
+/// Calcula os ratings da Garagem a partir da MESMA fonte usada pela física
+/// 6-DoF ([QuadrotorPhysicsEngine.paramsForProfile]), garantindo que a ficha
+/// técnica reflita de fato motor, hélice, câmera, bateria, GPS e modelo.
+class DroneStatsCalculator {
+  const DroneStatsCalculator._();
+
+  static const double referenceSpeedMps = 46.0;
+  static const double referenceAgility = 26.0;
+  static const double referenceEnduranceWhPerKg = 62.0;
+  static const double referenceDamping = 22.0;
+
+  static double _normalize(double value, double reference) {
+    if (reference <= 0.0) return 0.0;
+    return (value / reference).clamp(0.0, 1.0).toDouble();
+  }
+
+  static DroneStats forModel(
+    DroneModel model, {
+    DroneTuning? tuning,
+  }) {
+    final params = QuadrotorPhysicsEngine.paramsForProfile(
+      model.profile,
+      tuning: tuning ?? const DroneTuning(),
+      model: model,
+    );
+
+    final weightN = math.max(params.massKg * params.gravity, 1e-6);
+    final thrustToWeight = params.maxTotalThrustN / weightN;
+    final avgInertia = (params.inertia.x + params.inertia.y + params.inertia.z) /
+        3.0;
+    final horizontalDrag = math.max(
+      (params.dragAreaCdA.x + params.dragAreaCdA.y) * 0.5,
+      1e-6,
+    );
+
+    final terminalSpeedMps = math.sqrt(
+      (2.0 * params.maxTotalThrustN) /
+          (params.airDensitySeaLevel * horizontalDrag),
+    );
+    final speedFactor = thrustToWeight / (thrustToWeight + 1.0);
+    final speedMps = terminalSpeedMps * speedFactor;
+
+    final angularAccel = (params.maxTotalThrustN * params.armLengthM) /
+        math.max(avgInertia, 1e-6);
+    final agilityRaw = math.sqrt(math.max(angularAccel, 0.0)) /
+        (1.0 + params.motorTimeConstantSec * 20.0);
+
+    final enduranceRaw = params.batteryCapacityWh / math.max(params.massKg, 1e-6);
+
+    final stabilityRaw =
+        (params.angularDamping * 1000.0) / (1.0 + avgInertia * 10.0);
+
+    return DroneStats(
+      speed: _normalize(speedMps, referenceSpeedMps),
+      agility: _normalize(agilityRaw, referenceAgility),
+      endurance: _normalize(enduranceRaw, referenceEnduranceWhPerKg),
+      stability: _normalize(stabilityRaw, referenceDamping),
+    );
+  }
+}
+
 /// Catálogo determinístico de drones da Oficina.
 class WorkshopCatalog {
-  static const bool kDefaultAllUnlocked = true;
+  static const bool kDefaultAllUnlocked = false;
 
   static bool defaultAllUnlocked = kDefaultAllUnlocked;
 
@@ -354,7 +448,7 @@ class WorkshopState {
       ownedDroneIds.contains(modelId) ||
       (WorkshopCatalog.byId(modelId)?.unlockedByDefault ?? false);
 
-  bool canAfford(int price) => infiniteCoins || coins >= price;
+  bool canAfford(int price) => price >= 0 && (infiniteCoins || coins >= price);
 
   String get coinsLabel => infiniteCoins ? '∞' : '$coins';
 

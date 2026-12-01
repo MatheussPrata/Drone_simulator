@@ -4,7 +4,7 @@ import 'flight_map.dart';
 
 enum FlightMode { disarmed, hover, manual, autoMission, rtl, landing }
 
-enum CameraViewMode { fpv, thirdPerson }
+enum CameraViewMode { fpv, thirdPerson, orbit }
 
 class DroneState {
   final LatLng position;

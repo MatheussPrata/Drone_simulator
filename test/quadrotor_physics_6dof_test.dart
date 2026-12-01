@@ -1,7 +1,9 @@
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:drone_simulator/services/records_repository.dart';
 import 'package:drone_simulator/simulation/quadrotor_physics_6dof.dart';
+import 'package:drone_simulator/simulation/simulator_controller.dart';
 
 void main() {
   const dt = 1.0 / 60.0;
@@ -118,7 +120,8 @@ void main() {
       expect(heavyDrop, lessThan(100.0));
     });
 
-    test('Sub-stepping 240 Hz mantém quatérnio normalizado em manobras agressivas',
+    test(
+        'Sub-stepping 240 Hz mantém quatérnio normalizado em manobras agressivas',
         () {
       final engine = engineAt(40.0);
 
@@ -141,7 +144,8 @@ void main() {
       expect(engine.snapshot.position.z.isFinite, true);
     });
 
-    test('Correção externa de colisão aplica posição e velocidade corrigidas', () {
+    test('Correção externa de colisão aplica posição e velocidade corrigidas',
+        () {
       final engine = engineAt(10.0);
       engine.step(
         input: const PilotStickInput(pitch: 1.0),
@@ -175,6 +179,84 @@ void main() {
       expect(snap.position.z, 3.0);
       expect(snap.batteryPercent, 80.0);
       expect(snap.motorNormalizedRpm.every((m) => m < 0.2), true);
+    });
+  });
+
+  group('Quat.slerp — interpolação suave de atitude', () {
+    test('Extremos preservam as atitudes e o meio permanece unitário', () {
+      final a = Quat.fromEuler(pitch: 0.25, roll: -0.35, yaw: 0.6);
+      final b = Quat.fromEuler(pitch: -0.55, roll: 0.80, yaw: -1.2);
+
+      final start = Quat.slerp(a, b, 0.0);
+      final end = Quat.slerp(a, b, 1.0);
+      expect(start.w, closeTo(a.w, 1e-9));
+      expect(start.x, closeTo(a.x, 1e-9));
+      expect(end.w, closeTo(b.w, 1e-9));
+      expect(end.z, closeTo(b.z, 1e-9));
+
+      final mid = Quat.slerp(a, b, 0.5);
+      final norm = math
+          .sqrt(mid.w * mid.w + mid.x * mid.x + mid.y * mid.y + mid.z * mid.z);
+      expect(norm, closeTo(1.0, 1e-9));
+
+      // O ponto médio deve ficar entre as duas atitudes (caminho mais curto).
+      final dotA = mid.w * a.w + mid.x * a.x + mid.y * a.y + mid.z * a.z;
+      final dotB = mid.w * b.w + mid.x * b.x + mid.y * b.y + mid.z * b.z;
+      expect(dotA.abs(), lessThan(1.0));
+      expect(dotB.abs(), lessThan(1.0));
+    });
+
+    test('Quatérnios equivalentes (q e -q) usam o caminho curto', () {
+      final a = Quat.fromYaw(math.pi / 3.0);
+      final negated = Quat(-a.w, -a.x, -a.y, -a.z);
+      final mid = Quat.slerp(a, negated, 0.5);
+
+      expect(mid.w, closeTo(a.w, 1e-9));
+      expect(mid.x, closeTo(a.x, 1e-9));
+      expect(mid.y, closeTo(a.y, 1e-9));
+      expect(mid.z, closeTo(a.z, 1e-9));
+    });
+
+    test('SimulatorController expõe alpha e pose visual interpolados', () {
+      final controller = SimulatorController(
+        records: RecordsRepository(store: InMemoryKeyValueStore()),
+      );
+      addTearDown(controller.dispose);
+      controller.sixDof.baseWindWorld = Vec3.zero;
+      controller.sixDof.turbulenceIntensity = 0.0;
+
+      controller.armAndTakeoff();
+      for (var i = 0; i < 500; i++) {
+        controller.update(dt);
+        if (controller.status == SimulatorStatus.hovering) break;
+      }
+      expect(controller.status, SimulatorStatus.hovering);
+
+      controller.setFlightMode(FlightControlMode.acro);
+      controller.setManualInput(pitch: 0.6, roll: 0.3);
+      final before = Vec3(controller.x, controller.y, controller.z);
+
+      // 20 ms de relógio real: um passo fixo (16,666 ms) + resto no acumulador.
+      controller.stepSimulationForTest(0.020);
+      final after = Vec3(controller.x, controller.y, controller.z);
+      final alpha = controller.visualInterpolationAlpha;
+      expect(alpha, inInclusiveRange(0.0, 1.0));
+      expect(alpha, greaterThan(0.0));
+
+      final visual = controller.visualPosition;
+      expect(
+          visual.x, greaterThanOrEqualTo(math.min(before.x, after.x) - 1e-6));
+      expect(visual.x, lessThanOrEqualTo(math.max(before.x, after.x) + 1e-6));
+      expect(
+          visual.y, greaterThanOrEqualTo(math.min(before.y, after.y) - 1e-6));
+      expect(visual.y, lessThanOrEqualTo(math.max(before.y, after.y) + 1e-6));
+      expect(
+          visual.z, greaterThanOrEqualTo(math.min(before.z, after.z) - 1e-6));
+      expect(visual.z, lessThanOrEqualTo(math.max(before.z, after.z) + 1e-6));
+
+      final q = controller.visualOrientation;
+      final qNorm = math.sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z);
+      expect(qNorm, closeTo(1.0, 1e-6));
     });
   });
 }

@@ -73,10 +73,12 @@
         visualPitch: 0.0,
         visualRoll: 0.0,
         gimbalPitch: 0.0,
-        cameraMode: 'fpv', // 'fpv' ou 'thirdPerson'
+        cameraMode: 'fpv', // 'fpv', 'thirdPerson' ou 'orbit'
         flightMode: 'stabilized',
         fpvUptiltDeg: 12.0,
         baseFovDeg: 64.0,
+        orbitAngleDeg: 0.0,
+        orbitDistanceM: 18.0,
         audioEnabled: true,
         speedKmh: 0.0,
         flying: false,
@@ -128,12 +130,47 @@
         var rainGain = null;
         var initialized = false;
         var audioSuspended = false;
+        var externalSuspended = false;
+        var pageHiddenAudio = false;
+        var masterMuted = false;
+        var masterLevel = 0.25;
         var mixerLevels = { motors: 1.0, effects: 1.0, ambient: 1.0 };
+
+        // Polifonia de SFX: limita vozes simultâneas para evitar saturação
+        // quando há múltiplas colisões/efeitos disparados no mesmo frame.
+        var maxVoices = 12;
+        var activeVoiceCount = 0;
+        var lastEffectAt = {};
+        var MIN_EFFECT_GAP_MS = {
+          crash: 120,
+          warning: 60,
+          gate: 30,
+          gateClean: 30,
+          gateGraze: 40,
+          lowBattery: 120,
+          waterSplash: 80
+        };
 
         function clamp01(v) {
           var n = Number(v);
           if (!Number.isFinite(n)) return 1.0;
           return Math.max(0.0, Math.min(1.0, n));
+        }
+
+        function reserveVoice(duration) {
+          if (activeVoiceCount >= maxVoices) return false;
+          activeVoiceCount++;
+          var ms = Math.max(30, (Number(duration) || 0.2) * 1000.0);
+          setTimeout(function () {
+            activeVoiceCount = Math.max(0, activeVoiceCount - 1);
+          }, ms);
+          return true;
+        }
+
+        function applyMasterGain() {
+          if (!masterGain || !ctx) return;
+          var target = masterMuted ? 0.0 : masterLevel;
+          masterGain.gain.setTargetAtTime(target, ctx.currentTime, 0.03);
         }
 
         function createNoiseBuffer(audioCtx) {
@@ -158,7 +195,7 @@
           try {
             ctx = new AC();
             masterGain = ctx.createGain();
-            masterGain.gain.value = 0.25;
+            masterGain.gain.value = masterMuted ? 0.0 : masterLevel;
             masterGain.connect(ctx.destination);
 
             motorsGain = ctx.createGain();
@@ -262,16 +299,22 @@
           if (typeof levels.motors === 'number') mixerLevels.motors = clamp01(levels.motors);
           if (typeof levels.effects === 'number') mixerLevels.effects = clamp01(levels.effects);
           if (typeof levels.ambient === 'number') mixerLevels.ambient = clamp01(levels.ambient);
+          if (typeof levels.muted === 'boolean') masterMuted = levels.muted;
+          if (typeof levels.masterGain === 'number') masterLevel = clamp01(levels.masterGain);
+          if (typeof levels.maxVoices === 'number') {
+            maxVoices = Math.max(1, Math.min(32, Math.round(levels.maxVoices)));
+          }
           if (initialized && ctx) {
             var now = ctx.currentTime;
             if (motorsGain) motorsGain.gain.setTargetAtTime(mixerLevels.motors, now, 0.04);
             if (effectsGain) effectsGain.gain.setTargetAtTime(mixerLevels.effects, now, 0.04);
             if (ambientGain) ambientGain.gain.setTargetAtTime(mixerLevels.ambient, now, 0.04);
+            applyMasterGain();
           }
         }
 
-        function setSuspended(suspended) {
-          audioSuspended = !!suspended;
+        function applySuspension() {
+          audioSuspended = externalSuspended || pageHiddenAudio;
           if (!ctx) return;
           try {
             if (audioSuspended) {
@@ -282,6 +325,16 @@
               ctx.resume().catch(function () {});
             }
           } catch (e) {}
+        }
+
+        function setSuspended(suspended) {
+          externalSuspended = !!suspended;
+          applySuspension();
+        }
+
+        function setPageHidden(hidden) {
+          pageHiddenAudio = !!hidden;
+          applySuspension();
         }
 
         function updateAmbientWeather(rainIntensity, windSpeedMs) {
@@ -340,6 +393,7 @@
         function playTone(freq, duration, type, gainVal, slideTo, delaySec) {
           resumeIfNeeded();
           if (audioSuspended || !initialized || !ctx || !droneState.audioEnabled) return;
+          if (!reserveVoice(duration)) return;
           try {
             var start = ctx.currentTime + (delaySec || 0);
             var osc = ctx.createOscillator();
@@ -362,6 +416,7 @@
         function playNoiseBurst(duration, filterType, startFreq, endFreq, gainVal, qVal) {
           resumeIfNeeded();
           if (audioSuspended || !initialized || !ctx || !noiseBuffer || !droneState.audioEnabled) return;
+          if (!reserveVoice(duration)) return;
           try {
             var now = ctx.currentTime;
             var src = ctx.createBufferSource();
@@ -387,6 +442,12 @@
 
         function triggerEffect(kind, value) {
           if (audioSuspended || !droneState.audioEnabled) return;
+          var nowMs = performance.now();
+          var minGap = MIN_EFFECT_GAP_MS[kind];
+          if (minGap && lastEffectAt[kind] && nowMs - lastEffectAt[kind] < minGap) {
+            return;
+          }
+          lastEffectAt[kind] = nowMs;
           switch (kind) {
             case 'gate':
               var baseFreq = 520 + Math.min(6, Number(value) || 1) * 75;
@@ -446,7 +507,10 @@
           updateAmbientWeather: updateAmbientWeather,
           triggerEffect: triggerEffect,
           setMixer: setMixer,
-          setSuspended: setSuspended
+          setSuspended: setSuspended,
+          setPageHidden: setPageHidden,
+          getActiveVoiceCount: function () { return activeVoiceCount; },
+          getMaxVoices: function () { return maxVoices; }
         };
       })();
 
@@ -500,13 +564,39 @@
       sunLight.shadow.mapSize.width = 2048;
       sunLight.shadow.mapSize.height = 2048;
       sunLight.shadow.camera.near = 10;
-      sunLight.shadow.camera.far = 1000;
-      sunLight.shadow.camera.left = -450;
-      sunLight.shadow.camera.right = 450;
-      sunLight.shadow.camera.top = 450;
-      sunLight.shadow.camera.bottom = -450;
+      sunLight.shadow.camera.far = 1100;
+      sunLight.shadow.camera.left = -260;
+      sunLight.shadow.camera.right = 260;
+      sunLight.shadow.camera.top = 260;
+      sunLight.shadow.camera.bottom = -260;
       sunLight.shadow.bias = -0.0003;
       scene.add(sunLight);
+
+      // A câmera de sombra acompanha horizontalmente o drone para manter
+      // sombras nítidas em mapas grandes (porto_costeiro 850m, vale_alpino 800m).
+      var sunLightOffset = new THREE.Vector3(160, 340, 180);
+      var sunShadowTarget = new THREE.Vector3(0, 0, 0);
+      sunLight.target.position.copy(sunShadowTarget);
+      scene.add(sunLight.target);
+
+      function applySunLightPosition() {
+        sunLight.position.set(
+          sunShadowTarget.x + sunLightOffset.x,
+          sunShadowTarget.y + sunLightOffset.y,
+          sunShadowTarget.z + sunLightOffset.z
+        );
+        sunLight.target.position.copy(sunShadowTarget);
+        sunLight.target.updateMatrixWorld();
+      }
+
+      function updateSunShadowFollow(dt) {
+        var targetX = Number(droneState.x) || 0.0;
+        var targetZ = -(Number(droneState.y) || 0.0);
+        var follow = 1.0 - Math.exp(-2.6 * Math.max(0.0, dt));
+        sunShadowTarget.x += (targetX - sunShadowTarget.x) * follow;
+        sunShadowTarget.z += (targetZ - sunShadowTarget.z) * follow;
+        applySunLightPosition();
+      }
 
       var droneHeadlight = new THREE.PointLight(0xdff6ff, 0.0, 48, 1.6);
       scene.add(droneHeadlight);
@@ -515,10 +605,30 @@
       scene.add(droneLedGlowLight);
 
       // ── Texturas Procedurais Específicas por Cenário ──
+      // Cache por tipo visual equivalente: mapas que compartilham o mesmo
+      // terreno (ex.: florestal/alpino, desértico/portuário) reutilizam a
+      // mesma textura 2048x2048 em vez de alocar uma nova a cada troca.
       var groundTextureCache = {};
 
+      function groundVisualTypeFor(scenario) {
+        if (scenario === 'forest' || scenario === 'alpine') return 'forest';
+        if (scenario === 'canyon' || scenario === 'harbor') return 'canyon';
+        return 'urban';
+      }
+
+      function disposeGroundTextureCache() {
+        for (var key in groundTextureCache) {
+          if (Object.prototype.hasOwnProperty.call(groundTextureCache, key)) {
+            var cachedTexture = groundTextureCache[key];
+            if (cachedTexture && cachedTexture.dispose) cachedTexture.dispose();
+          }
+        }
+        groundTextureCache = {};
+      }
+
       function createGroundTexture(scenario) {
-        if (groundTextureCache[scenario]) return groundTextureCache[scenario];
+        var visualType = groundVisualTypeFor(scenario);
+        if (groundTextureCache[visualType]) return groundTextureCache[visualType];
 
         var size = 2048;
         var canvas = document.createElement('canvas');
@@ -529,7 +639,7 @@
         var centerX = size / 2;
         var centerY = size / 2;
 
-        if (scenario === 'forest') {
+        if (visualType === 'forest') {
           var fGrad = ctx.createRadialGradient(centerX, centerY, 40, centerX, centerY, size * 0.7);
           fGrad.addColorStop(0, '#4e7f34');
           fGrad.addColorStop(0.45, '#3f6d2b');
@@ -562,7 +672,7 @@
           ctx.beginPath();
           ctx.arc(centerX, centerY, 28 * scale, 0, Math.PI * 2);
           ctx.fill();
-        } else if (scenario === 'canyon') {
+        } else if (visualType === 'canyon') {
           var cGrad = ctx.createRadialGradient(centerX, centerY, 50, centerX, centerY, size * 0.72);
           cGrad.addColorStop(0, '#c89b6e');
           cGrad.addColorStop(0.55, '#b68558');
@@ -628,7 +738,7 @@
         var texture = new THREE.CanvasTexture(canvas);
         texture.wrapS = THREE.ClampToEdgeWrapping;
         texture.wrapT = THREE.ClampToEdgeWrapping;
-        groundTextureCache[scenario] = texture;
+        groundTextureCache[visualType] = texture;
         return texture;
       }
 
@@ -649,9 +759,7 @@
       gridHelper.material.opacity = 0.25;
       scene.add(gridHelper);
 
-      // ── Espelho d'água da represa (visível só no cenário Cânion & Represa) ──
-      var waterGeo = new THREE.PlaneGeometry(920, 580, 24, 16);
-      waterGeo.rotateX(-Math.PI / 2);
+      // ── Material de água compartilhado pelas zonas dinâmicas ──
       var waterMat = new THREE.MeshStandardMaterial({
         color: 0x1d6f8f,
         transparent: true,
@@ -659,11 +767,6 @@
         roughness: 0.12,
         metalness: 0.55
       });
-      var waterMesh = new THREE.Mesh(waterGeo, waterMat);
-      waterMesh.position.set(10, 0.09, 250);
-      waterMesh.receiveShadow = true;
-      waterMesh.visible = false;
-      scene.add(waterMesh);
 
       // ── Zonas de Água Dinâmicas, Splash e Afundamento ──
       var waterZones = [];
@@ -986,7 +1089,8 @@
           hemiLight.intensity = 0.35;
           sunLight.color.setHex(0x8db0e0);
           sunLight.intensity = 0.42;
-          sunLight.position.set(-140, 260, -160);
+          sunLightOffset.set(-140, 260, -160);
+          applySunLightPosition();
           renderer.toneMappingExposure = 0.92;
           gridHelper.material.opacity = 0.14;
           windowEmissive = 1.45;
@@ -1002,7 +1106,8 @@
           hemiLight.intensity = 0.58;
           sunLight.color.setHex(0xff9c52);
           sunLight.intensity = 1.35;
-          sunLight.position.set(-280, 120, 220);
+          sunLightOffset.set(-280, 120, 220);
+          applySunLightPosition();
           renderer.toneMappingExposure = 1.08;
           gridHelper.material.opacity = 0.22;
           windowEmissive = 0.68;
@@ -1017,7 +1122,8 @@
           hemiLight.intensity = 0.65;
           sunLight.color.setHex(0xfffaee);
           sunLight.intensity = 1.25;
-          sunLight.position.set(160, 340, 180);
+          sunLightOffset.set(160, 340, 180);
+          applySunLightPosition();
           renderer.toneMappingExposure = 1.05;
           gridHelper.material.opacity = 0.25;
           windowEmissive = 0.08;
@@ -1055,7 +1161,6 @@
           ground.material.color.set('#ffffff');
           ground.material.needsUpdate = true;
         }
-        waterMesh.visible = !!(theme && theme.water);
         applyLightingAndTheme();
       }
 
@@ -1705,20 +1810,8 @@
         clearGroup(scenarioPropsGroup);
 
         if (scenario === 'canyon') {
-          // Tabuleiro da ponte passando sobre os 6 pilares em y = -60 (Three.js z = +60, altura = 26)
-          var deckMat = new THREE.MeshStandardMaterial({ color: 0x626970, roughness: 0.85 });
-          var deck = new THREE.Mesh(new THREE.BoxGeometry(430, 1.4, 11), deckMat);
-          deck.position.set(-5, 26.6, 60);
-          deck.castShadow = true;
-          deck.receiveShadow = true;
-          scenarioPropsGroup.add(deck);
-
-          var railMat = new THREE.MeshStandardMaterial({ color: 0xdfe4ea, metalness: 0.6 });
-          [-5.2, 5.2].forEach(function (rz) {
-            var rail = new THREE.Mesh(new THREE.BoxGeometry(430, 1.0, 0.3), railMat);
-            rail.position.set(-5, 27.8, 60 + rz);
-            scenarioPropsGroup.add(rail);
-          });
+          // O tabuleiro e as muretas da ponte são desenhados pelo próprio
+          // obstáculo bridgeDeck vindo do WorldGenerator (mesma colisão).
 
           // Anel de paredões rochosos do cânion na borda externa (~525m)
           var cliffMat = new THREE.MeshStandardMaterial({ color: 0x8f5b3c, roughness: 0.96, flatShading: true });
@@ -1803,6 +1896,10 @@
         var woodBoxMatrices = [];
 
         data.obstacles.forEach(function (o, oIndex) {
+          // Colisores complementares já possuem geometria na malha principal
+          // (lança do guindaste, superestrutura do navio, paredões do cânion).
+          if (o.collisionOnly) return;
+
           var hasMotion = !!(o.isMoving || (o.patrolAmpX && o.patrolAmpX !== 0) || (o.patrolAmpY && o.patrolAmpY !== 0));
           if (hasMotion) {
             addMovingObstacle(o);
@@ -1812,6 +1909,27 @@
           instDummy.rotation.set(0, 0, 0);
           switch (o.type) {
             case 'building': {
+              var bRadius = Number(o.radius) || 0;
+              var bWidth = Number(o.width) || 0;
+              var bDepth = Number(o.depth) || 0;
+              // Silos e demais construções cilíndricas (radius > 0 e sem
+              // footprint retangular) precisam de cilindro, não de caixa.
+              if (bRadius > 0 && (bWidth <= 0 || bDepth <= 0)) {
+                var bBase = obstacleBase(o);
+                var bTop = Math.max(bBase + 1.0, Number(o.height) || 6.0);
+                addObstacleCylinder(
+                  concreteMat,
+                  o.x, bBase + (bTop - bBase) * 0.5, -o.y,
+                  bRadius, bTop - bBase
+                );
+                addObstacleCylinder(
+                  craneDarkMat,
+                  o.x, bTop + 0.15, -o.y,
+                  bRadius * 1.04, 0.3
+                );
+                break;
+              }
+
               var colorIdx = Math.abs(Math.round(o.x + o.y)) % buildingColors.length;
               instDummy.position.set(o.x, o.height / 2, -o.y);
               instDummy.scale.set(o.width, o.height, o.depth);
@@ -1950,12 +2068,37 @@
       scene.add(nfzGroup);
       var geofenceSafetyGroup = null;
 
-      function buildGeofenceAndNoFlyZones() {
+      function disposeGroup(group) {
+        while (group.children.length > 0) {
+          var child = group.children.pop();
+          group.remove(child);
+          if (child.geometry) child.geometry.dispose();
+          if (child.material) {
+            if (Array.isArray(child.material)) {
+              child.material.forEach(function (m) { m.dispose(); });
+            } else {
+              child.material.dispose();
+            }
+          }
+        }
+      }
+
+      function buildGeofenceAndNoFlyZones(payload) {
+        var data = payload || {};
+        if (geofenceSafetyGroup) {
+          scene.remove(geofenceSafetyGroup);
+          disposeGroup(geofenceSafetyGroup);
+        }
+        disposeGroup(nfzGroup);
+
         var safetyGroup = new THREE.Group();
         geofenceSafetyGroup = safetyGroup;
 
-        var fenceRadius = 500.0;
-        var fenceHeight = 240.0;
+        var parsedRadius = Number(data.geofenceRadiusMeters);
+        var fenceRadius = (isFinite(parsedRadius) && parsedRadius > 0) ? parsedRadius : 500.0;
+        var parsedAltitude = Number(data.maxAltitudeMeters);
+        var maxAltitude = (isFinite(parsedAltitude) && parsedAltitude > 0) ? parsedAltitude : 120.0;
+        var fenceHeight = maxAltitude;
         var fenceGeo = new THREE.CylinderGeometry(fenceRadius, fenceRadius, fenceHeight, 64, 1, true);
         var fenceMat = new THREE.MeshBasicMaterial({
           color: 0xff2222,
@@ -1986,28 +2129,37 @@
 
         scene.add(safetyGroup);
 
-        var nfzX = 120.0;
-        var nfzZ = 280.0;
-        var nfzR = 75.0;
-        var nfzH = 160.0;
+        var noFlyZones = Array.isArray(data.noFlyZones) ? data.noFlyZones : [];
+        var nfzH = maxAltitude > 0 ? maxAltitude : 160.0;
 
-        var nfzGeo = new THREE.CylinderGeometry(nfzR, nfzR, nfzH, 36, 1, true);
-        var nfzMat = new THREE.MeshBasicMaterial({
-          color: 0xff1100,
-          transparent: true,
-          opacity: 0.24,
-          side: THREE.DoubleSide,
-          depthWrite: false
+        noFlyZones.forEach(function (zone) {
+          if (!zone) return;
+          var zx = Number(zone.x);
+          var zy = Number(zone.y);
+          if (!isFinite(zx)) zx = 0;
+          if (!isFinite(zy)) zy = 0;
+          var zz = -zy;
+          var zr = Number(zone.radius);
+          if (!isFinite(zr) || zr <= 0) zr = 75.0;
+
+          var nfzGeo = new THREE.CylinderGeometry(zr, zr, nfzH, 36, 1, true);
+          var nfzMat = new THREE.MeshBasicMaterial({
+            color: 0xff1100,
+            transparent: true,
+            opacity: 0.24,
+            side: THREE.DoubleSide,
+            depthWrite: false
+          });
+          var nfzCylinder = new THREE.Mesh(nfzGeo, nfzMat);
+          nfzCylinder.position.set(zx, nfzH / 2, zz);
+          nfzGroup.add(nfzCylinder);
+
+          var nfzRingGeo = new THREE.RingGeometry(zr - 2.5, zr + 2.5, 36);
+          nfzRingGeo.rotateX(-Math.PI / 2);
+          var nfzRing = new THREE.Mesh(nfzRingGeo, new THREE.MeshBasicMaterial({ color: 0xff1100, side: THREE.DoubleSide }));
+          nfzRing.position.set(zx, 0.18, zz);
+          nfzGroup.add(nfzRing);
         });
-        var nfzCylinder = new THREE.Mesh(nfzGeo, nfzMat);
-        nfzCylinder.position.set(nfzX, nfzH / 2, nfzZ);
-        nfzGroup.add(nfzCylinder);
-
-        var nfzRingGeo = new THREE.RingGeometry(nfzR - 2.5, nfzR + 2.5, 36);
-        nfzRingGeo.rotateX(-Math.PI / 2);
-        var nfzRing = new THREE.Mesh(nfzRingGeo, new THREE.MeshBasicMaterial({ color: 0xff1100, side: THREE.DoubleSide }));
-        nfzRing.position.set(nfzX, 0.18, nfzZ);
-        nfzGroup.add(nfzRing);
       }
       buildGeofenceAndNoFlyZones();
 
@@ -2024,6 +2176,7 @@
         if (!data) return;
         var scenario = data.scenario || 'urban';
         nfzGroup.visible = data.hasNoFlyZone !== false;
+        buildGeofenceAndNoFlyZones(data);
         if (Array.isArray(data.waterZones)) {
           window.setWaterZones(data.waterZones);
         } else {
@@ -3468,7 +3621,7 @@
 
         var fov = Number(data.baseFov);
         if (isFinite(fov)) {
-          droneState.baseFovDeg = Math.max(55, Math.min(105, fov));
+          droneState.baseFovDeg = Math.max(55, Math.min(115, fov));
         }
       };
 
@@ -3703,8 +3856,10 @@
         if (typeof data.flightMode === 'string') droneState.flightMode = data.flightMode;
         if (typeof data.fpvUptiltDeg === 'number') droneState.fpvUptiltDeg = data.fpvUptiltDeg;
         if (typeof data.baseFovDeg === 'number') {
-          droneState.baseFovDeg = Math.max(55, Math.min(105, data.baseFovDeg));
+          droneState.baseFovDeg = Math.max(55, Math.min(115, data.baseFovDeg));
         }
+        if (typeof data.orbitAngleDeg === 'number') droneState.orbitAngleDeg = data.orbitAngleDeg;
+        if (typeof data.orbitDistanceM === 'number') droneState.orbitDistanceM = data.orbitDistanceM;
         if (typeof data.audioEnabled === 'boolean') droneState.audioEnabled = data.audioEnabled;
         if (typeof data.speedKmh === 'number') droneState.speedKmh = data.speedKmh;
         if (typeof data.flying === 'boolean') droneState.flying = data.flying;
@@ -3816,8 +3971,9 @@
         var pitchRad = (droneState.visualPitch + droneState.gimbalPitch) * Math.PI / 180.0;
         var rollRad = -(droneState.visualRoll * Math.PI / 180.0);
 
-        // Transição interpolada (sem teleporte) entre os dois modos.
-        var target = droneState.cameraMode === 'thirdPerson' ? 1.0 : 0.0;
+        // Transição interpolada (sem teleporte) entre os modos.
+        var isOrbit = droneState.cameraMode === 'orbit';
+        var target = (droneState.cameraMode === 'thirdPerson' || isOrbit) ? 1.0 : 0.0;
         var step = cameraTransitionSpeed * dt;
         if (cameraTransition < target) {
           cameraTransition = Math.min(target, cameraTransition + step);
@@ -3880,6 +4036,18 @@
         var targetLookX = droneX - Math.sin(effectiveYaw) * lookAhead;
         var targetLookY = droneY + 0.5;
         var targetLookZ = droneZ - Math.cos(effectiveYaw) * lookAhead;
+
+        if (isOrbit) {
+          // Câmera orbital: circula o drone mantendo-o centralizado.
+          var orbitRad = (Number(droneState.orbitAngleDeg) || 0.0) * Math.PI / 180.0;
+          var orbitDist = Math.max(4.0, Number(droneState.orbitDistanceM) || 18.0);
+          targetCamX = droneX + Math.sin(orbitRad) * orbitDist;
+          targetCamY = Math.max(0.4, droneY + orbitDist * 0.35);
+          targetCamZ = droneZ + Math.cos(orbitRad) * orbitDist;
+          targetLookX = droneX;
+          targetLookY = droneY + 0.6;
+          targetLookZ = droneZ;
+        }
 
         if (!chaseInitialized) {
           chaseSpringPos.set(targetCamX, targetCamY, targetCamZ);
@@ -4617,6 +4785,45 @@
         }
       };
 
+      // ── Ponto único de entrada por frame (reduz chamadas JS do Flutter) ──
+      // Recebe um objeto com apenas os blocos que mudaram: drone, raceState,
+      // missionState, movingObstacles, weatherState e soundEvents.
+      window.applyFrameState = function (frame) {
+        var data = frame;
+        if (typeof data === 'string') {
+          try {
+            data = JSON.parse(data);
+          } catch (e) {
+            console.error('Falha ao interpretar frame no applyFrameState:', e);
+            return;
+          }
+        }
+        if (!data || typeof data !== 'object') return;
+
+        if (data.drone && typeof data.drone === 'object') {
+          window.updateDroneState(data.drone);
+        }
+        if (data.raceState && typeof data.raceState === 'object') {
+          window.updateRaceState(data.raceState);
+        }
+        if (data.missionState && typeof data.missionState === 'object') {
+          window.updateMissionState(data.missionState);
+        }
+        if (Array.isArray(data.movingObstacles)) {
+          window.updateMovingObstacles(data.movingObstacles);
+        }
+        if (data.weatherState && typeof data.weatherState === 'object') {
+          window.setWeatherState(data.weatherState);
+        }
+        if (Array.isArray(data.soundEvents)) {
+          for (var i = 0; i < data.soundEvents.length; i++) {
+            var ev = data.soundEvents[i];
+            if (!ev || typeof ev !== 'object') continue;
+            AudioEngine.triggerEffect(ev.kind, ev.value);
+          }
+        }
+      };
+
       // ── Modo Estúdio / Preview Orbital (Workshop 3D) ──
       var workshopPreview = { enabled: false, subject: 'drone' };
       var workshopOrbit = {
@@ -4911,7 +5118,7 @@
       function hideWorkshopWorld() {
         workshopVisibilityCache = [];
         var worldObjects = [
-          ground, gridHelper, waterMesh, waterZoneGroup, obstaclesGroup,
+          ground, gridHelper, waterZoneGroup, obstaclesGroup,
           scenarioPropsGroup, nfzGroup, geofenceSafetyGroup, helipadGroupRef,
           raceGroup, missionGroup, ghostGroup, landingMarkerGroup, rainMesh,
           windPoints
@@ -4931,7 +5138,6 @@
         raceGroup.visible = false;
         missionGroup.visible = false;
         ghostGroup.visible = false;
-        waterMesh.visible = false;
         for (var t = 0; t < droneArmTrails.length; t++) {
           var trailLine = droneArmTrails[t].line;
           if (trailLine) {
@@ -5201,9 +5407,36 @@
 
       // ── Loop de Renderização e Animação ──
       var lastFrameTime = performance.now();
+      var rafId = 0;
+      var renderingPaused = false;
+      var pageHidden = false;
+
+      function applyRenderingPaused() {
+        var shouldPause = renderingPaused || pageHidden;
+        if (shouldPause) {
+          if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+          }
+        } else if (!rafId) {
+          lastFrameTime = performance.now();
+          rafId = requestAnimationFrame(animate);
+        }
+      }
+
+      window.setRenderingPaused = function (paused) {
+        renderingPaused = !!paused;
+        applyRenderingPaused();
+      };
+
+      document.addEventListener('visibilitychange', function () {
+        pageHidden = document.hidden;
+        AudioEngine.setPageHidden(pageHidden);
+        applyRenderingPaused();
+      });
 
       function animate() {
-        requestAnimationFrame(animate);
+        rafId = requestAnimationFrame(animate);
 
         var now = performance.now();
         var frameDt = (now - lastFrameTime) / 1000.0;
@@ -5242,10 +5475,6 @@
           for (var g = 0; g < ghostPropellers.length; g++) {
             ghostPropellers[g].hub.rotation.y += 28.0 * ghostPropellers[g].dir * frameDt;
           }
-        }
-
-        if (waterMesh.visible) {
-          waterMesh.position.y = 0.09 + Math.sin(now * 0.0018) * 0.03;
         }
 
         updateCrashParticles(frameDt);
@@ -5297,6 +5526,7 @@
           (Math.floor(performance.now() / 90) % 2 === 0);
 
         updateCameraFrame(frameDt);
+        updateSunShadowFollow(frameDt);
         renderer.render(scene, camera);
       }
 

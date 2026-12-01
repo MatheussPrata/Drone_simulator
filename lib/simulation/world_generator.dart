@@ -69,9 +69,9 @@ class WorldGenerator {
           WaterZone(
             id: 'canyon_reservoir',
             x: 10.0,
-            y: -250.0,
+            y: -350.0,
             width: 920.0,
-            depth: 580.0,
+            depth: 440.0,
             surfaceZ: 0.09,
           ),
         ];
@@ -118,10 +118,25 @@ class WorldGenerator {
     final scenario = scenarioFor(map);
     final list = generateFor(map).map((o) => o.toJson()).toList();
     final waterList = waterZonesFor(map).map((w) => w.toJson()).toList();
+    final noFlyZones = map.noFlyZones.map((zone) {
+      final offset = FlightMap.latLngToMeters(zone.center, map.center);
+      return {
+        'id': zone.id,
+        'name': zone.name,
+        'label': zone.name,
+        'x': offset.dx,
+        'y': offset.dy,
+        'radius': zone.radiusMeters,
+        'reason': zone.reason,
+      };
+    }).toList();
     return jsonEncode({
       'scenario': scenario.name,
       'label': map.name,
       'hasNoFlyZone': map.noFlyZones.isNotEmpty,
+      'geofenceRadiusMeters': map.radiusMeters,
+      'maxAltitudeMeters': map.maxAltitudeMeters,
+      'noFlyZones': noFlyZones,
       'theme': themeFor(scenario),
       'waterZones': waterList,
       'obstacles': list,
@@ -475,15 +490,17 @@ class WorldGenerator {
     }
 
     // Ponte suspensa sobre a represa (vão livre para passagem por baixo).
+    // Dimensões casam com o tabuleiro desenhado pelo Three.js (centro em
+    // x = -5, y = -60, 430 m de comprimento, topo em ~27 m).
     obstacles.add(const WorldObstacle(
       id: 'canyon_bridge_deck',
       type: ObstacleType.bridgeDeck,
-      x: 0,
-      y: -250,
-      width: 320,
-      depth: 14,
-      height: 20,
-      baseHeight: 12,
+      x: -5,
+      y: -60,
+      width: 430,
+      depth: 11,
+      height: 27.4,
+      baseHeight: 25.9,
     ));
 
     // Formação rochosa escalonada nas margens e bordas do cânion
@@ -508,6 +525,23 @@ class WorldGenerator {
         radius: 4.5 * scale,
       ));
       rocks++;
+    }
+
+    // Paredões rochosos que fecham o cânion (~528 m). São apenas colisores:
+    // a geometria visível dos cones é desenhada pelo Three.js no cenário.
+    for (var c = 0; c < 24; c++) {
+      final ang = (c / 24) * pi * 2;
+      final cliffWidth = 90.0 + (c % 3) * 28.0;
+      final cliffHeight = 46.0 + (c % 5) * 14.0;
+      obstacles.add(WorldObstacle(
+        id: 'canyon_cliff_$c',
+        type: ObstacleType.rock,
+        x: cos(ang) * 528.0,
+        y: sin(ang) * 528.0,
+        height: cliffHeight,
+        radius: cliffWidth * 0.65,
+        collisionOnly: true,
+      ));
     }
 
     // Barcos patrulhando a água da represa (fora da linha dos portais)
@@ -763,16 +797,38 @@ class WorldGenerator {
       ),
     ]);
 
-    // Guindastes do cais.
+    // Guindastes do cais: torre + lança horizontal.
     for (var i = 0; i < 5; i++) {
+      final craneX = -220.0 + i * 90.0;
+      const craneY = -105.0;
+      const craneWidth = 9.0;
+      const craneHeight = 32.0;
       obstacles.add(WorldObstacle(
         id: 'harbor_crane_$i',
         type: ObstacleType.crane,
-        x: -220.0 + i * 90.0,
-        y: -105,
-        width: 9,
+        x: craneX,
+        y: craneY,
+        width: craneWidth,
         depth: 9,
-        height: 32,
+        height: craneHeight,
+      ));
+
+      // Lança do guindaste (mesma geometria desenhada pelo Three.js). É um
+      // colisor suspenso: o drone passa por baixo, mas não atravessa a viga.
+      final half = craneWidth * 0.32;
+      final boomLen = max(16.0, craneWidth * 2.4);
+      final jibMinX = craneX - boomLen * 0.32;
+      final jibMaxX = craneX + boomLen - half;
+      obstacles.add(WorldObstacle(
+        id: 'harbor_crane_jib_$i',
+        type: ObstacleType.bridgeDeck,
+        x: (jibMinX + jibMaxX) * 0.5,
+        y: craneY,
+        width: jibMaxX - jibMinX,
+        depth: 2.4,
+        height: craneHeight + 0.6,
+        baseHeight: craneHeight - 1.6,
+        collisionOnly: true,
       ));
     }
 
@@ -812,15 +868,49 @@ class WorldGenerator {
       radius: 5.5,
     ));
 
+    // Galeria/lanterna/cúpula acima da torre: colisor complementar (a malha
+    // 3D já desenha essa peça sobre o farol principal).
+    obstacles.add(const WorldObstacle(
+      id: 'harbor_lighthouse_lamp',
+      type: ObstacleType.tower,
+      x: 420,
+      y: 0,
+      height: 47.5,
+      baseHeight: 42,
+      radius: 5.5,
+      collisionOnly: true,
+    ));
+
     // Navio cargueiro com convés caminhável (~640m).
+    const shipWidth = 116.0;
+    const shipDepth = 28.0;
+    const shipHeight = 13.0;
     obstacles.add(const WorldObstacle(
       id: 'harbor_cargo_ship',
       type: ObstacleType.ship,
       x: 640,
       y: 0,
-      width: 116,
-      depth: 28,
-      height: 13,
+      width: shipWidth,
+      depth: shipDepth,
+      height: shipHeight,
+    ));
+
+    // Superestrutura (ponte de comando) do cargueiro: bloco sólido acima do
+    // convés, alinhado à geometria branca desenhada na cena 3D.
+    const bridgeWidth = shipWidth * 0.16;
+    const bridgeDepth = shipDepth * 0.72;
+    const bridgeHeight = (shipHeight) * 0.42;
+    const bridgeX = 640.0 - shipWidth * 0.5 + bridgeWidth * 0.6;
+    obstacles.add(const WorldObstacle(
+      id: 'harbor_cargo_ship_bridge',
+      type: ObstacleType.hangar,
+      x: bridgeX,
+      y: 0,
+      width: bridgeWidth,
+      depth: bridgeDepth,
+      height: shipHeight + bridgeHeight + 0.4,
+      baseHeight: shipHeight,
+      collisionOnly: true,
     ));
 
     // Ilha com heliponto e torre (~750m).

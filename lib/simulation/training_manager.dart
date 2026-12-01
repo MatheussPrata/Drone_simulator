@@ -334,6 +334,30 @@ class TrainingManager {
     return null;
   }
 
+  /// Restaura o progresso persistido (ids concluídos e último índice).
+  void restoreProgress({
+    required Iterable<String> completedIds,
+    required int currentIndex,
+  }) {
+    _completedIds.clear();
+    for (final raw in completedIds) {
+      for (final id in TrainingExerciseId.values) {
+        if (id.name == raw) {
+          _completedIds.add(id);
+          break;
+        }
+      }
+    }
+    _currentIndex = currentIndex.clamp(0, _exercises.length - 1).toInt();
+    _resetExerciseTracking();
+    if (_completedIds.contains(currentExercise.id)) {
+      _progress = 1.0;
+      _statusMessage = '${currentExercise.title} já concluído.';
+    } else {
+      _statusMessage = currentExercise.instruction;
+    }
+  }
+
   /// Seleciona manualmente um exercício pelo índice (`0..exercises.length - 1`).
   void selectExercise(int index) {
     if (index < 0 || index >= _exercises.length) {

@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart' show LatLng;
 import 'package:drone_simulator/models/flight_map.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
 
@@ -18,6 +19,10 @@ class FpvCameraProjector {
   final double visualRollDeg;
   final Size screenSize;
   final double vFovDeg;
+
+  /// Inclinação adicional da lente para cima (FPV uptilt), em graus.
+  /// Positivo eleva o horizonte, usado para compensar a atitude em Acro.
+  final double fpvUptiltDeg;
 
   late final double effectiveDroneZ;
   late final double effectivePitchRad;
@@ -43,6 +48,7 @@ class FpvCameraProjector {
     this.visualRollDeg = 0.0,
     required this.screenSize,
     this.vFovDeg = 60.0,
+    this.fpvUptiltDeg = 0.0,
   }) {
     // Altitude mínima para a lente da câmera para nunca dividir por zero
     effectiveDroneZ = max(0.2, droneZ);
@@ -50,7 +56,8 @@ class FpvCameraProjector {
     yawRad = yawDeg * pi / 180.0;
     // visualPitch: inclinação dinâmica do drone (ex: acelerar para frente = pitch negativo)
     // gimbalPitch: inclinação do gimbal da câmera (0° horizonte até -90° para o chão)
-    effectivePitchRad = (visualPitchDeg + gimbalPitchDeg) * pi / 180.0;
+    effectivePitchRad =
+        (visualPitchDeg + gimbalPitchDeg + fpvUptiltDeg) * pi / 180.0;
     rollRad = visualRollDeg * pi / 180.0;
 
     cosYaw = cos(yawRad);
@@ -190,6 +197,21 @@ class FpvCameraView extends StatefulWidget {
   final bool? isSatellite;
   final CameraViewMode? cameraMode;
 
+  /// FOV vertical efetivo da câmera (base do tuning + bônus da peça).
+  final double? effectiveCameraFovDeg;
+
+  /// FPV uptilt da lente (aplicado apenas em FPV no modo Acro).
+  final double fpvUptiltDeg;
+
+  /// Intensidade (0..1) da vibração de câmera por impacto.
+  final double impactShake;
+
+  /// Ângulo orbital em graus (usado em [CameraViewMode.orbit]).
+  final double orbitAngleDeg;
+
+  /// Distância da câmera orbital ao drone, em metros.
+  final double orbitDistanceM;
+
   const FpvCameraView({
     super.key,
     this.controller,
@@ -209,6 +231,11 @@ class FpvCameraView extends StatefulWidget {
     this.transparentGround = true,
     this.isSatellite,
     this.cameraMode,
+    this.effectiveCameraFovDeg,
+    this.fpvUptiltDeg = 0.0,
+    this.impactShake = 0.0,
+    this.orbitAngleDeg = 0.0,
+    this.orbitDistanceM = 18.0,
   });
 
   @override
@@ -217,6 +244,40 @@ class FpvCameraView extends StatefulWidget {
 
 class _FpvCameraViewState extends State<FpvCameraView> {
   final MapController _groundMapController = MapController();
+
+  double? _chaseHeadingDeg;
+  LatLng? _lastGroundMoveLatLng;
+  double? _lastGroundMoveZoom;
+
+  /// Só reposiciona o mapa de solo quando o deslocamento (> 0.4 m) ou o zoom
+  /// (> 0.05) forem visualmente significativos.
+  bool _shouldMoveGroundMap(LatLng target, double zoom) {
+    final last = _lastGroundMoveLatLng;
+    if (last == null) return true;
+    final dLat = (target.latitude - last.latitude) * 111320.0;
+    final dLng = (target.longitude - last.longitude) *
+        111320.0 *
+        cos(last.latitude * pi / 180.0);
+    final movedMeters = sqrt(dLat * dLat + dLng * dLng);
+    final zoomDelta = (zoom - (_lastGroundMoveZoom ?? zoom)).abs();
+    return movedMeters > 0.4 || zoomDelta > 0.05;
+  }
+
+  void _applyGroundMapMove(LatLng target, double zoom) {
+    if (!_shouldMoveGroundMap(target, zoom)) return;
+    try {
+      _groundMapController.move(target, zoom);
+      _lastGroundMoveLatLng = target;
+      _lastGroundMoveZoom = zoom;
+    } catch (_) {}
+  }
+
+  double _shortestAngleDelta(double target, double current) {
+    var delta = (target - current) % 360.0;
+    if (delta > 180.0) delta -= 360.0;
+    if (delta < -180.0) delta += 360.0;
+    return delta;
+  }
 
   @override
   void initState() {
@@ -249,22 +310,31 @@ class _FpvCameraViewState extends State<FpvCameraView> {
       final activeMap = widget.flightMap ?? ctrl.physics.activeMap;
       final latLng = FlightMap.metersToLatLng(ctrl.x, ctrl.y, activeMap.center);
       final altitudeClamped = ctrl.z.clamp(0.0, 150.0);
-      final double groundZoom = (19.5 - (altitudeClamped / 120.0) * 3.0).clamp(15.0, 20.0);
-      try {
-        _groundMapController.move(latLng, groundZoom);
-      } catch (_) {}
+      final double groundZoom =
+          (19.5 - (altitudeClamped / 120.0) * 3.0).clamp(15.0, 20.0);
+      _applyGroundMapMove(latLng, groundZoom);
+    }
+    final mode = widget.cameraMode ?? ctrl?.cameraMode ?? CameraViewMode.fpv;
+    if (ctrl != null && mode == CameraViewMode.thirdPerson) {
+      final targetHeading =
+          ctrl.yaw != 0.0 ? ctrl.yaw : ctrl.physics.state.heading;
+      _chaseHeadingDeg ??= targetHeading;
+      _chaseHeadingDeg = _chaseHeadingDeg! +
+          _shortestAngleDelta(targetHeading, _chaseHeadingDeg!) * 0.22;
+    } else {
+      _chaseHeadingDeg = null;
     }
     setState(() {});
   }
 
   void _updateGroundMapManual() {
     final activeMap = widget.flightMap ?? FlightMap.dronePark;
-    final latLng = FlightMap.metersToLatLng(widget.droneX, widget.droneY, activeMap.center);
+    final latLng = FlightMap.metersToLatLng(
+        widget.droneX, widget.droneY, activeMap.center);
     final altitudeClamped = widget.droneZ.clamp(0.0, 150.0);
-    final double groundZoom = (19.5 - (altitudeClamped / 120.0) * 3.0).clamp(15.0, 20.0);
-    try {
-      _groundMapController.move(latLng, groundZoom);
-    } catch (_) {}
+    final double groundZoom =
+        (19.5 - (altitudeClamped / 120.0) * 3.0).clamp(15.0, 20.0);
+    _applyGroundMapMove(latLng, groundZoom);
   }
 
   Widget _buildGroundMap({
@@ -281,7 +351,8 @@ class _FpvCameraViewState extends State<FpvCameraView> {
     final droneLatLng = FlightMap.metersToLatLng(curX, curY, activeMap.center);
     final altitudeClamped = curZ.clamp(0.0, 150.0);
     // Zoom escalado suavemente pela altitude z: ~19.5 a z=0m até ~16.5 a z=120m
-    final double groundZoom = (19.5 - (altitudeClamped / 120.0) * 3.0).clamp(15.0, 20.0);
+    final double groundZoom =
+        (19.5 - (altitudeClamped / 120.0) * 3.0).clamp(15.0, 20.0);
 
     final double yawRad = curYaw * pi / 180.0;
     final double rollRad = curRoll * pi / 180.0;
@@ -358,19 +429,82 @@ class _FpvCameraViewState extends State<FpvCameraView> {
         : widget.yaw;
     final curPitchRaw = ctrl != null ? ctrl.visualPitch : widget.visualPitch;
     final curRollRaw = ctrl != null ? ctrl.visualRoll : widget.visualRoll;
-    final curGimbal = ctrl != null ? ctrl.gimbalPitch : widget.gimbalPitch;
-    final cameraMode = widget.cameraMode ?? ctrl?.cameraMode ?? CameraViewMode.fpv;
+    final curGimbalRaw = ctrl != null ? ctrl.gimbalPitch : widget.gimbalPitch;
+    final cameraMode =
+        widget.cameraMode ?? ctrl?.cameraMode ?? CameraViewMode.fpv;
     final isThirdPerson = cameraMode == CameraViewMode.thirdPerson;
+    final isOrbit = cameraMode == CameraViewMode.orbit;
 
-    // Em 3ª Pessoa (Chase Cam):
-    // 1. Inclinação descendente fixa (-12°) para enquadrar perfeitamente o drone e o horizonte
-    final curPitch = isThirdPerson ? curPitchRaw - 12.0 : curPitchRaw;
-    // 2. Roll suavizado (damped 0.4) simulando câmera de perseguição estabilizada
-    final curRoll = isThirdPerson ? curRollRaw * 0.4 : curRollRaw;
+    final effectiveFovDeg =
+        (widget.effectiveCameraFovDeg ?? ctrl?.effectiveCameraFovDeg ?? 64.0)
+            .clamp(55.0, 115.0)
+            .toDouble();
 
-    final activeMap = widget.flightMap ??
-        ctrl?.physics.activeMap ??
-        FlightMap.dronePark;
+    final applyUptilt =
+        !isThirdPerson && !isOrbit && (ctrl == null || ctrl.isAcroFlightMode);
+    final curUptilt = applyUptilt
+        ? (widget.fpvUptiltDeg != 0.0
+            ? widget.fpvUptiltDeg
+            : (ctrl?.fpvUptiltDeg ?? 0.0))
+        : 0.0;
+
+    final shake = max(widget.impactShake, ctrl?.impactShake ?? 0.0)
+        .clamp(0.0, 1.0)
+        .toDouble();
+
+    // Pose da câmera (posição/rumo) conforme o modo selecionado.
+    double camX = curX;
+    double camY = curY;
+    double camZ = curZ;
+    double camYaw = curYaw;
+    double curPitch = curPitchRaw;
+    double curRoll = curRollRaw;
+    double curGimbal = curGimbalRaw;
+
+    if (isThirdPerson) {
+      // Chase cam: câmera atrás/acima com amortecimento de rumo e look-ahead.
+      final heading = _chaseHeadingDeg ?? curYaw;
+      final headingRad = heading * pi / 180.0;
+      const chaseDistance = 9.0;
+      const chaseHeight = 3.0;
+      final lookAhead =
+          ctrl != null ? (ctrl.speedKmh * 0.14).clamp(0.0, 6.0) : 0.0;
+
+      camX = curX - sin(headingRad) * chaseDistance;
+      camY = curY - cos(headingRad) * chaseDistance;
+      camZ = curZ + chaseHeight;
+
+      final lookX = curX + sin(headingRad) * lookAhead;
+      final lookY = curY + cos(headingRad) * lookAhead;
+      camYaw = atan2(lookX - camX, lookY - camY) * 180.0 / pi;
+
+      // 1. Inclinação descendente fixa (-12°) para enquadrar o drone e o horizonte.
+      curPitch = curPitchRaw - 12.0;
+      // 2. Roll amortecido (0.4) simulando câmera de perseguição estabilizada.
+      curRoll = curRollRaw * 0.4;
+    } else if (isOrbit) {
+      // Câmera orbital: circula o drone mantendo-o no centro do enquadramento.
+      final orbitAngle = widget.orbitAngleDeg != 0.0
+          ? widget.orbitAngleDeg
+          : (ctrl?.orbitAngleDeg ?? 0.0);
+      final orbitDistance = widget.orbitDistanceM > 0.0
+          ? widget.orbitDistanceM
+          : (ctrl?.orbitDistanceM ?? 18.0);
+      final orbitRad = orbitAngle * pi / 180.0;
+
+      camX = curX + sin(orbitRad) * orbitDistance;
+      camY = curY + cos(orbitRad) * orbitDistance;
+      camZ = curZ + orbitDistance * 0.35;
+      camYaw = atan2(curX - camX, curY - camY) * 180.0 / pi;
+
+      final horizontal = sqrt(pow(curX - camX, 2) + pow(curY - camY, 2));
+      curPitch = -atan2(camZ - curZ, horizontal) * 180.0 / pi;
+      curRoll = curRollRaw * 0.2;
+      curGimbal = 0.0;
+    }
+
+    final activeMap =
+        widget.flightMap ?? ctrl?.physics.activeMap ?? FlightMap.dronePark;
     final isSatellite = widget.isSatellite ?? ctrl?.isSatellite ?? true;
 
     return SizedBox.expand(
@@ -381,10 +515,10 @@ class _FpvCameraViewState extends State<FpvCameraView> {
             // Camada de Projeção do Terreno Real (Satélite / Ruas) em Perspectiva 3D
             if (widget.showGroundMap)
               _buildGroundMap(
-                curX: curX,
-                curY: curY,
-                curZ: curZ,
-                curYaw: curYaw,
+                curX: camX,
+                curY: camY,
+                curZ: camZ,
+                curYaw: camYaw,
                 curPitch: curPitch,
                 curRoll: curRoll,
                 curGimbal: curGimbal,
@@ -393,21 +527,26 @@ class _FpvCameraViewState extends State<FpvCameraView> {
               ),
 
             // Camada 3D vetorial (Céu, Grade, Pista, Heliponto H, Geofence, Marcos, OSD)
-            CustomPaint(
-              painter: FpvCameraPainter(
-                droneX: curX,
-                droneY: curY,
-                droneZ: curZ,
-                yaw: curYaw,
-                visualPitch: curPitch,
-                visualRoll: curRoll,
-                gimbalPitch: curGimbal,
-                flightMap: activeMap,
-                showOsd: widget.showOsd,
-                showGrid: widget.showGrid,
-                showGeofence: widget.showGeofence,
-                showLandmarks: widget.showLandmarks,
-                transparentGround: widget.transparentGround,
+            RepaintBoundary(
+              child: CustomPaint(
+                painter: FpvCameraPainter(
+                  droneX: camX,
+                  droneY: camY,
+                  droneZ: camZ,
+                  yaw: camYaw,
+                  visualPitch: curPitch,
+                  visualRoll: curRoll,
+                  gimbalPitch: curGimbal,
+                  flightMap: activeMap,
+                  showOsd: widget.showOsd,
+                  showGrid: widget.showGrid,
+                  showGeofence: widget.showGeofence,
+                  showLandmarks: widget.showLandmarks,
+                  transparentGround: widget.transparentGround,
+                  vFovDeg: effectiveFovDeg,
+                  fpvUptiltDeg: curUptilt,
+                  impactShake: shake,
+                ),
               ),
             ),
           ],
@@ -432,6 +571,9 @@ class FpvCameraPainter extends CustomPainter {
   final bool showGeofence;
   final bool showLandmarks;
   final bool transparentGround;
+  final double vFovDeg;
+  final double fpvUptiltDeg;
+  final double impactShake;
 
   FpvCameraPainter({
     required this.droneX,
@@ -447,11 +589,25 @@ class FpvCameraPainter extends CustomPainter {
     this.showGeofence = true,
     this.showLandmarks = true,
     this.transparentGround = true,
+    this.vFovDeg = 60.0,
+    this.fpvUptiltDeg = 0.0,
+    this.impactShake = 0.0,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width <= 0 || size.height <= 0) return;
+
+    final double shake = impactShake.clamp(0.0, 1.0).toDouble();
+    if (shake > 0.001) {
+      final phase = (droneX + droneY + droneZ + yaw) * 0.35;
+      canvas.save();
+      canvas.translate(
+        sin(phase * 37.0) * shake * 9.0,
+        cos(phase * 53.0) * shake * 9.0,
+      );
+      canvas.rotate(sin(phase * 29.0) * shake * 0.025);
+    }
 
     final projector = FpvCameraProjector(
       droneX: droneX,
@@ -462,7 +618,8 @@ class FpvCameraPainter extends CustomPainter {
       gimbalPitchDeg: gimbalPitch,
       visualRollDeg: visualRoll,
       screenSize: size,
-      vFovDeg: 60.0,
+      vFovDeg: vFovDeg,
+      fpvUptiltDeg: fpvUptiltDeg,
     );
 
     // ── Camada 1: Céu e Solo separados pela Linha do Horizonte ──
@@ -490,6 +647,10 @@ class FpvCameraPainter extends CustomPainter {
     if (showOsd) {
       _drawFpvOsd(canvas, size, projector);
     }
+
+    if (shake > 0.001) {
+      canvas.restore();
+    }
   }
 
   /// Desenha céu acima do horizonte e solo abaixo com gradientes realistas
@@ -497,11 +658,13 @@ class FpvCameraPainter extends CustomPainter {
       Canvas canvas, Size size, FpvCameraProjector projector) {
     final cx = size.width / 2.0;
     final cy = size.height / 2.0;
-    final diag = sqrt(size.width * size.width + size.height * size.height) * 1.5;
+    final diag =
+        sqrt(size.width * size.width + size.height * size.height) * 1.5;
 
     // Deslocamento vertical do horizonte por pitch
     // effectivePitch < 0 (olhando para baixo) desloca o horizonte para cima
-    final horizonPitchOffset = projector.focalLength * tan(projector.effectivePitchRad);
+    final horizonPitchOffset =
+        projector.focalLength * tan(projector.effectivePitchRad);
 
     canvas.save();
     canvas.translate(cx, cy);
@@ -550,7 +713,8 @@ class FpvCameraPainter extends CustomPainter {
           ],
           stops: [0.0, 0.15, 0.45],
         ).createShader(Rect.fromLTRB(-diag, 0, diag, diag * 0.45));
-      canvas.drawRect(Rect.fromLTRB(-diag, 0, diag, diag * 0.45), groundHazePaint);
+      canvas.drawRect(
+          Rect.fromLTRB(-diag, 0, diag, diag * 0.45), groundHazePaint);
     }
 
     // Linha fina luminosa do horizonte
@@ -678,7 +842,8 @@ class FpvCameraPainter extends CustomPainter {
     final double maxAlt = flightMap.maxAltitudeMeters;
 
     // A intensidade e opacidade aumentam quando o drone se aproxima do limite (>= 350m)
-    final double proximityFactor = ((distToCenter - 300.0) / (geofenceR - 300.0)).clamp(0.0, 1.0);
+    final double proximityFactor =
+        ((distToCenter - 300.0) / (geofenceR - 300.0)).clamp(0.0, 1.0);
     final double alpha = 0.12 + proximityFactor * 0.55;
 
     final wallPaint = Paint()
@@ -704,7 +869,8 @@ class FpvCameraPainter extends CustomPainter {
       final topSeg = projector.projectLine(x1, y1, maxAlt, x2, y2, maxAlt);
       final colSeg = projector.projectLine(x1, y1, 0.0, x1, y1, maxAlt);
 
-      if (bottomSeg != null) canvas.drawLine(bottomSeg[0], bottomSeg[1], wirePaint);
+      if (bottomSeg != null)
+        canvas.drawLine(bottomSeg[0], bottomSeg[1], wirePaint);
       if (topSeg != null) canvas.drawLine(topSeg[0], topSeg[1], wirePaint);
       if (colSeg != null) canvas.drawLine(colSeg[0], colSeg[1], wirePaint);
 
@@ -792,13 +958,19 @@ class FpvCameraPainter extends CustomPainter {
 
       if (poi.type == PoiType.gate) {
         // Portão com 10m de largura e 12m de altura
-        final leftPost = projector.projectLine(gx - 5.0, gy, 0.0, gx - 5.0, gy, 12.0);
-        final rightPost = projector.projectLine(gx + 5.0, gy, 0.0, gx + 5.0, gy, 12.0);
-        final topCross = projector.projectLine(gx - 5.0, gy, 12.0, gx + 5.0, gy, 12.0);
+        final leftPost =
+            projector.projectLine(gx - 5.0, gy, 0.0, gx - 5.0, gy, 12.0);
+        final rightPost =
+            projector.projectLine(gx + 5.0, gy, 0.0, gx + 5.0, gy, 12.0);
+        final topCross =
+            projector.projectLine(gx - 5.0, gy, 12.0, gx + 5.0, gy, 12.0);
 
-        if (leftPost != null) canvas.drawLine(leftPost[0], leftPost[1], gatePaint);
-        if (rightPost != null) canvas.drawLine(rightPost[0], rightPost[1], gatePaint);
-        if (topCross != null) canvas.drawLine(topCross[0], topCross[1], gatePaint);
+        if (leftPost != null)
+          canvas.drawLine(leftPost[0], leftPost[1], gatePaint);
+        if (rightPost != null)
+          canvas.drawLine(rightPost[0], rightPost[1], gatePaint);
+        if (topCross != null)
+          canvas.drawLine(topCross[0], topCross[1], gatePaint);
 
         // Faixa de topo do portão
         final p1 = projector.project(gx - 5.0, gy, 10.0);
@@ -953,14 +1125,22 @@ class FpvCameraPainter extends CustomPainter {
       ..strokeWidth = 1.5;
 
     final edges = [
-      projector.projectLine(centerX - hw, centerY - hd, 0.0, centerX - hw, centerY - hd, height),
-      projector.projectLine(centerX + hw, centerY - hd, 0.0, centerX + hw, centerY - hd, height),
-      projector.projectLine(centerX + hw, centerY + hd, 0.0, centerX + hw, centerY + hd, height),
-      projector.projectLine(centerX - hw, centerY + hd, 0.0, centerX - hw, centerY + hd, height),
-      projector.projectLine(centerX - hw, centerY - hd, height, centerX + hw, centerY - hd, height),
-      projector.projectLine(centerX + hw, centerY - hd, height, centerX + hw, centerY + hd, height),
-      projector.projectLine(centerX + hw, centerY + hd, height, centerX - hw, centerY + hd, height),
-      projector.projectLine(centerX - hw, centerY + hd, height, centerX - hw, centerY - hd, height),
+      projector.projectLine(
+          centerX - hw, centerY - hd, 0.0, centerX - hw, centerY - hd, height),
+      projector.projectLine(
+          centerX + hw, centerY - hd, 0.0, centerX + hw, centerY - hd, height),
+      projector.projectLine(
+          centerX + hw, centerY + hd, 0.0, centerX + hw, centerY + hd, height),
+      projector.projectLine(
+          centerX - hw, centerY + hd, 0.0, centerX - hw, centerY + hd, height),
+      projector.projectLine(centerX - hw, centerY - hd, height, centerX + hw,
+          centerY - hd, height),
+      projector.projectLine(centerX + hw, centerY - hd, height, centerX + hw,
+          centerY + hd, height),
+      projector.projectLine(centerX + hw, centerY + hd, height, centerX - hw,
+          centerY + hd, height),
+      projector.projectLine(centerX - hw, centerY + hd, height, centerX - hw,
+          centerY - hd, height),
     ];
 
     for (final edge in edges) {
@@ -998,13 +1178,16 @@ class FpvCameraPainter extends CustomPainter {
 
     final pitchDegrees = [-20.0, -10.0, 10.0, 20.0];
     for (final deg in pitchDegrees) {
-      final yOffset = projector.focalLength * tan((deg + visualPitch + gimbalPitch) * pi / 180.0);
+      final yOffset = projector.focalLength *
+          tan((deg + visualPitch + gimbalPitch) * pi / 180.0);
       if (yOffset.abs() < cy * 0.9) {
         const double w = 24.0;
         // Marcação esquerda
-        canvas.drawLine(Offset(-w - 12, yOffset), Offset(-12, yOffset), pitchLadderPaint);
+        canvas.drawLine(
+            Offset(-w - 12, yOffset), Offset(-12, yOffset), pitchLadderPaint);
         // Marcação direita
-        canvas.drawLine(Offset(12, yOffset), Offset(w + 12, yOffset), pitchLadderPaint);
+        canvas.drawLine(
+            Offset(12, yOffset), Offset(w + 12, yOffset), pitchLadderPaint);
       }
     }
     canvas.restore();
@@ -1012,7 +1195,8 @@ class FpvCameraPainter extends CustomPainter {
     // 3. Indicador de inclinação do Gimbal no canto
     final textPainter = TextPainter(
       text: TextSpan(
-        text: 'CAM: ${gimbalPitch.toStringAsFixed(0)}°  YAW: ${yaw.toStringAsFixed(0)}°',
+        text:
+            'CAM: ${gimbalPitch.toStringAsFixed(0)}°  YAW: ${yaw.toStringAsFixed(0)}°',
         style: const TextStyle(
           color: Color(0xCC00E5FF),
           fontSize: 11,
@@ -1040,6 +1224,9 @@ class FpvCameraPainter extends CustomPainter {
         oldDelegate.showGrid != showGrid ||
         oldDelegate.showGeofence != showGeofence ||
         oldDelegate.showLandmarks != showLandmarks ||
-        oldDelegate.transparentGround != transparentGround;
+        oldDelegate.transparentGround != transparentGround ||
+        oldDelegate.vFovDeg != vFovDeg ||
+        oldDelegate.fpvUptiltDeg != fpvUptiltDeg ||
+        oldDelegate.impactShake != impactShake;
   }
 }

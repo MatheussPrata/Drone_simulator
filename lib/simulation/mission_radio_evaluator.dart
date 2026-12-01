@@ -69,8 +69,7 @@ class MissionRadioEvaluator {
     String statusReason;
 
     if (current.isEligible) {
-      statusReason =
-          'Missão dentro do alcance do rádio (sinal mínimo estimado '
+      statusReason = 'Missão dentro do alcance do rádio (sinal mínimo estimado '
           '${current.worstSignalPercent.toStringAsFixed(0)}%).';
     } else {
       final recommendation = _recommendRadio(
@@ -266,9 +265,8 @@ class MissionRadioEvaluator {
   }) {
     _Recommendation? best;
     for (final candidate in RadioCatalog.radios) {
-      final maxLevel = candidate.maxUpgradeLevel < 1
-          ? 1
-          : candidate.maxUpgradeLevel;
+      final maxLevel =
+          candidate.maxUpgradeLevel < 1 ? 1 : candidate.maxUpgradeLevel;
       for (var level = 1; level <= maxLevel; level++) {
         final evaluation = _evaluateForRadio(
           points: points,
@@ -279,7 +277,8 @@ class MissionRadioEvaluator {
         if (!evaluation.isEligible) continue;
 
         final isUpgradeOfCurrent = candidate.id == currentRadio.id;
-        final levelPenalty = isUpgradeOfCurrent && level <= currentLevel ? 1 : 0;
+        final levelPenalty =
+            isUpgradeOfCurrent && level <= currentLevel ? 1 : 0;
         final candidateRec = _Recommendation(
           radio: candidate,
           level: level,
@@ -314,6 +313,58 @@ class MissionRadioEvaluator {
     }
     return 'Requer alcance ≥ ${required}m (atual: ${current}m — '
         'equipe ${recommended.radio.name} na Oficina).';
+  }
+}
+
+/// Fonte única de verdade para a elegibilidade de missões aéreas.
+///
+/// Missões legadas mantêm o acesso histórico sem o gate de rádio. Todo o
+/// restante precisa caber no alcance do rádio equipado (considerando obstáculos
+/// e penetração). As telas e o controlador devem consultar esta classe em vez
+/// de duplicar listas de IDs.
+class MissionEligibilityService {
+  const MissionEligibilityService._();
+
+  /// IDs de missões legadas isentas do gate de rádio.
+  static const Set<String> legacyMissionIds = {
+    'circuit_4gates',
+    'perimeter_scan',
+    'runway_run',
+    'fpv_slalom',
+    'industrial_slalom',
+    'porto_long_range',
+    'alpine_panorama',
+    'tower_inspection',
+    'roof_precision_landing',
+    'nfz_safe_patrol',
+  };
+
+  static bool isLegacyMissionId(String missionId) =>
+      legacyMissionIds.contains(missionId);
+
+  static bool isLegacyMission(AerialMission mission) =>
+      isLegacyMissionId(mission.id);
+
+  /// Missões legadas não exigem cobertura de rádio; as demais exigem.
+  static bool requiresRadioGate(AerialMission mission) =>
+      !isLegacyMission(mission);
+
+  /// Avalia o gate de rádio respeitando a isenção das missões legadas.
+  static bool isEligible({
+    required AerialMission mission,
+    required RadioModel radio,
+    required int radioLevel,
+    required List<WorldObstacle> obstacles,
+    double safetyMarginFactor = 1.10,
+  }) {
+    if (!requiresRadioGate(mission)) return true;
+    return MissionRadioEvaluator.evaluate(
+      mission: mission,
+      radio: radio,
+      radioLevel: radioLevel,
+      obstacles: obstacles,
+      safetyMarginFactor: safetyMarginFactor,
+    ).isEligible;
   }
 }
 

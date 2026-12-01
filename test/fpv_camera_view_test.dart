@@ -9,7 +9,9 @@ void main() {
     const cx = 400.0;
     const cy = 300.0;
 
-    test('Critério de aceite 1: Ao decolar (z subindo), o solo se afasta e marcos escalam inversamente', () {
+    test(
+        'Critério de aceite 1: Ao decolar (z subindo), o solo se afasta e marcos escalam inversamente',
+        () {
       // 1. Drone a baixa altitude (z = 2m, solo próximo)
       final projLow = FpvCameraProjector(
         droneX: 0.0,
@@ -58,10 +60,13 @@ void main() {
       expect(lowHeight, greaterThan(0.0));
       expect(midHeight, greaterThan(0.0));
       expect(highHeight, greaterThan(0.0));
-      expect(lowTop.dy, lessThan(midTop.dy)); // No low, o topo está mais alto no campo visual
+      expect(lowTop.dy,
+          lessThan(midTop.dy)); // No low, o topo está mais alto no campo visual
     });
 
-    test('Critério de aceite 2: Ao girar o yaw, a paisagem e os marcos giram suavemente em 360°', () {
+    test(
+        'Critério de aceite 2: Ao girar o yaw, a paisagem e os marcos giram suavemente em 360°',
+        () {
       // Marco fixo ao Norte: (0, 60, 5)
       const targetX = 0.0;
       const targetY = 60.0;
@@ -76,7 +81,8 @@ void main() {
         screenSize: size,
       );
       final pNorth = projNorth.project(targetX, targetY, targetZ)!;
-      expect(pNorth.dx, closeTo(cx, 1.0)); // Perfeitamente centralizado no eixo X
+      expect(
+          pNorth.dx, closeTo(cx, 1.0)); // Perfeitamente centralizado no eixo X
 
       // Yaw = 30° (girando para Leste/direita -> o marco ao Norte se desloca para a ESQUERDA da tela)
       final projTurnRight = FpvCameraProjector(
@@ -109,10 +115,13 @@ void main() {
         screenSize: size,
       );
       final pSouth = projSouth.project(targetX, targetY, targetZ);
-      expect(pSouth, isNull); // Não projeta pontos situados atrás da lente (corte de plano)
+      expect(pSouth,
+          isNull); // Não projeta pontos situados atrás da lente (corte de plano)
     });
 
-    test('Critério de aceite 3: Ao inclinar para os lados (roll), o horizonte inclina como numa câmera real', () {
+    test(
+        'Critério de aceite 3: Ao inclinar para os lados (roll), o horizonte inclina como numa câmera real',
+        () {
       // Dois pontos simétricos na linha horizontal à frente: (-30, 50, 0) e (+30, 50, 0)
       const pLeftX = -30.0;
       const pRightX = 30.0;
@@ -209,7 +218,61 @@ void main() {
       expect(pNadir.dy, closeTo(cy, 1.0));
     });
 
-    test('projectLine corta retas que cruzam o plano próximo da câmera (near clip)', () {
+    test('vFovDeg dinâmico altera a projeção (sem hardcode de 60°)', () {
+      final narrow = FpvCameraProjector(
+        droneX: 0.0,
+        droneY: 0.0,
+        droneZ: 10.0,
+        yawDeg: 0.0,
+        screenSize: size,
+        vFovDeg: 40.0,
+      );
+      final wide = FpvCameraProjector(
+        droneX: 0.0,
+        droneY: 0.0,
+        droneZ: 10.0,
+        yawDeg: 0.0,
+        screenSize: size,
+        vFovDeg: 90.0,
+      );
+
+      final narrowPoint = narrow.project(10.0, 40.0, 0.0)!;
+      final widePoint = wide.project(10.0, 40.0, 0.0)!;
+
+      // FOV mais estreito amplia o afastamento lateral em relação ao centro.
+      expect(
+        (narrowPoint.dx - cx).abs(),
+        greaterThan((widePoint.dx - cx).abs()),
+      );
+    });
+
+    test('fpvUptiltDeg inclina a lente para cima e desloca o horizonte', () {
+      final level = FpvCameraProjector(
+        droneX: 0.0,
+        droneY: 0.0,
+        droneZ: 10.0,
+        yawDeg: 0.0,
+        screenSize: size,
+      );
+      final uptilt = FpvCameraProjector(
+        droneX: 0.0,
+        droneY: 0.0,
+        droneZ: 10.0,
+        yawDeg: 0.0,
+        screenSize: size,
+        fpvUptiltDeg: 15.0,
+      );
+
+      final levelPoint = level.project(0.0, 50.0, 0.0)!;
+      final uptiltPoint = uptilt.project(0.0, 50.0, 0.0)!;
+
+      // Ao elevar a lente, o ponto no solo desce na tela.
+      expect(uptiltPoint.dy, greaterThan(levelPoint.dy));
+    });
+
+    test(
+        'projectLine corta retas que cruzam o plano próximo da câmera (near clip)',
+        () {
       final proj = FpvCameraProjector(
         droneX: 0.0,
         droneY: 0.0,
@@ -232,7 +295,9 @@ void main() {
   });
 
   group('FpvCameraView Widget Tests', () {
-    testWidgets('Compila e renderiza em tela cheia com valores manuais sem erros', (tester) async {
+    testWidgets(
+        'Compila e renderiza em tela cheia com valores manuais sem erros',
+        (tester) async {
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
@@ -258,7 +323,9 @@ void main() {
       expect(find.byType(CustomPaint), findsWidgets);
     });
 
-    testWidgets('Renderiza integrado com SimulatorController e atualiza telemetria no OSD', (tester) async {
+    testWidgets(
+        'Renderiza integrado com SimulatorController e atualiza telemetria no OSD',
+        (tester) async {
       final controller = SimulatorController();
 
       await tester.pumpWidget(
@@ -291,7 +358,9 @@ void main() {
       controller.dispose();
     });
 
-    test('FpvCameraPainter shouldRepaint detecta mudanças de parâmetros com precisão', () {
+    test(
+        'FpvCameraPainter shouldRepaint detecta mudanças de parâmetros com precisão',
+        () {
       final map = FlightMap.dronePark;
       final painter1 = FpvCameraPainter(
         droneX: 0.0,
@@ -337,9 +406,97 @@ void main() {
         flightMap: map,
       );
 
+      final painterDiffShake = FpvCameraPainter(
+        droneX: 0.0,
+        droneY: 0.0,
+        droneZ: 10.0,
+        yaw: 0.0,
+        visualPitch: 0.0,
+        visualRoll: 0.0,
+        gimbalPitch: 0.0,
+        flightMap: map,
+        impactShake: 0.8,
+      );
+
+      final painterDiffFov = FpvCameraPainter(
+        droneX: 0.0,
+        droneY: 0.0,
+        droneZ: 10.0,
+        yaw: 0.0,
+        visualPitch: 0.0,
+        visualRoll: 0.0,
+        gimbalPitch: 0.0,
+        flightMap: map,
+        vFovDeg: 90.0,
+      );
+
       expect(painter1.shouldRepaint(painterSame), isFalse);
       expect(painter1.shouldRepaint(painterDiffYaw), isTrue);
       expect(painter1.shouldRepaint(painterDiffAltitude), isTrue);
+      expect(painter1.shouldRepaint(painterDiffShake), isTrue);
+      expect(painter1.shouldRepaint(painterDiffFov), isTrue);
+    });
+
+    testWidgets(
+        'FpvCameraView propaga FOV dinâmico, uptilt e impactShake ao painter',
+        (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: FpvCameraView(
+              cameraMode: CameraViewMode.fpv,
+              effectiveCameraFovDeg: 88.0,
+              fpvUptiltDeg: 15.0,
+              impactShake: 0.7,
+              showGroundMap: false,
+            ),
+          ),
+        ),
+      );
+
+      final customPaint = tester.widget<CustomPaint>(
+        find.byWidgetPredicate(
+          (w) => w is CustomPaint && w.painter is FpvCameraPainter,
+        ),
+      );
+      final painter = customPaint.painter as FpvCameraPainter;
+
+      expect(painter.vFovDeg, 88.0);
+      expect(painter.fpvUptiltDeg, 15.0);
+      expect(painter.impactShake, 0.7);
+    });
+
+    testWidgets(
+        'FpvCameraView em CameraViewMode.orbit posiciona a câmera ao redor do drone',
+        (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: FpvCameraView(
+              cameraMode: CameraViewMode.orbit,
+              droneX: 0.0,
+              droneY: 0.0,
+              droneZ: 10.0,
+              orbitAngleDeg: 90.0,
+              orbitDistanceM: 20.0,
+              showGroundMap: false,
+            ),
+          ),
+        ),
+      );
+
+      final customPaint = tester.widget<CustomPaint>(
+        find.byWidgetPredicate(
+          (w) => w is CustomPaint && w.painter is FpvCameraPainter,
+        ),
+      );
+      final painter = customPaint.painter as FpvCameraPainter;
+
+      // A 90° a câmera fica 20 m a leste do drone, olhando para oeste (-90°).
+      expect(painter.droneX, closeTo(20.0, 1e-6));
+      expect(painter.droneY, closeTo(0.0, 1e-6));
+      expect(painter.yaw, closeTo(-90.0, 1e-6));
+      expect(painter.visualPitch, lessThan(0.0));
     });
   });
 }

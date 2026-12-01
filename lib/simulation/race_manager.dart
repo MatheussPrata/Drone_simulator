@@ -64,6 +64,14 @@ class RaceManager {
   });
 
   int get totalGates => course.gates.length;
+
+  /// Quantidade de portais efetivamente cruzados na sessão.
+  int get crossedCount => gatesCleared;
+
+  /// Em Time Attack, recorde/recompensa só valem se ao menos um portal foi
+  /// cruzado.
+  bool get canSaveTimeAttackRecord => !timeAttackMode || gatesCleared > 0;
+
   bool get isCountdown => status == RaceStatus.countdown;
   bool get isRacing => status == RaceStatus.racing;
   bool get isFinished => status == RaceStatus.finished;

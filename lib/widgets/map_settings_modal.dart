@@ -6,19 +6,7 @@ import 'package:drone_simulator/models/flight_map.dart';
 import 'package:drone_simulator/models/workshop.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
 import 'package:drone_simulator/ui/screens/workshop_screen.dart';
-
-const Set<String> _legacyMissionIds = {
-  'circuit_4gates',
-  'perimeter_scan',
-  'runway_run',
-  'fpv_slalom',
-  'industrial_slalom',
-  'porto_long_range',
-  'alpine_panorama',
-  'tower_inspection',
-  'roof_precision_landing',
-  'nfz_safe_patrol',
-};
+import 'package:drone_simulator/widgets/unified_settings_sheet.dart';
 
 /// Modal para configuração de camadas de mapa (Satélite / Ruas)
 /// e seleção de locais pré-definidos de decolagem (Home 0,0).
@@ -127,16 +115,49 @@ class MapSettingsModal extends StatelessWidget {
                           ),
                         ],
                       ),
-                      IconButton(
-                        key: const Key('modal_close_button'),
-                        icon: const Icon(Icons.close,
-                            color: Colors.white70, size: 20),
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(),
-                        onPressed: () {
-                          unawaited(_syncDroneFromRecords());
-                          Navigator.of(context).pop();
-                        },
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            key: const Key('btn_modal_unified_settings'),
+                            icon: const Icon(Icons.tune_rounded,
+                                color: Colors.cyanAccent, size: 20),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
+                            tooltip: 'Ajustes Unificados',
+                            onPressed: () {
+                              UnifiedSettingsSheet.show(
+                                context,
+                                keyPrefix: 'modal_unified',
+                                title: 'Ajustes Unificados',
+                                controlSettings: controller.controlSettings,
+                                onControlSettingsChanged:
+                                    controller.updateControlSettings,
+                                weatherProfile: controller.weatherProfile,
+                                onWeatherProfileChanged:
+                                    controller.setWeatherProfile,
+                                timeOfDay: controller.timeOfDay,
+                                onTimeOfDayChanged: controller.setTimeOfDay,
+                                acroSettings: controller.acroSettings,
+                                onAcroSettingsChanged:
+                                    controller.setAcroSettings,
+                                records: controller.records,
+                              );
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          IconButton(
+                            key: const Key('modal_close_button'),
+                            icon: const Icon(Icons.close,
+                                color: Colors.white70, size: 20),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
+                            onPressed: () {
+                              unawaited(_syncDroneFromRecords());
+                              Navigator.of(context).pop();
+                            },
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -333,7 +354,9 @@ class MapSettingsModal extends StatelessWidget {
                         final selected =
                             controller.activeMission?.id == mission.id;
                         final blocked =
-                            !_legacyMissionIds.contains(mission.id) &&
+                            MissionEligibilityService.requiresRadioGate(
+                                  mission,
+                                ) &&
                                 !assessment.isEligible;
                         final required = assessment.requiredRadioRangeM.round();
                         final current = assessment.currentRadioRangeM.round();

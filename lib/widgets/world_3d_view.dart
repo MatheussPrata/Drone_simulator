@@ -19,6 +19,13 @@ class World3dView extends StatefulWidget {
   final WebViewController? customWebViewController;
   final bool audioSuspended;
 
+  /// Pausa o loop de renderização Three.js sem desmontar a WebView.
+  ///
+  /// Usado quando o widget está oculto (ex.: mini-mapa em primeiro plano),
+  /// economizando GPU/CPU. O ciclo de vida do app também pausa a renderização
+  /// automaticamente via [WidgetsBindingObserver].
+  final bool renderingPaused;
+
   @visibleForTesting
   final bool initialLoadingOverride;
 
@@ -30,6 +37,7 @@ class World3dView extends StatefulWidget {
     required this.controller,
     this.customWebViewController,
     this.audioSuspended = false,
+    this.renderingPaused = false,
     this.initialLoadingOverride = false,
     this.initialErrorMessageOverride,
   });
@@ -38,12 +46,13 @@ class World3dView extends StatefulWidget {
   State<World3dView> createState() => _World3dViewState();
 }
 
-class _World3dViewState extends State<World3dView> {
+class _World3dViewState extends State<World3dView> with WidgetsBindingObserver {
   WebViewController? _webViewController;
   bool _isPageLoaded = false;
   bool _hasLoadError = false;
   String? _loadErrorMessage;
   bool _isSending = false;
+  bool _lifecyclePaused = false;
   String? _loadedScenarioId;
   String? _lastRaceMapId;
   String? _lastRaceVariantKey;
@@ -60,11 +69,13 @@ class _World3dViewState extends State<World3dView> {
   AudioMixerSettings? _lastAudioMixer;
   VisualEffectsSettings? _lastVisualEffects;
   bool? _lastAudioSuspended;
+  bool? _lastRenderingPaused;
   int _movingObstaclesTickCounter = 0;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.initialErrorMessageOverride != null) {
       _hasLoadError = true;
       _loadErrorMessage = widget.initialErrorMessageOverride;
@@ -90,7 +101,18 @@ class _World3dViewState extends State<World3dView> {
     _lastAudioMixer = null;
     _lastVisualEffects = null;
     _lastAudioSuspended = null;
+    _lastRenderingPaused = null;
     _movingObstaclesTickCounter = 0;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final paused = state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden;
+    if (_lifecyclePaused == paused) return;
+    _lifecyclePaused = paused;
+    _pushRenderingPaused();
   }
 
   void _initWebViewController() {
@@ -174,6 +196,9 @@ class _World3dViewState extends State<World3dView> {
     }
     if (oldWidget.audioSuspended != widget.audioSuspended) {
       _pushAudioSuspended();
+    }
+    if (oldWidget.renderingPaused != widget.renderingPaused) {
+      _pushRenderingPaused();
     }
   }
 
@@ -260,19 +285,31 @@ class _World3dViewState extends State<World3dView> {
     });
   }
 
-  /// Atualiza posição dos obstáculos móveis (~20 Hz) para alinhar com a física Dart.
-  void _pushMovingObstacles() {
-    if (_webViewController == null) return;
+  /// Suspende/retoma o loop requestAnimationFrame da cena Three.js.
+  void _pushRenderingPaused() {
+    if (!_isPageLoaded || _webViewController == null) return;
+    final paused = widget.renderingPaused || _lifecyclePaused;
+    if (_lastRenderingPaused == paused) return;
+    _lastRenderingPaused = paused;
+
+    _webViewController!
+        .runJavaScript('window.setRenderingPaused($paused);')
+        .catchError((Object error) {
+      debugPrint('Erro ao pausar/retomar renderização no WebView: $error');
+    });
+  }
+
+  /// Reconstrói a lista de obstáculos móveis (~20 Hz). Retorna null se não for
+  /// hora de atualizar ou se a lista estiver vazia.
+  String? _takeMovingObstaclesJson() {
+    if (_webViewController == null) return null;
     _movingObstaclesTickCounter++;
-    if (_movingObstaclesTickCounter < 3) return;
+    if (_movingObstaclesTickCounter < 3) return null;
     _movingObstaclesTickCounter = 0;
 
     final snapshot = widget.controller.movingObstaclesSnapshot;
-    if (snapshot.isEmpty) return;
-    final jsonStr = jsonEncode(snapshot).replaceAll("'", "\\'");
-    _webViewController!
-        .runJavaScript("window.updateMovingObstacles('$jsonStr');")
-        .catchError((_) {});
+    if (snapshot.isEmpty) return null;
+    return jsonEncode(snapshot);
   }
 
   static String _soundKindToJs(SimSoundKind kind) {
@@ -304,17 +341,18 @@ class _World3dViewState extends State<World3dView> {
     }
   }
 
-  /// Drena os eventos sonoros pendentes e dispara no Web Audio API.
-  void _pushSoundEvents() {
-    if (_webViewController == null) return;
+  /// Drena os eventos sonoros pendentes em um único lote JSON (ou null).
+  String? _takeSoundEventsJson() {
+    if (_webViewController == null) return null;
     final events = widget.controller.feedback.drainPendingSounds();
-    for (final ev in events) {
-      final val = ev.value.toStringAsFixed(2);
-      final jsKind = _soundKindToJs(ev.kind);
-      _webViewController!
-          .runJavaScript("window.triggerSoundEffect('$jsKind', $val);")
-          .catchError((_) {});
-    }
+    if (events.isEmpty) return null;
+    final list = events
+        .map((ev) => {
+              'kind': _soundKindToJs(ev.kind),
+              'value': double.parse(ev.value.toStringAsFixed(2)),
+            })
+        .toList();
+    return jsonEncode(list);
   }
 
   /// Envia a aparência completa da garagem (chassi, cores, peças e adesivos).
@@ -400,8 +438,9 @@ class _World3dViewState extends State<World3dView> {
     });
   }
 
-  /// Envia o circuito de portais, estado do semáforo e índice ativo para a cena 3D.
-  void _pushRaceState() {
+  /// Monta o JSON do circuito quando o estado mudou (ou null se nada mudou).
+  String? _takeRaceStateJson() {
+    if (_webViewController == null) return null;
     final controller = widget.controller;
     final course = controller.raceCourse;
     final manager = controller.raceManager;
@@ -416,14 +455,9 @@ class _World3dViewState extends State<World3dView> {
         _lastRaceMode = null;
         _lastRaceStatus = null;
         _lastRaceCountdownCeil = -1;
-        _webViewController!
-            .runJavaScript(
-                "window.updateRaceState('{\"mode\":\"freeFlight\"}');")
-            .catchError((Object error) {
-          debugPrint('Erro ao limpar circuito no WebView: $error');
-        });
+        return '{"mode":"freeFlight"}';
       }
-      return;
+      return null;
     }
 
     final index = controller.raceGateIndex;
@@ -441,7 +475,7 @@ class _World3dViewState extends State<World3dView> {
         _lastRaceMode == modeName &&
         _lastRaceStatus == raceStatusStr &&
         _lastRaceCountdownCeil == countdownCeil) {
-      return;
+      return null;
     }
 
     _racePushed = true;
@@ -453,21 +487,15 @@ class _World3dViewState extends State<World3dView> {
     _lastRaceCountdownCeil = countdownCeil;
 
     final courseJson = course.toJsonString();
-    final body = '${courseJson.substring(0, courseJson.length - 1)},'
+    return '${courseJson.substring(0, courseJson.length - 1)},'
         '"mode":"$modeName","activeIndex":$index,'
         '"status":"$raceStatusStr",'
         '"countdownRemaining":${countdownRem.toStringAsFixed(2)}}';
-
-    _webViewController!
-        .runJavaScript("window.updateRaceState('$body');")
-        .catchError((Object error) {
-      debugPrint('Erro ao enviar circuito ao WebView: $error');
-    });
   }
 
-  /// Envia checkpoints da missão ativa para renderização 3D.
-  void _pushMissionState() {
-    if (_webViewController == null) return;
+  /// Monta o JSON da missão ativa quando o estado mudou (ou null).
+  String? _takeMissionStateJson() {
+    if (_webViewController == null) return null;
     final controller = widget.controller;
     final mission = controller.activeMission;
     final manager = controller.missionManager;
@@ -476,13 +504,9 @@ class _World3dViewState extends State<World3dView> {
       if (_missionPushed) {
         _missionPushed = false;
         _lastMissionSignature = null;
-        _webViewController!
-            .runJavaScript("window.updateMissionState('{\"active\":false}');")
-            .catchError((Object error) {
-          debugPrint('Erro ao limpar missão no WebView: $error');
-        });
+        return '{"active":false}';
       }
-      return;
+      return null;
     }
 
     final activeIndex = manager.currentCheckpointIndex;
@@ -496,7 +520,7 @@ class _World3dViewState extends State<World3dView> {
         '${activeCheckpoint?.subjectX}|${activeCheckpoint?.subjectY}|'
         '${activeCheckpoint?.subjectZ}';
     if (_missionPushed && _lastMissionSignature == signature) {
-      return;
+      return null;
     }
 
     _missionPushed = true;
@@ -508,23 +532,17 @@ class _World3dViewState extends State<World3dView> {
     final subjectX = activeCheckpoint?.subjectX;
     final subjectY = activeCheckpoint?.subjectY;
     final subjectZ = activeCheckpoint?.subjectZ;
-    final body = ('${missionJson.substring(0, missionJson.length - 1)},'
-            '"kind":"${mission.kind.name}",'
-            '"isCarryingCargo":${manager.isCarryingCargo},'
-            '"cargoLabel":${jsonEncode(cargoLabel)},'
-            '"isRecording":${manager.isRecording},'
-            '"isSubjectFramed":${manager.isSubjectFramed},'
-            '"filmingProgress":${manager.filmingProgress.toStringAsFixed(3)},'
-            '"activeAction":"${activeCheckpoint?.effectiveAction.name ?? ''}",'
-            '"subjectX":${subjectX?.toStringAsFixed(2) ?? 'null'},'
-            '"subjectY":${subjectY?.toStringAsFixed(2) ?? 'null'},'
-            '"subjectZ":${subjectZ?.toStringAsFixed(2) ?? 'null'}}')
-        .replaceAll("'", "\\'");
-    _webViewController!
-        .runJavaScript("window.updateMissionState('$body');")
-        .catchError((Object error) {
-      debugPrint('Erro ao enviar missão ao WebView: $error');
-    });
+    return '${missionJson.substring(0, missionJson.length - 1)},'
+        '"kind":"${mission.kind.name}",'
+        '"isCarryingCargo":${manager.isCarryingCargo},'
+        '"cargoLabel":${jsonEncode(cargoLabel)},'
+        '"isRecording":${manager.isRecording},'
+        '"isSubjectFramed":${manager.isSubjectFramed},'
+        '"filmingProgress":${manager.filmingProgress.toStringAsFixed(3)},'
+        '"activeAction":"${activeCheckpoint?.effectiveAction.name ?? ''}",'
+        '"subjectX":${subjectX?.toStringAsFixed(2) ?? 'null'},'
+        '"subjectY":${subjectY?.toStringAsFixed(2) ?? 'null'},'
+        '"subjectZ":${subjectZ?.toStringAsFixed(2) ?? 'null'}}';
   }
 
   /// Envia o cenário (tema do terreno + planta de obstáculos + zonas de água)
@@ -554,8 +572,11 @@ class _World3dViewState extends State<World3dView> {
 
   String _buildStatePayload() {
     final s = widget.controller;
-    final cameraModeStr =
-        s.cameraMode == CameraViewMode.thirdPerson ? 'thirdPerson' : 'fpv';
+    final cameraModeStr = switch (s.cameraMode) {
+      CameraViewMode.thirdPerson => 'thirdPerson',
+      CameraViewMode.orbit => 'orbit',
+      CameraViewMode.fpv => 'fpv',
+    };
     final isFlying = s.status == SimulatorStatus.flying ||
         s.status == SimulatorStatus.takingOff ||
         s.status == SimulatorStatus.rth ||
@@ -583,7 +604,7 @@ class _World3dViewState extends State<World3dView> {
         (!s.isReplaying || !s.isReplayPaused);
     final armedForRender = s.isArmed || s.isReplaying;
 
-    return '{"x":${s.x.toStringAsFixed(2)},"y":${s.y.toStringAsFixed(2)},"z":${s.z.toStringAsFixed(2)},'
+    return '{"x":${s.visualX.toStringAsFixed(2)},"y":${s.visualY.toStringAsFixed(2)},"z":${s.visualZ.toStringAsFixed(2)},'
         '"groundHeightM":${s.currentGroundHeightM.toStringAsFixed(2)},'
         '"yaw":${s.yaw.toStringAsFixed(2)},"pitch":${s.visualPitch.toStringAsFixed(2)},"roll":${s.visualRoll.toStringAsFixed(2)},'
         '"visualPitch":${s.visualPitch.toStringAsFixed(2)},"visualRoll":${s.visualRoll.toStringAsFixed(2)},'
@@ -595,7 +616,9 @@ class _World3dViewState extends State<World3dView> {
         '"gimbalPitch":${s.gimbalPitch.toStringAsFixed(2)},"cameraMode":"$cameraModeStr",'
         '"flightMode":"${s.flightMode.name}",'
         '"fpvUptiltDeg":${s.fpvUptiltDeg.toStringAsFixed(1)},'
-        '"baseFovDeg":${s.droneTuning.cameraFovDeg.toStringAsFixed(1)},'
+        '"baseFovDeg":${s.effectiveCameraFovDeg.toStringAsFixed(1)},'
+        '"orbitAngleDeg":${s.orbitAngleDeg.toStringAsFixed(1)},'
+        '"orbitDistanceM":${s.orbitDistanceM.toStringAsFixed(1)},'
         '"audioEnabled":$audioOn,'
         '"speedKmh":${s.speedKmh.toStringAsFixed(1)},'
         '"ghost":$ghostJson,'
@@ -617,25 +640,46 @@ class _World3dViewState extends State<World3dView> {
     _pushAudioMixer();
     _pushVisualEffects();
     _pushAudioSuspended();
+    _pushRenderingPaused();
     _pushDroneAppearance();
-    _pushRaceState();
-    _pushMissionState();
-    _pushMovingObstacles();
-    _pushSoundEvents();
 
     if (_isSending) return;
     _isSending = true;
-    final payload = _buildStatePayload();
+
+    final raceJson = _takeRaceStateJson();
+    final missionJson = _takeMissionStateJson();
+    final obstaclesJson = _takeMovingObstaclesJson();
+    final soundsJson = _takeSoundEventsJson();
+
+    final frame = StringBuffer('{"drone":');
+    frame.write(_buildStatePayload());
+    if (raceJson != null) frame.write(',"raceState":$raceJson');
+    if (missionJson != null) frame.write(',"missionState":$missionJson');
+    if (obstaclesJson != null) {
+      frame.write(',"movingObstacles":$obstaclesJson');
+    }
+    if (soundsJson != null) frame.write(',"soundEvents":$soundsJson');
+    frame.write('}');
+
+    final payload = frame.toString().replaceAll("'", "\\'");
     _webViewController!
-        .runJavaScript('window.updateDroneState($payload);')
-        .whenComplete(() {
+        .runJavaScript("window.applyFrameState('$payload');")
+        .catchError((Object error) {
+      debugPrint('Erro ao enviar frame ao WebView: $error');
+    }).whenComplete(() {
       _isSending = false;
     });
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.controller.removeListener(_onControllerTick);
+    _webViewController = null;
+    _isPageLoaded = false;
+    _isSending = false;
+    _lastRenderingPaused = null;
+    _lastAudioSuspended = null;
     super.dispose();
   }
 

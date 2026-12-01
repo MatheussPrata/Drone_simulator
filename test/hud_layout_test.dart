@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
+import 'package:drone_simulator/widgets/fpv_osd_overlay.dart';
+import 'package:drone_simulator/widgets/game_hud_overlay.dart';
 import 'package:drone_simulator/widgets/telemetry_hud.dart';
 
 void main() {
@@ -72,6 +74,116 @@ void main() {
       await tester.pump();
 
       expect(find.byKey(const Key('banner_geofence')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('OSD FPV usa SafeArea e RepaintBoundary', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 360));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final controller = SimulatorController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Stack(
+              children: [
+                FpvOsdOverlay(controller: controller),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(
+        find.descendant(
+          of: find.byType(FpvOsdOverlay),
+          matching: find.byType(SafeArea),
+        ),
+        findsWidgets,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(FpvOsdOverlay),
+          matching: find.byType(RepaintBoundary),
+        ),
+        findsWidgets,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Game HUD usa SafeArea e RepaintBoundary', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 360));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final controller = SimulatorController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Stack(
+              children: [
+                GameHudOverlay(controller: controller),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(
+        find.descendant(
+          of: find.byType(GameHudOverlay),
+          matching: find.byType(SafeArea),
+        ),
+        findsWidgets,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(GameHudOverlay),
+          matching: find.byType(RepaintBoundary),
+        ),
+        findsWidgets,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Barra de telemetria é envolvida em RepaintBoundary',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 360));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final controller = SimulatorController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Stack(
+              children: [
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: TelemetryHud(controller: controller),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(
+        find.descendant(
+          of: find.byType(TelemetryHud),
+          matching: find.byType(RepaintBoundary),
+        ),
+        findsWidgets,
+      );
       expect(tester.takeException(), isNull);
     });
   });

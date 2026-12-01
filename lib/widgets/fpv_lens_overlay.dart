@@ -31,47 +31,51 @@ class FpvLensOverlay extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            CustomPaint(
-              painter: _FpvLensPainter(
-                interference: clampedInterference,
-                phase: phase,
+            RepaintBoundary(
+              child: CustomPaint(
+                painter: _FpvLensPainter(
+                  interference: clampedInterference,
+                  phase: phase,
+                ),
               ),
             ),
             if (clampedInterference >= 0.55)
-              Align(
-                alignment: const Alignment(0.0, -0.74),
-                child: Container(
-                  key: const Key('fpv_weak_signal_badge'),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.62),
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(
-                      color: const Color(0xFFFF5252).withOpacity(0.8),
+              RepaintBoundary(
+                child: Align(
+                  alignment: const Alignment(0.0, -0.74),
+                  child: Container(
+                    key: const Key('fpv_weak_signal_badge'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 3,
                     ),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.signal_wifi_bad_rounded,
-                        size: 12,
-                        color: Color(0xFFFF5252),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withOpacity(0.62),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: const Color(0xFFFF5252).withOpacity(0.8),
                       ),
-                      SizedBox(width: 5),
-                      Text(
-                        'SINAL FRACO',
-                        style: TextStyle(
-                          color: Color(0xFFFF8A80),
-                          fontSize: 10,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 1.1,
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.signal_wifi_bad_rounded,
+                          size: 12,
+                          color: Color(0xFFFF5252),
                         ),
-                      ),
-                    ],
+                        SizedBox(width: 5),
+                        Text(
+                          'SINAL FRACO',
+                          style: TextStyle(
+                            color: Color(0xFFFF8A80),
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 1.1,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -133,8 +137,8 @@ class _FpvLensPainter extends CustomPainter {
       final normY = (math.sin(seed) * 0.5 + 0.5);
       final bandY = normY * size.height;
       final bandH = 1.5 + (i % 3) * 1.2 * interference;
-      final bandAlpha = (0.08 + 0.18 * interference) *
-          (0.5 + 0.5 * math.cos(seed * 2.1));
+      final bandAlpha =
+          (0.08 + 0.18 * interference) * (0.5 + 0.5 * math.cos(seed * 2.1));
       noisePaint.color = (i.isEven ? Colors.white : const Color(0xFF80DEEA))
           .withOpacity(bandAlpha.clamp(0.02, 0.35));
       canvas.drawRect(

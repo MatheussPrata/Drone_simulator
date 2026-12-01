@@ -125,6 +125,7 @@ void main() {
       final store = InMemoryKeyValueStore();
       final repo = RecordsRepository(store: store);
       await repo.loadAll();
+      await repo.setAllDronesUnlocked(true);
 
       expect(await repo.selectDroneModel('mini_scout'), isTrue);
       const miniTuning = DroneTuning(
@@ -512,6 +513,7 @@ void main() {
 
       final repo = RecordsRepository(store: InMemoryKeyValueStore());
       await repo.loadAll();
+      await repo.addCoins(2000);
 
       await tester.pumpWidget(
         MaterialApp(
@@ -535,15 +537,31 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(battery);
       await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('workshop_purchase_confirm_dialog')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('workshop_purchase_confirm')));
+      await tester.pumpAndSettle();
 
       expect(repo.droneTuning.batteryPartId, 'battery_liion_lr');
       expect(tester.takeException(), isNull);
+
+      // Deixa o SnackBar de compra expirar para não cobrir o item de GPS.
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
 
       final gps = find.byKey(const Key('workshop_gps_gps_rtk_dual'));
       expect(gps, findsOneWidget);
       await tester.ensureVisible(gps);
       await tester.pumpAndSettle();
       await tester.tap(gps);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('workshop_purchase_confirm_dialog')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('workshop_purchase_confirm')));
       await tester.pumpAndSettle();
 
       expect(repo.droneTuning.gpsPartId, 'gps_rtk_dual');

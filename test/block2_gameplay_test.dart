@@ -61,7 +61,8 @@ void main() {
       expect(manager.gatesCleared, 0);
     });
 
-    test('Rejeita cruzamento fora do raio interno e valida cruzamento interno + alta velocidade',
+    test(
+        'Rejeita cruzamento fora do raio interno e valida cruzamento interno + alta velocidade',
         () {
       const gate0 = RaceGate(
         index: 0,
@@ -150,7 +151,8 @@ void main() {
   });
 
   group('Bloco 2 — Novas manobras no FreestyleManager', () {
-    test('Detecta POWER LOOP quando há loop 360° com variação vertical e velocidade',
+    test(
+        'Detecta POWER LOOP quando há loop 360° com variação vertical e velocidade',
         () {
       final fs = FreestyleManager()..start();
 
@@ -291,7 +293,8 @@ void main() {
 
   group('Bloco 2 — Replay pós-corrida (SimulatorController & GameHudOverlay)',
       () {
-    test('Quat.fromEuler preserva ângulos no round-trip com toEulerRadians', () {
+    test('Quat.fromEuler preserva ângulos no round-trip com toEulerRadians',
+        () {
       const p = 0.35;
       const r = -0.42;
       const y = 1.15;
@@ -302,7 +305,8 @@ void main() {
       expect(euler.yaw, closeTo(y, 1e-6));
     });
 
-    test('SimulatorController grava trajetória da corrida e controla replay completo',
+    test(
+        'SimulatorController grava trajetória da corrida e controla replay completo',
         () {
       final controller = SimulatorController(
         records: RecordsRepository(store: InMemoryKeyValueStore()),
@@ -415,6 +419,10 @@ void main() {
       await tester.tap(find.byKey(const Key('btn_replay_speed')));
       await tester.pump();
       expect(find.text('2.0x'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('btn_replay_camera')));
+      await tester.pump();
+      expect(find.text('ÓRBITA'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('btn_replay_camera')));
       await tester.pump();

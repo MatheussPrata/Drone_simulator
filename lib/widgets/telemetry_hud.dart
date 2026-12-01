@@ -142,141 +142,146 @@ class TelemetryHud extends StatelessWidget {
   }) {
     return SafeArea(
       bottom: false,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // ── Barra Superior de Telemetria ──
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: Colors.black.withOpacity(0.85),
-              borderRadius: const BorderRadius.vertical(bottom: Radius.circular(12)),
-              border: Border.all(
-                color: (curGeofenceWarn || curNoFlyWarn)
-                    ? Colors.redAccent
-                    : Colors.cyanAccent.withOpacity(0.3),
-                width: 1.5,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.5),
-                  blurRadius: 8,
-                  offset: const Offset(0, 3),
+      child: RepaintBoundary(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // ── Barra Superior de Telemetria ──
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.black.withOpacity(0.85),
+                borderRadius:
+                    const BorderRadius.vertical(bottom: Radius.circular(12)),
+                border: Border.all(
+                  color: (curGeofenceWarn || curNoFlyWarn)
+                      ? Colors.redAccent
+                      : Colors.cyanAccent.withOpacity(0.3),
+                  width: 1.5,
                 ),
-              ],
-            ),
-            child: SizedBox(
-              width: double.infinity,
-              // A barra inteira cabe na largura do landscape: se a tela for
-              // muito estreita, o conteúdo reduz de escala em vez de cortar.
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.center,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // Grupo de Telemetria (linha única)
-                    Wrap(
-                      spacing: 6,
-                      children: [
-                        _buildPill(
-                          icon: Icons.height,
-                          label: 'ALTITUDE',
-                          value: '${curAlt.toStringAsFixed(1)} m',
-                          valueColor: Colors.cyanAccent,
-                        ),
-                        _buildPill(
-                          icon: Icons.speed,
-                          label: 'VELOCIDADE',
-                          value: '${curSpeed.toStringAsFixed(1)} km/h',
-                          valueColor: Colors.white,
-                        ),
-                        _buildPill(
-                          icon: Icons.home_outlined,
-                          label: 'HOME',
-                          value: '${curDist.toStringAsFixed(0)} m',
-                          valueColor: Colors.white,
-                        ),
-                        if (windSpeedMps != null)
-                          _buildWindPill(windSpeedMps, windDirectionDeg),
-                        _buildBatteryPill(
-                          curBattery,
-                          voltageV: curBatteryVoltageV,
-                        ),
-                        if (isGamepadConnected) _buildGamepadBadge(),
-                      ],
-                    ),
-
-                    const SizedBox(width: 14),
-
-                    // Grupo de Modo de Câmera e Ações de Voo (topo)
-                    if (actionsPlacement == HudActionsPlacement.top)
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.5),
+                    blurRadius: 8,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: SizedBox(
+                width: double.infinity,
+                // A barra inteira cabe na largura do landscape: se a tela for
+                // muito estreita, o conteúdo reduz de escala em vez de cortar.
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.center,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Grupo de Telemetria (linha única)
+                      Wrap(
+                        spacing: 6,
                         children: [
-                          if (controller != null) ...[
-                            _buildPauseButton(controller!),
-                            const SizedBox(width: 6),
-                          ],
-                          if (onOpenHomeMenu != null) ...[
-                            _buildMenuButton(onOpenHomeMenu!),
-                            const SizedBox(width: 6),
-                          ],
-                          if (controller != null) ...[
-                            _buildSimModeButton(
-                              mode: controller!.simulatorMode,
-                              onTap: controller!.toggleSimulatorMode,
-                            ),
-                            const SizedBox(width: 6),
-                          ],
-                          if (flightModeLabel != null) ...[
-                            _buildFlightModeButton(
-                              label: flightModeLabel,
-                              onTap: onCycleFlightMode,
-                            ),
-                            const SizedBox(width: 6),
-                          ],
-                          if (showVrs) ...[
-                            _buildVrsBadge(),
-                            const SizedBox(width: 6),
-                          ],
-                          _buildCameraModeButton(
-                            cameraMode: curCameraMode,
-                            onToggle: toggleCameraCb,
+                          _buildPill(
+                            icon: Icons.height,
+                            label: 'ALTITUDE',
+                            value: '${curAlt.toStringAsFixed(1)} m',
+                            valueColor: Colors.cyanAccent,
                           ),
-                          const SizedBox(width: 6),
-                          _buildMapSettingsButton(context),
-                          const SizedBox(width: 6),
-                          FlightActionButtons(
-                            onTakeoff: takeoffCb,
-                            onLand: landCb,
-                            onRth: rthCb,
-                            onReset: resetCb,
-                            orientation: Axis.horizontal,
+                          _buildPill(
+                            icon: Icons.speed,
+                            label: 'VELOCIDADE',
+                            value: '${curSpeed.toStringAsFixed(1)} km/h',
+                            valueColor: Colors.white,
                           ),
+                          _buildPill(
+                            icon: Icons.home_outlined,
+                            label: 'HOME',
+                            value: '${curDist.toStringAsFixed(0)} m',
+                            valueColor: Colors.white,
+                          ),
+                          if (windSpeedMps != null)
+                            _buildWindPill(windSpeedMps, windDirectionDeg),
+                          _buildBatteryPill(
+                            curBattery,
+                            voltageV: curBatteryVoltageV,
+                          ),
+                          if (isGamepadConnected) _buildGamepadBadge(),
                         ],
                       ),
-                  ],
+
+                      const SizedBox(width: 14),
+
+                      // Grupo de Modo de Câmera e Ações de Voo (topo)
+                      if (actionsPlacement == HudActionsPlacement.top)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (controller != null) ...[
+                              _buildPauseButton(controller!),
+                              const SizedBox(width: 6),
+                            ],
+                            if (onOpenHomeMenu != null) ...[
+                              _buildMenuButton(onOpenHomeMenu!),
+                              const SizedBox(width: 6),
+                            ],
+                            if (controller != null) ...[
+                              _buildSimModeButton(
+                                mode: controller!.simulatorMode,
+                                onTap: controller!.toggleSimulatorMode,
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                            if (flightModeLabel != null) ...[
+                              _buildFlightModeButton(
+                                label: flightModeLabel,
+                                onTap: onCycleFlightMode,
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                            if (showVrs) ...[
+                              _buildVrsBadge(),
+                              const SizedBox(width: 6),
+                            ],
+                            _buildCameraModeButton(
+                              cameraMode: curCameraMode,
+                              onToggle: toggleCameraCb,
+                            ),
+                            const SizedBox(width: 6),
+                            _buildMapSettingsButton(context),
+                            const SizedBox(width: 6),
+                            FlightActionButtons(
+                              onTakeoff: takeoffCb,
+                              onLand: landCb,
+                              onRth: rthCb,
+                              onReset: resetCb,
+                              orientation: Axis.horizontal,
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
 
-          // ── Banners de Alerta Vermelho ──
-          if (curNoFlyWarn)
-            _buildWarningBanner(
-              key: const Key('banner_nofly'),
-              icon: Icons.block,
-              message: warningMessage ?? 'ALERTA: ZONA DE EXCLUSÃO AÉREA (NO-FLY ZONE)!',
-            ),
-          if (curGeofenceWarn)
-            _buildWarningBanner(
-              key: const Key('banner_geofence'),
-              icon: Icons.warning_amber_rounded,
-              message: warningMessage ?? 'ALERTA: LIMITE MÁXIMO DE GEOFENCE (500M) PRÓXIMO!',
-            ),
-        ],
+            // ── Banners de Alerta Vermelho ──
+            if (curNoFlyWarn)
+              _buildWarningBanner(
+                key: const Key('banner_nofly'),
+                icon: Icons.block,
+                message: warningMessage ??
+                    'ALERTA: ZONA DE EXCLUSÃO AÉREA (NO-FLY ZONE)!',
+              ),
+            if (curGeofenceWarn)
+              _buildWarningBanner(
+                key: const Key('banner_geofence'),
+                icon: Icons.warning_amber_rounded,
+                message: warningMessage ??
+                    'ALERTA: LIMITE MÁXIMO DE GEOFENCE (500M) PRÓXIMO!',
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -284,10 +289,13 @@ class TelemetryHud extends StatelessWidget {
   Widget _buildPauseButton(SimulatorController c) {
     final isPaused = c.isPaused;
     final color = isPaused ? Colors.amberAccent : Colors.white70;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        key: const Key('btn_pause_flight'),
+    return Semantics(
+      label: isPaused ? 'Retomar voo' : 'Pausar voo',
+      button: true,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: const Key('btn_pause_flight'),
         onTap: c.togglePause,
         borderRadius: BorderRadius.circular(8),
         child: Container(
@@ -306,6 +314,7 @@ class TelemetryHud extends StatelessWidget {
             isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
             size: 16,
             color: color,
+          ),
           ),
         ),
       ),
@@ -331,10 +340,13 @@ class TelemetryHud extends StatelessWidget {
 
   Widget _buildMenuButton(VoidCallback onTap) {
     const color = Colors.white70;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        key: const Key('btn_open_home_menu'),
+    return Semantics(
+      label: 'Abrir menu inicial',
+      button: true,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: const Key('btn_open_home_menu'),
         onTap: onTap,
         borderRadius: BorderRadius.circular(8),
         child: Container(
@@ -358,6 +370,7 @@ class TelemetryHud extends StatelessWidget {
                 ),
               ),
             ],
+          ),
           ),
         ),
       ),
@@ -415,12 +428,36 @@ class TelemetryHud extends StatelessWidget {
     VoidCallback? onTap,
   }) {
     final (label, icon, color) = switch (mode) {
-      SimulatorMode.freeFlight => ('VOO LIVRE', Icons.flight, Colors.lightGreenAccent),
-      SimulatorMode.gateRace => ('MODO JOGO', Icons.flag, Colors.lightGreenAccent),
-      SimulatorMode.timeAttack => ('TIME ATTACK', Icons.timer, Colors.orangeAccent),
-      SimulatorMode.freestyle => ('FREESTYLE', Icons.cyclone, Colors.purpleAccent),
-      SimulatorMode.missions => ('MISSÕES', Icons.assignment_turned_in, Colors.tealAccent),
-      SimulatorMode.training => ('TREINO', Icons.school, Colors.lightBlueAccent),
+      SimulatorMode.freeFlight => (
+          'VOO LIVRE',
+          Icons.flight,
+          Colors.lightGreenAccent
+        ),
+      SimulatorMode.gateRace => (
+          'MODO JOGO',
+          Icons.flag,
+          Colors.lightGreenAccent
+        ),
+      SimulatorMode.timeAttack => (
+          'TIME ATTACK',
+          Icons.timer,
+          Colors.orangeAccent
+        ),
+      SimulatorMode.freestyle => (
+          'FREESTYLE',
+          Icons.cyclone,
+          Colors.purpleAccent
+        ),
+      SimulatorMode.missions => (
+          'MISSÕES',
+          Icons.assignment_turned_in,
+          Colors.tealAccent
+        ),
+      SimulatorMode.training => (
+          'TREINO',
+          Icons.school,
+          Colors.lightBlueAccent
+        ),
     };
     return Material(
       color: Colors.transparent,
@@ -516,9 +553,11 @@ class TelemetryHud extends StatelessWidget {
     required CameraViewMode cameraMode,
     required VoidCallback? onToggle,
   }) {
-    final isFpv = cameraMode == CameraViewMode.fpv;
-    final label = isFpv ? '1ª Pessoa (FPV)' : '3ª Pessoa';
-    final icon = isFpv ? Icons.videocam : Icons.accessibility_new;
+    final (label, icon) = switch (cameraMode) {
+      CameraViewMode.fpv => ('1ª Pessoa (FPV)', Icons.videocam),
+      CameraViewMode.thirdPerson => ('3ª Pessoa', Icons.accessibility_new),
+      CameraViewMode.orbit => ('Órbita', Icons.threesixty),
+    };
     final isEnabled = onToggle != null;
     const color = Colors.cyanAccent;
 

@@ -115,6 +115,12 @@ class AerialMission {
   final int tier;
   final double estimatedDistanceM;
 
+  /// Limite de tempo opcional para concluir a missão.
+  ///
+  /// Quando omitido, o limite é derivado do [kind] (sempre > 0). Um valor
+  /// menor ou igual a zero desativa o limite, tornando a missão livre.
+  final double? timeLimitSec;
+
   const AerialMission({
     required this.id,
     required this.mapId,
@@ -131,7 +137,29 @@ class AerialMission {
     this.maxDropoffSpeedMs = 3.2,
     this.tier = 1,
     this.estimatedDistanceM = 0.0,
+    this.timeLimitSec,
   });
+
+  /// Limite de tempo efetivo da missão (null quando não há limite).
+  double? get effectiveTimeLimitSec {
+    final configured = timeLimitSec;
+    if (configured != null) {
+      return configured > 0.0 ? configured : null;
+    }
+    return defaultTimeLimitForKind(kind);
+  }
+
+  /// Limite padrão por tipo de missão, sempre positivo.
+  static double defaultTimeLimitForKind(MissionKind kind) => switch (kind) {
+        MissionKind.waypointRoute => 180.0,
+        MissionKind.towerInspection => 120.0,
+        MissionKind.roofPrecisionLanding => 100.0,
+        MissionKind.noFlyPatrol => 120.0,
+        MissionKind.cargoDelivery => 240.0,
+        MissionKind.aerialFilming => 210.0,
+      };
+
+  bool get hasTimeLimit => effectiveTimeLimitSec != null;
 
   /// Maior distância 3D entre o Home (0,0,1.5) e os pontos da missão.
   ///
@@ -960,6 +988,7 @@ class MissionManager {
   double score = 0.0;
   String? failureReason;
   bool autopilotEnabled = false;
+  double? remainingTimeSec;
 
   bool _isCarryingCargo = false;
   bool _cargoDelivered = false;
@@ -981,6 +1010,21 @@ class MissionManager {
   bool get isActive => status == MissionStatus.active;
   bool get isCompleted => status == MissionStatus.completed;
   bool get isFailed => status == MissionStatus.failed;
+
+  double? get timeLimitSec => mission.effectiveTimeLimitSec;
+  bool get isTimed => mission.effectiveTimeLimitSec != null;
+  bool get isTimedOut =>
+      isFailed && (failureReason?.contains('Tempo limite') ?? false);
+
+  /// Último checkpoint concluído (ou o primeiro, se nenhum foi concluído).
+  MissionCheckpoint? get lastCompletedCheckpoint {
+    if (mission.checkpoints.isEmpty) return null;
+    final idx = currentCheckpointIndex - 1;
+    if (idx >= 0 && idx < mission.checkpoints.length) {
+      return mission.checkpoints[idx];
+    }
+    return mission.checkpoints.first;
+  }
 
   bool get isCarryingCargo => _isCarryingCargo;
   double get activeCargoMassKg =>
@@ -1033,6 +1077,7 @@ class MissionManager {
     currentHoverProgressSec = 0.0;
     score = 0.0;
     failureReason = null;
+    remainingTimeSec = mission.effectiveTimeLimitSec;
     autopilotEnabled = autopilot && mission.supportsAutopilot;
     _isCarryingCargo = false;
     _cargoDelivered = false;
@@ -1046,6 +1091,36 @@ class MissionManager {
 
   void restart({bool? autopilot}) {
     start(autopilot: autopilot ?? autopilotEnabled);
+  }
+
+  /// Abandona a missão atual marcando-a como falha.
+  void abandon({String reason = 'Missão abandonada.'}) {
+    if (status == MissionStatus.completed || status == MissionStatus.failed) {
+      return;
+    }
+    _fail(reason);
+  }
+
+  /// Retoma a missão a partir do último checkpoint concluído após falha/crash.
+  ///
+  /// Mantém o progresso (checkpoints, pontuação e tempo decorrido), zera as
+  /// acumulações do checkpoint ativo e renova o orçamento de tempo.
+  bool retryFromLastCheckpoint() {
+    if (status != MissionStatus.failed || mission.checkpoints.isEmpty) {
+      return false;
+    }
+    status = MissionStatus.active;
+    failureReason = null;
+    autopilotEnabled = false;
+    currentHoverProgressSec = 0.0;
+    remainingTimeSec = mission.effectiveTimeLimitSec;
+    _isRecording = false;
+    _subjectFramed = false;
+    _filmingElapsedSec = 0.0;
+    _filmingProgress = 0.0;
+    _framingErrorDeg = 0.0;
+    _framingSignedErrorRad = 0.0;
+    return true;
   }
 
   void setAutopilot(bool enabled) {
@@ -1070,6 +1145,16 @@ class MissionManager {
     if (status != MissionStatus.active) return;
 
     elapsedSeconds += dt;
+
+    final limit = mission.effectiveTimeLimitSec;
+    if (limit != null) {
+      remainingTimeSec =
+          math.max(0.0, (remainingTimeSec ?? limit) - dt);
+      if (remainingTimeSec! <= 0.0) {
+        _fail('Tempo limite excedido.');
+        return;
+      }
+    }
 
     if (crashed) {
       _fail('Queda do drone durante a missão.');

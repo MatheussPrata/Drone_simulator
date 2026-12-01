@@ -36,6 +36,7 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
   late DroneModel _focusedModel;
   late DroneTuning _tuning;
   late String _focusedRadioId;
+  late DroneStats _equippedBaselineStats;
   _WorkshopTab _activeTab = _WorkshopTab.model;
   bool _syncingCatalog = false;
 
@@ -45,6 +46,15 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     _focusedModel = widget.records.selectedDroneModel;
     _tuning = widget.initialTuning;
     _focusedRadioId = widget.records.workshopState.radioState.selectedRadioId;
+    _refreshEquippedBaselineStats();
+  }
+
+  void _refreshEquippedBaselineStats() {
+    final equipped = widget.records.selectedDroneModel;
+    _equippedBaselineStats = DroneStatsCalculator.forModel(
+      equipped,
+      tuning: widget.records.tuningForModel(equipped.id),
+    );
   }
 
   WorkshopState get _state => widget.records.workshopState;
@@ -83,7 +93,8 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
       SnackBar(
-        content: Text(message),
+        content: IgnorePointer(child: Text(message)),
+        hitTestBehavior: HitTestBehavior.translucent,
         backgroundColor: backgroundColor,
         duration: const Duration(seconds: 2),
       ),
@@ -98,6 +109,52 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     });
   }
 
+  /// Confirmação obrigatória para qualquer compra paga (priceCoins > 0).
+  Future<bool> _confirmPaidPurchase({
+    required String itemName,
+    required int price,
+  }) async {
+    if (price <= 0) return true;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const Key('workshop_purchase_confirm_dialog'),
+        backgroundColor: const Color(0xFF0D1B2A),
+        title: const Text(
+          'Confirmar compra',
+          style: TextStyle(color: Colors.white, fontSize: 15),
+        ),
+        content: Text(
+          'Deseja comprar "$itemName" por $price 🪙?',
+          style: const TextStyle(color: Colors.white70, fontSize: 12),
+        ),
+        actions: [
+          TextButton(
+            key: const Key('workshop_purchase_cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            key: const Key('workshop_purchase_confirm'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Confirmar'),
+          ),
+        ],
+      ),
+    );
+    return confirmed ?? false;
+  }
+
+  String _partDisplayName(String partId) {
+    return WorkshopPartsCatalog.motorById(partId)?.name ??
+        WorkshopPartsCatalog.propellerById(partId)?.name ??
+        WorkshopPartsCatalog.cameraById(partId)?.name ??
+        WorkshopPartsCatalog.batteryById(partId)?.name ??
+        WorkshopPartsCatalog.gpsModuleById(partId)?.name ??
+        WorkshopPartsCatalog.decalById(partId)?.name ??
+        partId;
+  }
+
   Future<void> _toggleUnlockMode() async {
     final prevSelected = _state.selectedDroneModelId;
     await widget.records.setAllDronesUnlocked(!_state.allDronesUnlocked);
@@ -109,6 +166,7 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     });
     final nowSelected = widget.records.selectedDroneModel;
     if (nowSelected.id != prevSelected) {
+      _refreshEquippedBaselineStats();
       widget.onModelSelected?.call(nowSelected);
       widget.onTuningChanged?.call(
         widget.records.tuningForModel(nowSelected.id),
@@ -127,6 +185,7 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
       setState(() {
         _focusedModel = model;
         _tuning = saved;
+        _refreshEquippedBaselineStats();
       });
       widget.onModelSelected?.call(model);
       widget.onTuningChanged?.call(saved);
@@ -134,12 +193,18 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     }
 
     if (_state.canPurchase(model)) {
+      final confirmed = await _confirmPaidPurchase(
+        itemName: model.name,
+        price: model.priceCoins,
+      );
+      if (!mounted || !confirmed) return;
       final ok = await widget.records.purchaseDroneModel(model.id);
       if (!mounted || !ok) return;
       final saved = widget.records.tuningForModel(model.id);
       setState(() {
         _focusedModel = model;
         _tuning = saved;
+        _refreshEquippedBaselineStats();
       });
       widget.onModelSelected?.call(model);
       widget.onTuningChanged?.call(saved);
@@ -156,6 +221,29 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     if (_focusedModel.id == _state.selectedDroneModelId) {
       widget.onTuningChanged?.call(updated);
     }
+  }
+
+  /// Restaura apenas cores e adesivo, preservando peças e tuning funcional.
+  void _restoreVisualOnly() {
+    final motor = WorkshopPartsCatalog.motorById(_tuning.motorPartId) ??
+        WorkshopPartsCatalog.defaultMotors.first;
+    final propeller =
+        WorkshopPartsCatalog.propellerById(_tuning.propellerPartId) ??
+            WorkshopPartsCatalog.defaultPropellers.first;
+    _updateTuning(
+      _tuning.copyWith(
+        ledColorHex: _focusedModel.defaultLedHex,
+        armColorHex: _focusedModel.defaultArmHex,
+        motorColorHex: motor.defaultColorHex,
+        propellerColorHex: propeller.defaultColorHex,
+        decalId: 'none',
+        decalAccentHex: 0xFF00E5FF,
+      ),
+    );
+    _showSnack(
+      'Visual restaurado — peças equipadas mantidas.',
+      backgroundColor: const Color(0xFF0E7C66),
+    );
   }
 
   Future<void> _syncCatalog() async {
@@ -180,6 +268,7 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
       _tuning = widget.records.tuningForModel(_focusedModel.id);
       _focusedRadioId =
           RadioCatalog.byId(_focusedRadioId)?.id ?? _radioState.selectedRadioId;
+      _refreshEquippedBaselineStats();
     });
     _showSnack(
       payload == null
@@ -203,6 +292,11 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
         );
         return;
       }
+      final confirmed = await _confirmPaidPurchase(
+        itemName: _partDisplayName(partId),
+        price: price,
+      );
+      if (!mounted || !confirmed) return;
       final ok = await widget.records.purchasePart(partId);
       if (!mounted || !ok) return;
       setState(() {});
@@ -229,6 +323,11 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     if (_radioState.isOwned(radio.id)) {
       ok = await widget.records.selectRadio(radio.id);
     } else {
+      final confirmed = await _confirmPaidPurchase(
+        itemName: radio.name,
+        price: radio.priceCoins,
+      );
+      if (!mounted || !confirmed) return;
       ok = await widget.records.purchaseRadio(radio.id);
     }
     if (!mounted) return;
@@ -369,46 +468,49 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
               ],
             ),
           ),
-          const SizedBox(width: 4),
-          InkWell(
-            key: const Key('workshop_unlock_mode_toggle'),
-            borderRadius: BorderRadius.circular(20),
-            onTap: _toggleUnlockMode,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-              decoration: BoxDecoration(
-                color: (isPreview ? Colors.cyanAccent : Colors.amberAccent)
-                    .withOpacity(0.16),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
+          if (WorkshopEconomy.kDefaultInfiniteCoins) ...[
+            const SizedBox(width: 4),
+            InkWell(
+              key: const Key('workshop_unlock_mode_toggle'),
+              borderRadius: BorderRadius.circular(20),
+              onTap: _toggleUnlockMode,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
                   color: (isPreview ? Colors.cyanAccent : Colors.amberAccent)
-                      .withOpacity(0.55),
+                      .withOpacity(0.16),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: (isPreview ? Colors.cyanAccent : Colors.amberAccent)
+                        .withOpacity(0.55),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      isPreview
+                          ? Icons.lock_open_rounded
+                          : Icons.storefront_rounded,
+                      color: isPreview ? Colors.cyanAccent : Colors.amberAccent,
+                      size: 12,
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      isPreview ? 'TODOS LIBERADOS' : 'MODO LOJA',
+                      style: TextStyle(
+                        color:
+                            isPreview ? Colors.cyanAccent : Colors.amberAccent,
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.3,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    isPreview
-                        ? Icons.lock_open_rounded
-                        : Icons.storefront_rounded,
-                    color: isPreview ? Colors.cyanAccent : Colors.amberAccent,
-                    size: 12,
-                  ),
-                  const SizedBox(width: 3),
-                  Text(
-                    isPreview ? 'TODOS LIBERADOS' : 'MODO LOJA',
-                    style: TextStyle(
-                      color: isPreview ? Colors.cyanAccent : Colors.amberAccent,
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.3,
-                    ),
-                  ),
-                ],
-              ),
             ),
-          ),
+          ],
           const SizedBox(width: 4),
           Material(
             color: Colors.white.withOpacity(0.08),
@@ -794,6 +896,9 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     final ledColor = _parseHex(model.defaultLedHex);
     final armColor = _parseHex(model.defaultArmHex, fallback: Colors.blueGrey);
     final isEquipped = state.selectedDroneModelId == model.id;
+    final previewStats = DroneStatsCalculator.forModel(model, tuning: _tuning);
+    final baseline = _equippedBaselineStats;
+    final showDelta = previewStats != baseline;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       decoration: BoxDecoration(
@@ -878,18 +983,28 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
           ),
           const SizedBox(height: 3),
           _buildStatBar(
-              'Velocidade', _effectiveSpeed(model), Colors.cyanAccent),
-          _buildStatBar(
-            'Agilidade',
-            _effectiveAgility(model),
-            Colors.purpleAccent,
+            'Velocidade',
+            previewStats.speed,
+            Colors.cyanAccent,
+            previousValue: showDelta ? baseline.speed : null,
           ),
           _buildStatBar(
-              'Bateria', _effectiveBattery(model), Colors.greenAccent),
+            'Agilidade',
+            previewStats.agility,
+            Colors.purpleAccent,
+            previousValue: showDelta ? baseline.agility : null,
+          ),
+          _buildStatBar(
+            'Autonomia',
+            previewStats.endurance,
+            Colors.greenAccent,
+            previousValue: showDelta ? baseline.endurance : null,
+          ),
           _buildStatBar(
             'Estabilidade',
-            _effectiveStability(model),
+            previewStats.stability,
             Colors.amberAccent,
+            previousValue: showDelta ? baseline.stability : null,
           ),
         ],
       ),
@@ -1132,6 +1247,28 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
               padding: const EdgeInsets.only(bottom: 4),
               child: _buildDecalCard(decal),
             ),
+          const SizedBox(height: 4),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              key: const Key('workshop_restore_visual_btn'),
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 0),
+                minimumSize: const Size(0, 24),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed: _restoreVisualOnly,
+              icon: const Icon(
+                Icons.restore_rounded,
+                size: 14,
+                color: Colors.cyanAccent,
+              ),
+              label: const Text(
+                'Restaurar somente visual',
+                style: TextStyle(color: Colors.cyanAccent, fontSize: 9),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -1858,12 +1995,12 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
               ),
               onPressed: () => _updateTuning(const DroneTuning()),
               icon: const Icon(
-                Icons.restore_rounded,
+                Icons.restart_alt_rounded,
                 size: 14,
                 color: Colors.cyanAccent,
               ),
               label: const Text(
-                'Restaurar padrão visual',
+                'Redefinir tudo',
                 style: TextStyle(color: Colors.cyanAccent, fontSize: 9),
               ),
             ),
@@ -1951,80 +2088,6 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
       WorkshopPartsCatalog.gpsModuleById(_tuning.gpsPartId) ??
       WorkshopPartsCatalog.defaultGpsModules.first;
 
-  /// Massa extra da bateria/GPS reduz um pouco a resposta dinâmica.
-  double get _payloadMassFactor {
-    final extraKg = (_battery.massGrams + _gps.massGrams) / 1000.0;
-    return 1.0 / (1.0 + extraKg);
-  }
-
-  double _effectiveSpeed(DroneModel model) {
-    final motor = WorkshopPartsCatalog.motorById(_tuning.motorPartId) ??
-        WorkshopPartsCatalog.defaultMotors.first;
-    final propeller =
-        WorkshopPartsCatalog.propellerById(_tuning.propellerPartId) ??
-            WorkshopPartsCatalog.defaultPropellers.first;
-    return (model.speedRating *
-            model.thrustMultiplier *
-            motor.thrustMultiplier *
-            propeller.thrustMultiplier *
-            math.max(0.60, _battery.dischargeMultiplier) *
-            _payloadMassFactor /
-            math.max(0.70, _tuning.weightMultiplier))
-        .clamp(0.0, 1.0)
-        .toDouble();
-  }
-
-  double _effectiveAgility(DroneModel model) {
-    final motor = WorkshopPartsCatalog.motorById(_tuning.motorPartId) ??
-        WorkshopPartsCatalog.defaultMotors.first;
-    final propeller =
-        WorkshopPartsCatalog.propellerById(_tuning.propellerPartId) ??
-            WorkshopPartsCatalog.defaultPropellers.first;
-    return (model.agilityRating *
-            (0.85 + (motor.thrustMultiplier - 1.0) * 0.5) *
-            propeller.stabilityMultiplier *
-            math.max(0.60, _battery.dischargeMultiplier) *
-            _payloadMassFactor /
-            math.max(0.75, _tuning.weightMultiplier))
-        .clamp(0.0, 1.0)
-        .toDouble();
-  }
-
-  double _effectiveBattery(DroneModel model) {
-    final motor = WorkshopPartsCatalog.motorById(_tuning.motorPartId) ??
-        WorkshopPartsCatalog.defaultMotors.first;
-    final propeller =
-        WorkshopPartsCatalog.propellerById(_tuning.propellerPartId) ??
-            WorkshopPartsCatalog.defaultPropellers.first;
-    return (model.batteryRating *
-            model.batteryMultiplier *
-            _tuning.batteryCapacityMultiplier *
-            _battery.capacityMultiplier *
-            propeller.efficiencyMultiplier /
-            math.max(
-              0.60,
-              motor.batteryDrainMultiplier *
-                  math.max(0.50, _battery.dischargeMultiplier),
-            ))
-        .clamp(0.0, 1.0)
-        .toDouble();
-  }
-
-  double _effectiveStability(DroneModel model) {
-    final motor = WorkshopPartsCatalog.motorById(_tuning.motorPartId) ??
-        WorkshopPartsCatalog.defaultMotors.first;
-    final propeller =
-        WorkshopPartsCatalog.propellerById(_tuning.propellerPartId) ??
-            WorkshopPartsCatalog.defaultPropellers.first;
-    return (model.stabilityRating *
-            propeller.stabilityMultiplier *
-            _gps.stabilityMultiplier *
-            _payloadMassFactor /
-            math.max(0.70, motor.massMultiplier * _tuning.weightMultiplier))
-        .clamp(0.0, 1.0)
-        .toDouble();
-  }
-
   String _signedPercent(double value) {
     final percent = (value * 100).round();
     return '${percent >= 0 ? '+' : ''}$percent%';
@@ -2041,9 +2104,21 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     return fixed.endsWith('0') ? fixed.substring(0, fixed.length - 1) : fixed;
   }
 
-  Widget _buildStatBar(String label, double value, Color color) {
+  Widget _buildStatBar(
+    String label,
+    double value,
+    Color color, {
+    double? previousValue,
+  }) {
     final clamped = value.clamp(0.0, 1.0);
+    final percent = (clamped * 100).round();
+    final previousPercent = previousValue == null
+        ? null
+        : (previousValue.clamp(0.0, 1.0) * 100).round();
+    final showDelta = previousPercent != null && previousPercent != percent;
+    final valueLabel = showDelta ? '$previousPercent→$percent' : '$percent';
     return Row(
+      key: Key('workshop_stat_$label'),
       children: [
         SizedBox(
           width: 62,
@@ -2069,13 +2144,13 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
         ),
         const SizedBox(width: 4),
         SizedBox(
-          width: 24,
+          width: showDelta ? 48 : 24,
           child: Text(
-            '${(clamped * 100).round()}',
+            valueLabel,
             textAlign: TextAlign.right,
             style: TextStyle(
               color: color,
-              fontSize: 9,
+              fontSize: showDelta ? 8 : 9,
               fontWeight: FontWeight.w800,
             ),
           ),

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/models/radio.dart';
 import 'package:drone_simulator/models/workshop.dart';
@@ -47,6 +48,9 @@ class RemoteCatalogPolicy {
 
 class RemoteCatalogPayload {
   static const int currentSchemaVersion = 1;
+
+  /// Maior versão de schema que esta build consegue interpretar com segurança.
+  static const int kSupportedSchemaVersion = currentSchemaVersion;
 
   final int schemaVersion;
   final String catalogVersion;
@@ -146,6 +150,8 @@ class RemoteCatalogService {
   static const String defaultUrl =
       'https://raw.githubusercontent.com/MatheussPrata/Drone_simulator/main/catalog/workshop_catalog.json';
 
+  static const String bundledCatalogAsset = 'catalog/workshop_catalog.json';
+
   final String url;
   final RemoteCatalogHttpFetcher? httpFetcher;
   final Duration timeout;
@@ -156,31 +162,128 @@ class RemoteCatalogService {
     this.timeout = const Duration(seconds: 5),
   });
 
-  void applyPayloadToCatalogs(RemoteCatalogPayload payload) {
-    final unlockedPolicy = payload.policy.defaultAllUnlocked;
-    if (unlockedPolicy != null) {
-      WorkshopCatalog.defaultAllUnlocked = unlockedPolicy;
+  /// Mescla listas de catálogo por ID: itens do payload substituem apenas o
+  /// item de mesmo ID e itens ausentes no payload são preservados.
+  static List<T> mergeById<T>(
+    List<T> base,
+    List<T> incoming,
+    String Function(T item) idOf,
+  ) {
+    if (incoming.isEmpty) return base;
+    final merged = <String, T>{};
+    final order = <String>[];
+    for (final item in base) {
+      final id = idOf(item);
+      if (id.isEmpty) continue;
+      merged[id] = item;
+      order.add(id);
     }
-    if (payload.drones.isNotEmpty) {
-      WorkshopCatalog.applyOverrides(payload.drones);
+    for (final item in incoming) {
+      final id = idOf(item);
+      if (id.isEmpty) continue;
+      if (!merged.containsKey(id)) order.add(id);
+      merged[id] = item;
     }
-    if (payload.motors.isNotEmpty ||
-        payload.propellers.isNotEmpty ||
-        payload.cameras.isNotEmpty ||
-        payload.batteries.isNotEmpty ||
-        payload.gpsModules.isNotEmpty ||
-        payload.decals.isNotEmpty) {
-      WorkshopPartsCatalog.applyOverrides(
-        motors: payload.motors.isEmpty ? null : payload.motors,
-        propellers: payload.propellers.isEmpty ? null : payload.propellers,
-        cameras: payload.cameras.isEmpty ? null : payload.cameras,
-        batteries: payload.batteries.isEmpty ? null : payload.batteries,
-        gpsModules: payload.gpsModules.isEmpty ? null : payload.gpsModules,
-        decals: payload.decals.isEmpty ? null : payload.decals,
+    return [for (final id in order) merged[id]!];
+  }
+
+  /// Aplica o payload OTA sobre o catálogo atual com merge por ID.
+  ///
+  /// Se [applyPolicy] for false a política de liberação global é preservada,
+  /// útil ao carregar o catálogo base empacotado no app. Em qualquer erro os
+  /// catálogos são restaurados a partir de um snapshot antes da exceção.
+  void applyPayloadToCatalogs(
+    RemoteCatalogPayload payload, {
+    bool applyPolicy = true,
+  }) {
+    _validateSchemaVersion(payload.schemaVersion);
+    final snapshot = _CatalogSnapshot.capture();
+    try {
+      final unlockedPolicy = payload.policy.defaultAllUnlocked;
+      if (applyPolicy && unlockedPolicy != null) {
+        WorkshopCatalog.defaultAllUnlocked = unlockedPolicy;
+      }
+      if (payload.drones.isNotEmpty) {
+        WorkshopCatalog.applyOverrides(
+          mergeById<DroneModel>(
+            WorkshopCatalog.all,
+            payload.drones,
+            (d) => d.id,
+          ),
+        );
+      }
+      if (payload.motors.isNotEmpty ||
+          payload.propellers.isNotEmpty ||
+          payload.cameras.isNotEmpty ||
+          payload.batteries.isNotEmpty ||
+          payload.gpsModules.isNotEmpty ||
+          payload.decals.isNotEmpty) {
+        WorkshopPartsCatalog.applyOverrides(
+          motors: payload.motors.isEmpty
+              ? null
+              : mergeById<MotorPart>(
+                  WorkshopPartsCatalog.motors,
+                  payload.motors,
+                  (p) => p.id,
+                ),
+          propellers: payload.propellers.isEmpty
+              ? null
+              : mergeById<PropellerPart>(
+                  WorkshopPartsCatalog.propellers,
+                  payload.propellers,
+                  (p) => p.id,
+                ),
+          cameras: payload.cameras.isEmpty
+              ? null
+              : mergeById<CameraPart>(
+                  WorkshopPartsCatalog.cameras,
+                  payload.cameras,
+                  (p) => p.id,
+                ),
+          batteries: payload.batteries.isEmpty
+              ? null
+              : mergeById<BatteryPart>(
+                  WorkshopPartsCatalog.batteries,
+                  payload.batteries,
+                  (p) => p.id,
+                ),
+          gpsModules: payload.gpsModules.isEmpty
+              ? null
+              : mergeById<GpsPart>(
+                  WorkshopPartsCatalog.gpsModules,
+                  payload.gpsModules,
+                  (p) => p.id,
+                ),
+          decals: payload.decals.isEmpty
+              ? null
+              : mergeById<DecalStyle>(
+                  WorkshopPartsCatalog.decals,
+                  payload.decals,
+                  (p) => p.id,
+                ),
+        );
+      }
+      if (payload.radios.isNotEmpty) {
+        RadioCatalog.applyOverrides(
+          mergeById<RadioModel>(
+            RadioCatalog.all,
+            payload.radios,
+            (r) => r.id,
+          ),
+        );
+      }
+    } catch (_) {
+      snapshot.restore();
+      rethrow;
+    }
+  }
+
+  static void _validateSchemaVersion(int version) {
+    if (version < 1 || version > RemoteCatalogPayload.kSupportedSchemaVersion) {
+      throw FormatException(
+        'Catálogo remoto com schemaVersion incompatível: $version '
+        '(suportado até ${RemoteCatalogPayload.kSupportedSchemaVersion}).',
       );
-    }
-    if (payload.radios.isNotEmpty) {
-      RadioCatalog.applyOverrides(payload.radios);
     }
   }
 
@@ -191,16 +294,45 @@ class RemoteCatalogService {
         'Catálogo remoto inválido: esperado objeto JSON.',
       );
     }
-    return RemoteCatalogPayload.fromJson(
-      Map<String, dynamic>.from(decoded),
-    );
+    final map = Map<String, dynamic>.from(decoded);
+    final rawVersion = map['schemaVersion'];
+    if (rawVersion is! num || rawVersion.toInt() != rawVersion) {
+      throw FormatException(
+        'Catálogo remoto com schemaVersion inválido: $rawVersion.',
+      );
+    }
+    _validateSchemaVersion(rawVersion.toInt());
+    return RemoteCatalogPayload.fromJson(map);
+  }
+
+  /// Carrega o catálogo empacotado em `catalog/workshop_catalog.json` como
+  /// base de fallback. Retorna null se o asset não estiver disponível.
+  Future<RemoteCatalogPayload?> loadBundledFallback() async {
+    try {
+      final raw = await rootBundle.loadString(bundledCatalogAsset);
+      return decodePayload(raw);
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<RemoteCatalogPayload?> fetchAndApply() async {
+    final base = await loadBundledFallback();
+    if (base != null) {
+      try {
+        applyPayloadToCatalogs(base, applyPolicy: false);
+      } catch (_) {
+        return null;
+      }
+    }
     final payload = await fetch();
     if (payload == null) return null;
-    applyPayloadToCatalogs(payload);
-    return payload;
+    try {
+      applyPayloadToCatalogs(payload);
+      return payload;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<RemoteCatalogPayload?> fetch() async {
@@ -232,6 +364,59 @@ class RemoteCatalogService {
     } finally {
       client.close(force: true);
     }
+  }
+}
+
+/// Fotografia dos catálogos globais usada para rollback seguro.
+class _CatalogSnapshot {
+  final List<DroneModel> drones;
+  final List<MotorPart> motors;
+  final List<PropellerPart> propellers;
+  final List<CameraPart> cameras;
+  final List<BatteryPart> batteries;
+  final List<GpsPart> gpsModules;
+  final List<DecalStyle> decals;
+  final List<RadioModel> radios;
+  final bool defaultAllUnlocked;
+
+  const _CatalogSnapshot({
+    required this.drones,
+    required this.motors,
+    required this.propellers,
+    required this.cameras,
+    required this.batteries,
+    required this.gpsModules,
+    required this.decals,
+    required this.radios,
+    required this.defaultAllUnlocked,
+  });
+
+  factory _CatalogSnapshot.capture() => _CatalogSnapshot(
+        drones: List<DroneModel>.unmodifiable(WorkshopCatalog.all),
+        motors: List<MotorPart>.unmodifiable(WorkshopPartsCatalog.motors),
+        propellers:
+            List<PropellerPart>.unmodifiable(WorkshopPartsCatalog.propellers),
+        cameras: List<CameraPart>.unmodifiable(WorkshopPartsCatalog.cameras),
+        batteries:
+            List<BatteryPart>.unmodifiable(WorkshopPartsCatalog.batteries),
+        gpsModules: List<GpsPart>.unmodifiable(WorkshopPartsCatalog.gpsModules),
+        decals: List<DecalStyle>.unmodifiable(WorkshopPartsCatalog.decals),
+        radios: List<RadioModel>.unmodifiable(RadioCatalog.all),
+        defaultAllUnlocked: WorkshopCatalog.defaultAllUnlocked,
+      );
+
+  void restore() {
+    WorkshopCatalog.defaultAllUnlocked = defaultAllUnlocked;
+    WorkshopCatalog.applyOverrides(drones);
+    WorkshopPartsCatalog.applyOverrides(
+      motors: motors,
+      propellers: propellers,
+      cameras: cameras,
+      batteries: batteries,
+      gpsModules: gpsModules,
+      decals: decals,
+    );
+    RadioCatalog.applyOverrides(radios);
   }
 }
 

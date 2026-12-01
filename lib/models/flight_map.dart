@@ -750,12 +750,7 @@ class FlightMap {
       ];
 
   /// Lista dos cenários temáticos de decolagem (sem nomes de cidades reais).
-  static List<FlightMap> get predefinedTakeoffLocations => [
-        dronePark,
-        aeroclube,
-        fpvArena,
-        bandoIndustrial,
-        portoCosteiro,
-        valeAlpino,
-      ];
+  ///
+  /// Mantida como alias histórico de [availableMaps] para não duplicar a lista.
+  static List<FlightMap> get predefinedTakeoffLocations => availableMaps;
 }

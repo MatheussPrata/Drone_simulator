@@ -12,6 +12,9 @@ class PauseMenuOverlay extends StatefulWidget {
   final VoidCallback onRestart;
   final VoidCallback onExitToHome;
 
+  /// Abre o painel unificado de ajustes (Controles, Áudio, Acro, Clima, Backup).
+  final VoidCallback? onOpenUnifiedSettings;
+
   final AudioMixerSettings? audioMixer;
   final ValueChanged<AudioMixerSettings>? onAudioMixerChanged;
 
@@ -27,6 +30,7 @@ class PauseMenuOverlay extends StatefulWidget {
     required this.onOpenSettings,
     required this.onRestart,
     required this.onExitToHome,
+    this.onOpenUnifiedSettings,
     this.audioMixer,
     this.onAudioMixerChanged,
     this.fpvLensEffect,
@@ -141,6 +145,14 @@ class _PauseMenuOverlayState extends State<PauseMenuOverlay> {
                             color: const Color(0xFF00B0FF),
                             onPressed: widget.onOpenSettings,
                           ),
+                          if (widget.onOpenUnifiedSettings != null)
+                            _PauseActionButton(
+                              key: const Key('btn_pause_unified_settings'),
+                              icon: Icons.settings_suggest_rounded,
+                              label: 'AJUSTES+',
+                              color: const Color(0xFF7C4DFF),
+                              onPressed: widget.onOpenUnifiedSettings!,
+                            ),
                           _PauseActionButton(
                             key: const Key('btn_pause_restart'),
                             icon: Icons.refresh_rounded,
@@ -359,19 +371,23 @@ class _PauseActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ElevatedButton.icon(
-      onPressed: onPressed,
-      icon: Icon(icon, size: 16),
-      label: Text(
-        label,
-        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-      ),
-      style: ElevatedButton.styleFrom(
-        backgroundColor: color.withOpacity(0.18),
-        foregroundColor: color,
-        side: BorderSide(color: color.withOpacity(0.55)),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        visualDensity: VisualDensity.compact,
+    return Semantics(
+      label: label,
+      button: true,
+      child: ElevatedButton.icon(
+        onPressed: onPressed,
+        icon: Icon(icon, size: 16),
+        label: Text(
+          label,
+          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+        ),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: color.withOpacity(0.18),
+          foregroundColor: color,
+          side: BorderSide(color: color.withOpacity(0.55)),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          visualDensity: VisualDensity.compact,
+        ),
       ),
     );
   }

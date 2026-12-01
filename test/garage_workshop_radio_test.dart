@@ -210,6 +210,7 @@ void main() {
       final store = InMemoryKeyValueStore();
       final repo = RecordsRepository(store: store);
       await repo.loadAll();
+      await repo.setAllDronesUnlocked(true);
       await repo.addCoins(4000);
 
       const miniTuning = DroneTuning(
@@ -264,6 +265,7 @@ void main() {
     test('backup round-trip mantém schemaVersion 1 e estado híbrido', () async {
       final source = RecordsRepository(store: InMemoryKeyValueStore());
       await source.loadAll();
+      await source.setAllDronesUnlocked(true);
       await source.addCoins(3000);
 
       const tuning = DroneTuning(
@@ -405,6 +407,64 @@ void main() {
         RadioCatalog.byId('radio_starter_4ch')!.capabilities,
         contains(RadioCapability.flip360),
       );
+
+      // Merge parcial: itens ausentes no payload OTA permanecem no catálogo.
+      expect(WorkshopCatalog.all, hasLength(8));
+      expect(WorkshopCatalog.byId('fpv_racer'), isNotNull);
+      expect(WorkshopPartsCatalog.motorById('motor_eco_2004'), isNotNull);
+      expect(WorkshopPartsCatalog.propellerById('prop_2blade_eco'), isNotNull);
+      expect(RadioCatalog.byId('radio_master_elrs'), isNotNull);
+    });
+
+    test('mescla payload OTA parcial sem apagar itens existentes', () {
+      final payload = RemoteCatalogPayload(
+        catalogVersion: 'parcial',
+        drones: [WorkshopCatalog.defaultAll.first],
+        motors: [WorkshopPartsCatalog.defaultMotors.first],
+        radios: [RadioCatalog.defaultRadios.first],
+      );
+
+      final dronesBefore = WorkshopCatalog.all.length;
+      final motorsBefore = WorkshopPartsCatalog.motors.length;
+      final radiosBefore = RadioCatalog.all.length;
+
+      RemoteCatalogService().applyPayloadToCatalogs(payload);
+
+      expect(WorkshopCatalog.all.length, dronesBefore);
+      expect(WorkshopPartsCatalog.motors.length, motorsBefore);
+      expect(RadioCatalog.all.length, radiosBefore);
+      expect(WorkshopCatalog.byId('fpv_racer'), isNotNull);
+      expect(WorkshopPartsCatalog.motorById('motor_turbo_2508'), isNotNull);
+      expect(RadioCatalog.byId('radio_master_elrs'), isNotNull);
+    });
+
+    test('rejeita schemaVersion inválido ou acima do suportado', () async {
+      final unsupported = jsonEncode({
+        'schemaVersion': RemoteCatalogPayload.kSupportedSchemaVersion + 1,
+        'drones': [],
+      });
+      final invalid = jsonEncode({'schemaVersion': 'um', 'drones': []});
+      final missing = jsonEncode({'catalogVersion': 'sem-schema'});
+
+      expect(
+        () => RemoteCatalogService.decodePayload(unsupported),
+        throwsFormatException,
+      );
+      expect(
+        () => RemoteCatalogService.decodePayload(invalid),
+        throwsFormatException,
+      );
+      expect(
+        () => RemoteCatalogService.decodePayload(missing),
+        throwsFormatException,
+      );
+
+      final service = RemoteCatalogService(
+        httpFetcher: (_) async => unsupported,
+      );
+      expect(await service.fetch(), isNull);
+      expect(await service.fetchAndApply(), isNull);
+      expect(WorkshopCatalog.byId('mini_scout')!.priceCoins, 0);
     });
 
     test('fallback seguro para erro de rede e JSON inválido', () async {
@@ -636,6 +696,81 @@ void main() {
     });
   });
 
+  group('5b. Hélices com dutos e latência do rádio', () {
+    test('PropellerPart.ducted aumenta amortecimento e arrasto no 6-DoF', () {
+      const stock = DroneTuning();
+      const ducted = DroneTuning(
+        propellerPartId: 'prop_ducted_stealth',
+      );
+
+      final stockParams = QuadrotorPhysicsEngine.paramsForProfile(
+        DroneProfile.fpvRacer,
+        tuning: stock,
+      );
+      final ductedParams = QuadrotorPhysicsEngine.paramsForProfile(
+        DroneProfile.fpvRacer,
+        tuning: ducted,
+      );
+
+      expect(
+        ductedParams.angularDamping,
+        greaterThan(stockParams.angularDamping),
+      );
+      expect(
+        ductedParams.bladeFlappingDrag,
+        greaterThan(stockParams.bladeFlappingDrag),
+      );
+      expect(
+        ductedParams.dragAreaCdA.x,
+        greaterThan(stockParams.dragAreaCdA.x),
+      );
+      expect(
+        ductedParams.maxTotalThrustN,
+        lessThan(stockParams.maxTotalThrustN),
+      );
+    });
+
+    test('latencyFactor suaviza sticks: rádio melhor responde mais rápido',
+        () async {
+      expect(
+        SimulatorController.manualInputSmoothingAlpha(0.60, 0.016),
+        greaterThan(
+          SimulatorController.manualInputSmoothingAlpha(1.0, 0.016),
+        ),
+      );
+      expect(
+        SimulatorController.manualInputSmoothingAlpha(0.60, 0.0),
+        0.0,
+      );
+
+      final repo = RecordsRepository(store: InMemoryKeyValueStore());
+      await repo.loadAll();
+      await repo.addCoins(5000);
+      final controller = SimulatorController(records: repo);
+      addTearDown(controller.dispose);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      controller.setWindMultiplier(0.0);
+
+      expect(controller.radioInputLatencyFactor, 1.0);
+      controller.setManualInput(pitch: 1.0);
+      controller.update(0.016);
+      final slowResponse = controller.smoothedManualPitch;
+      expect(slowResponse, greaterThan(0.0));
+      expect(slowResponse, lessThan(1.0));
+
+      controller.reset();
+      expect(await controller.purchaseRadio('radio_master_elrs'), isTrue);
+      expect(controller.radioInputLatencyFactor, 0.60);
+      expect(controller.smoothedManualPitch, 0.0);
+
+      controller.setManualInput(pitch: 1.0);
+      controller.update(0.016);
+      final fastResponse = controller.smoothedManualPitch;
+      expect(fastResponse, greaterThan(slowResponse));
+      expect(fastResponse, lessThanOrEqualTo(1.0));
+    });
+  });
+
   group('6. Verificação estática de assets/scene3d/index.html', () {
     test('contém preview da oficina, decals, rádio e nenhuma CDN externa', () {
       final html = File('assets/scene3d/index.html').readAsStringSync();
@@ -724,6 +859,12 @@ void main() {
       await tester.ensureVisible(decal);
       await tester.tap(decal);
       await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('workshop_purchase_confirm_dialog')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('workshop_purchase_confirm')));
+      await tester.pumpAndSettle();
       expect(repo.droneTuning.decalId, 'stripes');
       expect(tester.takeException(), isNull);
 
@@ -736,6 +877,12 @@ void main() {
       await tester.ensureVisible(motor);
       await tester.tap(motor);
       await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('workshop_purchase_confirm_dialog')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('workshop_purchase_confirm')));
+      await tester.pumpAndSettle();
       expect(repo.droneTuning.motorPartId, 'motor_pro_2306');
 
       final propeller =
@@ -743,8 +890,18 @@ void main() {
       await tester.ensureVisible(propeller);
       await tester.tap(propeller);
       await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('workshop_purchase_confirm_dialog')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('workshop_purchase_confirm')));
+      await tester.pumpAndSettle();
       expect(repo.droneTuning.propellerPartId, 'prop_4blade_torque');
       expect(tester.takeException(), isNull);
+
+      // Deixa o SnackBar de compra expirar para não cobrir o botão da rádio.
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
 
       // RÁDIO: compra e depois melhora a antena.
       await tester.tap(find.byKey(const Key('workshop_tab_radio')));
@@ -759,6 +916,12 @@ void main() {
         find.byKey(const Key('workshop_radio_action_btn')),
       );
       await tester.tap(find.byKey(const Key('workshop_radio_action_btn')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('workshop_purchase_confirm_dialog')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('workshop_purchase_confirm')));
       await tester.pumpAndSettle();
 
       expect(repo.workshopState.radioState.isOwned('radio_sport_6ch'), isTrue);

@@ -3,6 +3,8 @@ import 'package:drone_simulator/models/flight_map.dart';
 import 'package:drone_simulator/models/radio.dart';
 import 'package:drone_simulator/models/world_obstacle.dart';
 import 'package:drone_simulator/services/records_repository.dart';
+import 'package:drone_simulator/simulation/game_mode_session.dart';
+import 'package:drone_simulator/simulation/mission_radio_evaluator.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
 import 'package:drone_simulator/simulation/world_generator.dart';
 
@@ -43,6 +45,19 @@ AerialMission _singlePointMission(double x, double y, double z) {
   );
 }
 
+AerialMission _missionWithId(String id, double x, double y, double z) {
+  return AerialMission(
+    id: id,
+    mapId: 'synthetic',
+    name: id,
+    description: 'Missão sintética para teste de elegibilidade',
+    kind: MissionKind.cargoDelivery,
+    checkpoints: [
+      MissionCheckpoint(index: 0, label: 'Alvo', x: x, y: y, z: z),
+    ],
+  );
+}
+
 void main() {
   setUp(RadioCatalog.resetToDefaults);
   tearDown(RadioCatalog.resetToDefaults);
@@ -52,7 +67,8 @@ void main() {
   final master = RadioCatalog.byId('radio_master_elrs')!;
 
   group('MissionRadioEvaluator — alcance e penalidade', () {
-    test('entrega curta tier 1 é elegível com Starter 4CH nível 1 em todos os mapas',
+    test(
+        'entrega curta tier 1 é elegível com Starter 4CH nível 1 em todos os mapas',
         () {
       for (final map in FlightMap.availableMaps) {
         final obstacles = WorldGenerator.generateFor(map);
@@ -234,8 +250,154 @@ void main() {
     });
   });
 
+  group('MissionEligibilityService — gate centralizado', () {
+    const knownLegacyIds = {
+      'circuit_4gates',
+      'perimeter_scan',
+      'runway_run',
+      'fpv_slalom',
+      'industrial_slalom',
+      'porto_long_range',
+      'alpine_panorama',
+      'tower_inspection',
+      'roof_precision_landing',
+      'nfz_safe_patrol',
+    };
+
+    test('expõe a fonte única dos IDs legados', () {
+      expect(
+        MissionEligibilityService.legacyMissionIds,
+        equals(knownLegacyIds),
+      );
+      for (final id in knownLegacyIds) {
+        expect(MissionEligibilityService.isLegacyMissionId(id), isTrue,
+            reason: '$id deveria ser legado');
+      }
+      expect(
+        MissionEligibilityService.isLegacyMissionId('cargo_terminal_leste'),
+        isFalse,
+      );
+    });
+
+    test('missão legada ignora o gate mesmo fora do alcance do rádio', () {
+      final mission = _missionWithId('circuit_4gates', 500.0, 0.0, 10.0);
+      const obstacles = <WorldObstacle>[];
+
+      final raw = MissionRadioEvaluator.evaluate(
+        mission: mission,
+        radio: starter,
+        radioLevel: 1,
+        obstacles: obstacles,
+      );
+      expect(raw.isEligible, isFalse,
+          reason: 'Sem a isenção a missão estaria fora do alcance');
+
+      expect(MissionEligibilityService.requiresRadioGate(mission), isFalse);
+      expect(
+        MissionEligibilityService.isEligible(
+          mission: mission,
+          radio: starter,
+          radioLevel: 1,
+          obstacles: obstacles,
+        ),
+        isTrue,
+      );
+    });
+
+    test('missão atual continua exigindo cobertura de rádio', () {
+      final mission = _missionWithId('cargo_terminal_leste', 500.0, 0.0, 10.0);
+      const obstacles = <WorldObstacle>[];
+
+      expect(MissionEligibilityService.requiresRadioGate(mission), isTrue);
+      expect(
+        MissionEligibilityService.isEligible(
+          mission: mission,
+          radio: starter,
+          radioLevel: 1,
+          obstacles: obstacles,
+        ),
+        isFalse,
+      );
+      expect(
+        MissionEligibilityService.isEligible(
+          mission: mission,
+          radio: master,
+          radioLevel: 2,
+          obstacles: obstacles,
+        ),
+        isTrue,
+      );
+    });
+  });
+
+  group('GameModeSession — ciclo de vida', () {
+    test('adaptador dispara start/update/restart/abort/dispose', () {
+      var starts = 0;
+      var updates = 0;
+      var restarts = 0;
+      var aborts = 0;
+      var disposes = 0;
+
+      final session = GameModeSessionFactory.create(
+        SimulatorMode.freestyle,
+        onStart: () => starts++,
+        onUpdate: (_) => updates++,
+        onRestart: () => restarts++,
+        onAbort: () => aborts++,
+        onDispose: () => disposes++,
+      );
+
+      expect(session.mode, SimulatorMode.freestyle);
+      expect(session.isRunning, isFalse);
+
+      session.start();
+      expect(session.isRunning, isTrue);
+      expect(starts, 1);
+
+      session.update(0.5);
+      expect(session.elapsedSeconds, closeTo(0.5, 1e-9));
+      expect(updates, 1);
+
+      session.update(-1.0);
+      expect(session.elapsedSeconds, closeTo(0.5, 1e-9));
+      expect(updates, 1);
+
+      session.restart();
+      expect(session.elapsedSeconds, 0.0);
+      expect(restarts, 1);
+
+      session.abort();
+      expect(session.isRunning, isFalse);
+      expect(aborts, 1);
+
+      session.dispose();
+      expect(disposes, 1);
+
+      session.start();
+      expect(starts, 1, reason: 'Sessão descartada não deve reiniciar');
+    });
+
+    test('fábrica instancia o adaptador correto para cada modo', () {
+      const expected = <SimulatorMode, Type>{
+        SimulatorMode.freeFlight: FreeFlightSession,
+        SimulatorMode.gateRace: GateRaceSession,
+        SimulatorMode.timeAttack: TimeAttackSession,
+        SimulatorMode.freestyle: FreestyleSession,
+        SimulatorMode.missions: MissionSession,
+        SimulatorMode.training: TrainingSession,
+      };
+
+      expected.forEach((mode, type) {
+        final session = GameModeSessionFactory.create(mode);
+        expect(session.mode, mode);
+        expect(session.runtimeType, type);
+      });
+    });
+  });
+
   group('SimulatorController — gate de rádio', () {
-    test('selectMission bloqueia e libera após equipar Crossfire 900', () async {
+    test('selectMission bloqueia e libera após equipar Crossfire 900',
+        () async {
       final repo = RecordsRepository(
         store: InMemoryKeyValueStore(),
         infiniteCoins: true,
@@ -266,6 +428,29 @@ void main() {
       expect(unlocked, isTrue);
       expect(controller.lastMissionBlockReason, isNull);
       expect(controller.activeMission?.id, 'cargo_terminal_leste');
+    });
+
+    test('troca de modo mantém a sessão sincronizada', () async {
+      final repo = RecordsRepository(
+        store: InMemoryKeyValueStore(),
+        infiniteCoins: true,
+      );
+      await repo.loadAll();
+      final controller = SimulatorController(records: repo);
+      addTearDown(controller.dispose);
+
+      expect(controller.modeSession, isA<FreeFlightSession>());
+      expect(controller.modeSession?.mode, SimulatorMode.freeFlight);
+
+      controller.setSimulatorMode(SimulatorMode.timeAttack);
+      expect(controller.modeSession, isA<TimeAttackSession>());
+      expect(controller.modeSession?.mode, SimulatorMode.timeAttack);
+      expect(controller.modeSession?.isRunning, isTrue);
+
+      controller.setSimulatorMode(SimulatorMode.missions);
+      expect(controller.modeSession, isA<MissionSession>());
+      expect(controller.modeSession?.mode, SimulatorMode.missions);
+      expect(controller.isMissionMode, isTrue);
     });
   });
 }
