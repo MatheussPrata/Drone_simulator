@@ -1,15 +1,15 @@
 # Mapeamento do Projeto — Drone Simulator
 
-> Gerado automaticamente pela skill `project-map-sync` em **2026-12-01 16:30 UTC**.
+> Gerado automaticamente pela skill `project-map-sync` em **2026-12-01 17:16 UTC**.
 > Para atualizar após mudanças no código, execute: `python3 .agents/skills/project-map-sync/scripts/update_project_map.py`
 
 ## Visão Geral Quantitativa
 
 | Métrica | Valor |
 |---|---:|
-| Arquivos Dart em `lib/` | 52 (36,592 linhas) |
+| Arquivos Dart em `lib/` | 53 (38,314 linhas) |
 | Cena 3D (`assets/scene3d/index.html`) | 5,617 linhas |
-| Arquivos de teste em `test/` | 44 (13,596 linhas) |
+| Arquivos de teste em `test/` | 45 (14,435 linhas) |
 | Mapas jogáveis (`FlightMap`) | 6 |
 | Tipos de missão (`MissionKind`) | 6 |
 | Modelos de rádio (`RadioCatalog`) | 4 |
@@ -66,6 +66,7 @@
 | Arquivo | Linhas | Classes / Enums Públicos |
 |---|---:|---|
 | [`lib/models/blackbox_sample.dart`](lib/models/blackbox_sample.dart) | 146 | `BlackboxSample`, `BlackboxRecorder` |
+| [`lib/models/campaign_progression.dart`](lib/models/campaign_progression.dart) | 1511 | `UnlockRequirement`, `CampaignReward`, `CampaignChapter`, `PilotProgress`, `CampaignContentUnlock`, `CampaignBalanceIssue`, `CampaignCatalog`, `enum UnlockRequirementType`, `enum CampaignContentKind` |
 | [`lib/models/control_settings.dart`](lib/models/control_settings.dart) | 435 | `AudioMixerSettings`, `VisualEffectsSettings`, `ControlSettings`, `enum StickMode` |
 | [`lib/models/drone_profile.dart`](lib/models/drone_profile.dart) | 292 | `DroneTuning`, `DroneProfile`, `enum DroneProfileType` |
 | [`lib/models/drone_state.dart`](lib/models/drone_state.dart) | 191 | `DroneState`, `enum FlightMode`, `enum CameraViewMode` |
@@ -90,10 +91,10 @@
 
 | Arquivo | Linhas | Classes / Enums Públicos |
 |---|---:|---|
-| [`lib/services/backup_service.dart`](lib/services/backup_service.dart) | 139 | `BackupPayload`, `BackupService` |
+| [`lib/services/backup_service.dart`](lib/services/backup_service.dart) | 152 | `BackupPayload`, `BackupService` |
 | [`lib/services/feedback_service.dart`](lib/services/feedback_service.dart) | 153 | `SimSoundEvent`, `FeedbackService`, `enum SimSoundKind` |
 | [`lib/services/gamepad_service.dart`](lib/services/gamepad_service.dart) | 335 | `GamepadInputBridge` |
-| [`lib/services/records_repository.dart`](lib/services/records_repository.dart) | 1234 | `SessionPreferences`, `GhostFrame`, `GhostTrajectory`, `MapRecord`, `KeyValueStore`, `InMemoryKeyValueStore`, `MethodChannelKeyValueStore`, `RecordsRepository`, `enum MedalTier` |
+| [`lib/services/records_repository.dart`](lib/services/records_repository.dart) | 1432 | `SessionPreferences`, `GhostFrame`, `GhostTrajectory`, `MapRecord`, `KeyValueStore`, `InMemoryKeyValueStore`, `MethodChannelKeyValueStore`, `RecordsRepository`, `enum MedalTier` |
 | [`lib/services/remote_catalog_service.dart`](lib/services/remote_catalog_service.dart) | 490 | `RemoteCatalogPolicy`, `RemoteCatalogPayload`, `RemoteCatalogService` |
 
 ### `lib/simulation/`
@@ -164,11 +165,12 @@
 | [`test/block6_controller_integration_test.dart`](test/block6_controller_integration_test.dart) | 188 |
 | [`test/block6_foundation_test.dart`](test/block6_foundation_test.dart) | 178 |
 | [`test/block6_hud_and_menus_test.dart`](test/block6_hud_and_menus_test.dart) | 417 |
-| [`test/block6_models_and_services_test.dart`](test/block6_models_and_services_test.dart) | 539 |
+| [`test/block6_models_and_services_test.dart`](test/block6_models_and_services_test.dart) | 567 |
 | [`test/block6_physics_and_race_test.dart`](test/block6_physics_and_race_test.dart) | 281 |
-| [`test/block6_services_and_widgets_test.dart`](test/block6_services_and_widgets_test.dart) | 478 |
+| [`test/block6_services_and_widgets_test.dart`](test/block6_services_and_widgets_test.dart) | 601 |
 | [`test/block6_ui_components_test.dart`](test/block6_ui_components_test.dart) | 244 |
 | [`test/camera_mode_toggle_test.dart`](test/camera_mode_toggle_test.dart) | 214 |
+| [`test/campaign_progression_test.dart`](test/campaign_progression_test.dart) | 687 |
 | [`test/crash_physics_test.dart`](test/crash_physics_test.dart) | 134 |
 | [`test/delivery_and_filming_missions_test.dart`](test/delivery_and_filming_missions_test.dart) | 291 |
 | [`test/flight_map_test.dart`](test/flight_map_test.dart) | 84 |
@@ -177,7 +179,7 @@
 | [`test/fpv_camera_view_test.dart`](test/fpv_camera_view_test.dart) | 502 |
 | [`test/fpv_osd_and_gimbal_test.dart`](test/fpv_osd_and_gimbal_test.dart) | 336 |
 | [`test/game_hud_test.dart`](test/game_hud_test.dart) | 130 |
-| [`test/garage_workshop_radio_test.dart`](test/garage_workshop_radio_test.dart) | 984 |
+| [`test/garage_workshop_radio_test.dart`](test/garage_workshop_radio_test.dart) | 985 |
 | [`test/geofence_validator_test.dart`](test/geofence_validator_test.dart) | 107 |
 | [`test/ground_map_projection_test.dart`](test/ground_map_projection_test.dart) | 217 |
 | [`test/hud_layout_test.dart`](test/hud_layout_test.dart) | 190 |

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
+import 'package:drone_simulator/models/campaign_progression.dart';
 import 'package:drone_simulator/models/control_settings.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/models/race_course.dart';
@@ -600,6 +601,9 @@ class RecordsRepository {
   static const String sessionPreferencesStorageKey =
       'drone_simulator_session_preferences_v1';
 
+  /// Chave de persistência do progresso do piloto na campanha.
+  static const String _pilotProgressKey = 'drone_simulator_pilot_progress_v1';
+
   final KeyValueStore _store;
   final bool? _infiniteCoinsOverride;
   final Map<String, MapRecord> _records = {};
@@ -613,6 +617,7 @@ class RecordsRepository {
   bool _hasSavedControlSettings = false;
   SessionPreferences _sessionPreferences = const SessionPreferences();
   bool _hasSavedSessionPreferences = false;
+  PilotProgress _pilotProgress = PilotProgress.empty();
   WorkshopState _workshopState;
   bool _loaded = false;
 
@@ -637,6 +642,10 @@ class RecordsRepository {
   bool get hasSavedControlSettings => _hasSavedControlSettings;
   SessionPreferences get sessionPreferences => _sessionPreferences;
   bool get hasSavedSessionPreferences => _hasSavedSessionPreferences;
+
+  /// Progresso atual do piloto na campanha (XP, estrelas e desbloqueios).
+  PilotProgress get pilotProgress => _pilotProgress;
+
   WorkshopState get workshopState => _workshopState;
   int get coins => _workshopState.coins;
   bool get infiniteCoins => _workshopState.infiniteCoins;
@@ -755,6 +764,18 @@ class RecordsRepository {
         // JSON corrompido não impede o app de iniciar.
       }
     }
+    final rawPilotProgress = await _store.getString(_pilotProgressKey);
+    if (rawPilotProgress != null && rawPilotProgress.isNotEmpty) {
+      try {
+        final decodedProgress = jsonDecode(rawPilotProgress);
+        if (decodedProgress is Map<String, dynamic>) {
+          _pilotProgress = PilotProgress.fromJson(decodedProgress);
+        }
+      } catch (_) {
+        // JSON corrompido não impede o app de iniciar.
+      }
+    }
+    await _migratePilotProgressFromExistingSave();
     _loaded = true;
   }
 
@@ -1024,6 +1045,176 @@ class RecordsRepository {
     return true;
   }
 
+  /// Persiste o progresso do piloto na campanha.
+  Future<void> savePilotProgress(PilotProgress progress) async {
+    _pilotProgress = progress;
+    await _store.setString(
+      _pilotProgressKey,
+      jsonEncode(progress.toJson()),
+    );
+  }
+
+  /// Registra o resultado de uma missão da campanha.
+  ///
+  /// Atualiza o [PilotProgress] (estrelas, XP e conteúdos liberados) e
+  /// concede gratuitamente na Oficina os itens liberados pela campanha
+  /// (drones, peças e rádios). Retorna o progresso atualizado.
+  Future<PilotProgress> recordCampaignMissionResult({
+    required String missionId,
+    required int stars,
+    int xpEarned = 0,
+    List<String> newlyUnlockedIds = const <String>[],
+    List<String> grantedItemIds = const <String>[],
+  }) async {
+    if (missionId.isEmpty) return _pilotProgress;
+    final granted = <String>{
+      for (final id in newlyUnlockedIds)
+        if (id.isNotEmpty) id,
+      for (final id in grantedItemIds)
+        if (id.isNotEmpty) id,
+    };
+    final next = _pilotProgress.recordMissionCompletion(
+      missionId: missionId,
+      stars: stars,
+      xp: xpEarned,
+      unlockedContentIds: granted.toList(),
+    );
+    await savePilotProgress(next);
+    await _grantOwnedContent(granted);
+    return next;
+  }
+
+  /// Indica se o mapa está liberado pela campanha.
+  ///
+  /// Mapas já visitados (com recordes salvos) nunca são bloqueados.
+  bool isMapUnlockedInCampaign(String mapId) {
+    if (mapId.isEmpty) return false;
+    return _pilotProgress.isContentUnlocked(
+      mapId,
+      CampaignCatalog.requirementFor(mapId),
+      alreadyOwned: _records.containsKey(mapId),
+    );
+  }
+
+  /// Indica se o drone está liberado pela campanha.
+  ///
+  /// Drones já comprados (ou o modo preview da Oficina) nunca são bloqueados.
+  bool isDroneUnlockedInCampaign(String droneId) {
+    if (droneId.isEmpty) return false;
+    return _pilotProgress.isContentUnlocked(
+      droneId,
+      CampaignCatalog.requirementFor(droneId),
+      alreadyOwned:
+          _workshopState.allDronesUnlocked || _workshopState.isOwned(droneId),
+    );
+  }
+
+  /// Indica se a peça está liberada pela campanha.
+  ///
+  /// Peças já compradas (ou já existentes de fábrica) nunca são bloqueadas.
+  bool isPartUnlockedInCampaign(String partId) {
+    if (partId.isEmpty) return false;
+    return _pilotProgress.isContentUnlocked(
+      partId,
+      CampaignCatalog.requirementFor(partId),
+      alreadyOwned: _workshopState.isPartOwned(partId),
+    );
+  }
+
+  /// Indica se o rádio está liberado pela campanha.
+  ///
+  /// Rádios já comprados (ou de fábrica) nunca são bloqueados.
+  bool isRadioUnlockedInCampaign(String radioId) {
+    if (radioId.isEmpty) return false;
+    return _pilotProgress.isContentUnlocked(
+      radioId,
+      CampaignCatalog.requirementFor(radioId),
+      alreadyOwned: _workshopState.radioState.isOwned(radioId),
+    );
+  }
+
+  /// Concede a posse do conteúdo liberado pela campanha, sem custo em moedas.
+  Future<void> _grantOwnedContent(Set<String> contentIds) async {
+    if (contentIds.isEmpty) return;
+    final ownedDrones = Set<String>.from(_workshopState.ownedDroneIds);
+    final ownedParts = Set<String>.from(_workshopState.ownedPartIds);
+    final ownedRadios = Set<String>.from(_workshopState.radioState.ownedRadioIds);
+    var changed = false;
+
+    for (final id in contentIds) {
+      if (WorkshopCatalog.byId(id) != null) {
+        if (ownedDrones.add(id)) changed = true;
+        continue;
+      }
+      if (WorkshopPartsCatalog.priceOf(id) != null) {
+        if (ownedParts.add(id)) changed = true;
+        continue;
+      }
+      if (RadioCatalog.byId(id) != null) {
+        if (ownedRadios.add(id)) changed = true;
+      }
+    }
+
+    if (!changed) return;
+    _workshopState = _workshopState.copyWith(
+      ownedDroneIds: ownedDrones,
+      ownedPartIds: ownedParts,
+      radioState: _workshopState.radioState.copyWith(
+        ownedRadioIds: ownedRadios,
+      ),
+    );
+    await _persistWorkshop();
+  }
+
+  /// Migra o progresso de saves antigos (v1) para o modelo de campanha.
+  ///
+  /// Converte as estrelas e missões concluídas dos recordes por mapa e
+  /// registra como liberados todos os drones, peças e rádios que o jogador já
+  /// possuía, evitando que a campanha bloqueie conteúdo já comprado.
+  Future<void> _migratePilotProgressFromExistingSave() async {
+    final stars = <String, int>{..._pilotProgress.missionStars};
+    final completed = <String>{..._pilotProgress.completedMissionIds};
+    final unlocked = <String>{..._pilotProgress.unlockedContentIds};
+    var changed = false;
+
+    for (final record in _records.values) {
+      for (final entry in record.missionStars.entries) {
+        if (entry.value <= 0) continue;
+        final current = stars[entry.key] ?? 0;
+        if (entry.value > current) {
+          stars[entry.key] = entry.value;
+          changed = true;
+        }
+      }
+      for (final missionId in record.completedMissions) {
+        if (completed.add(missionId)) changed = true;
+        // Missão concluída sempre vale ao menos uma estrela na campanha.
+        if ((stars[missionId] ?? 0) < 1) {
+          stars[missionId] = 1;
+          changed = true;
+        }
+      }
+    }
+
+    for (final id in _workshopState.ownedDroneIds) {
+      if (unlocked.add(id)) changed = true;
+    }
+    for (final id in _workshopState.ownedPartIds) {
+      if (unlocked.add(id)) changed = true;
+    }
+    for (final id in _workshopState.radioState.ownedRadioIds) {
+      if (unlocked.add(id)) changed = true;
+    }
+
+    if (!changed) return;
+    _pilotProgress = _pilotProgress.copyWith(
+      missionStars: stars,
+      completedMissionIds: completed,
+      unlockedContentIds: unlocked,
+    );
+    await savePilotProgress(_pilotProgress);
+  }
+
   /// Exporta recordes, ghosts e configurações atuais em JSON validado.
   String exportBackupJson() {
     final payload = BackupPayload(
@@ -1036,6 +1227,7 @@ class RecordsRepository {
       droneTuning: _droneTuning.toJson(),
       controlSettings: _controlSettings.toJson(),
       workshop: _workshopState.toJson(),
+      pilotProgress: _pilotProgress.toJson(),
     );
     return BackupService.encode(payload);
   }
@@ -1077,6 +1269,12 @@ class RecordsRepository {
       _workshopState = WorkshopState.fromJson(payload.workshop!);
       await _persistWorkshop();
     }
+    if (payload.pilotProgress != null) {
+      await savePilotProgress(PilotProgress.fromJson(payload.pilotProgress!));
+    }
+    // Saves v1 não possuem `pilotProgress`: o progresso é reconstruído a
+    // partir dos recordes e do conteúdo já comprado na Oficina.
+    await _migratePilotProgressFromExistingSave();
   }
 
   Future<void> _persist() async {

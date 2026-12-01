@@ -2,7 +2,14 @@ import 'dart:convert';
 
 /// Payload serializável de backup completo de recordes e configurações do app.
 class BackupPayload {
-  static const int currentSchemaVersion = 1;
+  /// Versão de schema gerada nas exportações atuais.
+  static const int currentSchemaVersion = 2;
+
+  /// Versão de schema mais antiga ainda aceita na leitura.
+  ///
+  /// Backups v1 (sem o bloco `pilotProgress`) continuam legíveis para não
+  /// quebrar a restauração de saves antigos.
+  static const int minimumSupportedSchemaVersion = 1;
 
   final int schemaVersion;
   final String exportedAt;
@@ -11,6 +18,7 @@ class BackupPayload {
   final Map<String, dynamic>? droneTuning;
   final Map<String, dynamic>? controlSettings;
   final Map<String, dynamic>? workshop;
+  final Map<String, dynamic>? pilotProgress;
 
   const BackupPayload({
     this.schemaVersion = currentSchemaVersion,
@@ -20,6 +28,7 @@ class BackupPayload {
     this.droneTuning,
     this.controlSettings,
     this.workshop,
+    this.pilotProgress,
   });
 
   Map<String, dynamic> toJson() => {
@@ -30,6 +39,7 @@ class BackupPayload {
         if (droneTuning != null) 'droneTuning': droneTuning,
         if (controlSettings != null) 'controlSettings': controlSettings,
         if (workshop != null) 'workshop': workshop,
+        if (pilotProgress != null) 'pilotProgress': pilotProgress,
       };
 }
 
@@ -90,10 +100,12 @@ class BackupService {
       );
     }
 
-    if (rawSchema != BackupPayload.currentSchemaVersion) {
+    if (rawSchema < BackupPayload.minimumSupportedSchemaVersion ||
+        rawSchema > BackupPayload.currentSchemaVersion) {
       throw FormatException(
         'Versão de schema incompatível: $rawSchema '
-        '(suportada: ${BackupPayload.currentSchemaVersion}).',
+        '(suportada: ${BackupPayload.minimumSupportedSchemaVersion}-'
+        '${BackupPayload.currentSchemaVersion}).',
       );
     }
 
@@ -134,6 +146,7 @@ class BackupService {
       droneTuning: parseOptionalMap('droneTuning'),
       controlSettings: parseOptionalMap('controlSettings'),
       workshop: parseOptionalMap('workshop'),
+      pilotProgress: parseOptionalMap('pilotProgress'),
     );
   }
 }

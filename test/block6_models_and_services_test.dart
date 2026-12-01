@@ -471,10 +471,10 @@ void main() {
 
       final encoded = BackupService.encode(payload);
       expect(encoded, contains('\n'));
-      expect(encoded, contains('"schemaVersion": 1'));
+      expect(encoded, contains('"schemaVersion": 2'));
 
       final decoded = BackupService.decode(encoded);
-      expect(decoded.schemaVersion, 1);
+      expect(decoded.schemaVersion, 2);
       expect(decoded.exportedAt, '2026-11-29T21:00:00Z');
       expect(decoded.records['city'], {'bestTimeSec': 42.5});
       expect(decoded.acroSettings, {'expo': 0.5});
@@ -531,6 +531,34 @@ void main() {
       expect(
         () => BackupService.decode(
           '{"schemaVersion": 1, "exportedAt": "2026-11-29T21:00:00Z", "records": {}, "controlSettings": []}',
+        ),
+        throwsFormatException,
+      );
+    });
+
+    test('decode aceita backups v1 antigos e lê o bloco pilotProgress', () {
+      const legacy = '{"schemaVersion": 1, '
+          '"exportedAt": "2026-11-29T21:00:00Z", '
+          '"records": {"distrito_urbano": {"mapId": "distrito_urbano"}}}';
+
+      final decodedLegacy = BackupService.decode(legacy);
+      expect(decodedLegacy.schemaVersion, 1);
+      expect(decodedLegacy.records.containsKey('distrito_urbano'), isTrue);
+      expect(decodedLegacy.pilotProgress, isNull);
+
+      final withProgress = BackupService.decode(
+        '{"schemaVersion": 2, '
+        '"exportedAt": "2026-11-29T21:00:00Z", '
+        '"records": {}, '
+        '"pilotProgress": {"xp": 120, "missionStars": {"circuit_4gates": 2}}}',
+      );
+      expect(withProgress.schemaVersion, 2);
+      expect(withProgress.pilotProgress!['xp'], 120);
+
+      // Schema acima do suportado continua sendo rejeitado.
+      expect(
+        () => BackupService.decode(
+          '{"schemaVersion": 3, "exportedAt": "2026-11-29T21:00:00Z", "records": {}}',
         ),
         throwsFormatException,
       );

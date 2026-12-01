@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:drone_simulator/services/backup_service.dart';
 import 'package:drone_simulator/services/feedback_service.dart';
 import 'package:drone_simulator/services/gamepad_service.dart';
 import 'package:drone_simulator/services/records_repository.dart';
@@ -229,6 +230,128 @@ void main() {
         throwsFormatException,
       );
       expect(targetRepo.controlSettings.stickMode, StickMode.mode3);
+    });
+
+    test('persiste o PilotProgress da campanha e o inclui no backup', () async {
+      final store = InMemoryKeyValueStore();
+      final repo = RecordsRepository(store: store);
+      await repo.loadAll();
+
+      await repo.recordCampaignMissionResult(
+        missionId: 'circuit_4gates',
+        stars: 3,
+        xpEarned: 40,
+        newlyUnlockedIds: const ['cine_whoop'],
+        grantedItemIds: const ['prop_2blade_eco'],
+      );
+
+      expect(repo.pilotProgress.starsForMission('circuit_4gates'), 3);
+      expect(repo.pilotProgress.isMissionCompleted('circuit_4gates'), isTrue);
+      expect(repo.pilotProgress.xp, 40);
+      expect(repo.pilotProgress.unlockedContentIds, contains('cine_whoop'));
+      // Itens liberados pela campanha passam a pertencer ao piloto.
+      expect(repo.workshopState.isOwned('cine_whoop'), isTrue);
+      expect(repo.workshopState.isPartOwned('prop_2blade_eco'), isTrue);
+
+      final reloaded = RecordsRepository(store: store);
+      await reloaded.loadAll();
+      expect(reloaded.pilotProgress.starsForMission('circuit_4gates'), 3);
+      expect(reloaded.pilotProgress.xp, 40);
+
+      final decoded = BackupService.decode(repo.exportBackupJson());
+      expect(decoded.pilotProgress, isNotNull);
+      expect(decoded.pilotProgress!['xp'], 40);
+    });
+
+    test('migra saves antigos (v1) com missões e conteúdo já comprado', () async {
+      final store = InMemoryKeyValueStore();
+      // Save legado: recordes com missão concluída e Oficina com compras.
+      await store.setString(
+        'drone_simulator_records_v1',
+        jsonEncode({
+          'distrito_urbano': {
+            'mapId': 'distrito_urbano',
+            'completedMissions': ['circuit_4gates'],
+            'missionStars': {'circuit_4gates': 2},
+          },
+        }),
+      );
+      await store.setString(
+        'drone_simulator_workshop_v1',
+        jsonEncode({
+          'coins': 500,
+          'ownedDroneIds': ['cine_whoop'],
+          'ownedPartIds': ['motor_eco_2004'],
+          'radioState': {
+            'ownedRadioIds': ['radio_sport_6ch'],
+            'selectedRadioId': 'radio_sport_6ch',
+            'upgradeLevelByRadioId': <String, int>{},
+          },
+        }),
+      );
+
+      final repo = RecordsRepository(store: store);
+      await repo.loadAll();
+
+      expect(repo.pilotProgress.starsForMission('circuit_4gates'), 2);
+      expect(repo.pilotProgress.isMissionCompleted('circuit_4gates'), isTrue);
+      expect(
+        repo.pilotProgress.unlockedContentIds,
+        containsAll(<String>[
+          'cine_whoop',
+          'motor_eco_2004',
+          'radio_sport_6ch',
+        ]),
+      );
+
+      // Conteúdo já comprado nunca fica bloqueado pela campanha.
+      expect(repo.isDroneUnlockedInCampaign('cine_whoop'), isTrue);
+      expect(repo.isPartUnlockedInCampaign('motor_eco_2004'), isTrue);
+      expect(repo.isRadioUnlockedInCampaign('radio_sport_6ch'), isTrue);
+      expect(repo.isMapUnlockedInCampaign('distrito_urbano'), isTrue);
+
+      // A migração é persistida.
+      final reloaded = RecordsRepository(store: store);
+      await reloaded.loadAll();
+      expect(reloaded.pilotProgress.starsForMission('circuit_4gates'), 2);
+    });
+
+    test('importa backup v1 legado reconstruindo o progresso da campanha',
+        () async {
+      final store = InMemoryKeyValueStore();
+      final repo = RecordsRepository(store: store);
+      await repo.loadAll();
+
+      final legacyBackup = jsonEncode({
+        'schemaVersion': 1,
+        'exportedAt': '2026-11-29T21:00:00Z',
+        'records': {
+          'distrito_urbano': {
+            'mapId': 'distrito_urbano',
+            'completedMissions': ['perimeter_scan'],
+            'missionStars': {'perimeter_scan': 1},
+          },
+        },
+        'workshop': {
+          'coins': 900,
+          'ownedDroneIds': ['pro_cine'],
+          'ownedPartIds': <String>[],
+          'radioState': {
+            'ownedRadioIds': ['radio_crossfire_900'],
+            'selectedRadioId': 'radio_crossfire_900',
+            'upgradeLevelByRadioId': <String, int>{},
+          },
+        },
+      });
+
+      await repo.importBackupJson(legacyBackup);
+
+      expect(repo.pilotProgress.starsForMission('perimeter_scan'), 1);
+      expect(repo.pilotProgress.isMissionCompleted('perimeter_scan'), isTrue);
+      expect(repo.pilotProgress.unlockedContentIds, contains('pro_cine'));
+      expect(repo.pilotProgress.unlockedContentIds,
+          contains('radio_crossfire_900'));
+      expect(repo.isDroneUnlockedInCampaign('pro_cine'), isTrue);
     });
   });
 

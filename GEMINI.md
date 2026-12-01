@@ -163,6 +163,25 @@
 - **Fase 4 — UX e acessibilidade ([app_theme.dart](lib/ui/theme/app_theme.dart), [records_repository.dart](lib/services/records_repository.dart), [unified_settings_sheet.dart](lib/widgets/unified_settings_sheet.dart), [home_menu_screen.dart](lib/ui/screens/home_menu_screen.dart), [main.dart](lib/main.dart)):** `AppTheme`/`AppColors`/`AppTypography` centralizam tokens visuais, `SessionPreferences` persiste último modo/mapa/configurações e onboarding, `UnifiedSettingsSheet` unifica ajustes pré-voo/em voo, com `Semantics` nos controles principais e `PopScope` para saída segura da tela de voo.
 - **Validação:** `flutter analyze --no-fatal-infos --no-fatal-warnings`: aprovado sem erros (`0 erros`, apenas 14 infos não bloqueantes); `flutter test`: **390 testes passando** (`All tests passed!`).
 
+### Concluído (Fase 1 — Núcleo de Progressão & Persistência)
+- **Modelo puro da campanha ([campaign_progression.dart](lib/models/campaign_progression.dart)):**
+  - `UnlockRequirement` com 4 tipos (`alwaysUnlocked`, `missionCompleted`, `totalStars`, `pilotLevel`), `isSatisfiedBy` (respeitando posse prévia e `devUnlockAll`), descrição PT-BR (`describeRequirement`) e round-trip JSON.
+  - `CampaignReward` (moedas, XP, conteúdos liberados e itens concedidos), `CampaignChapter` (ordem, mapa, missões, requisito, recompensa e conteúdo obrigatório) e `CampaignContentUnlock`/`CampaignContentKind` para 38 conteúdos (6 mapas, 4 rádios, 8 drones e 20 peças).
+  - `PilotProgress` com XP, estrelas por missão, missões concluídas e conteúdos liberados: `level`/`rankTitle` (7 níveis com limiares 0/150/350/600/900/1250/1600), `xpToNextLevel`, `totalStars`, `recordMissionCompletion` (preserva a melhor nota), `applyReward`, `copyWith` e `toJson`/`fromJson` com saneamento de dados corrompidos.
+  - `CampaignCatalog` com 5 capítulos ordenados (`cap1_distrito_urbano` … `cap5_vale_alpino`), 7 missões, `missionCoins = 120` e `missionXp = 40`, além dos requisitos de desbloqueio por missão, estrelas acumuladas ou nível de piloto.
+  - Validação anti-soft-lock `validateBalance()`/`balanceIssues()` simulando o pior caso (1 estrela por missão): confere ordem, dependências entre capítulos, moedas suficientes, mapas/conteúdo obrigatório acessível e limites globais de estrelas e nível.
+- **Persistência do piloto e migração de saves v1 ([records_repository.dart](lib/services/records_repository.dart)):**
+  - Nova chave `drone_simulator_pilot_progress_v1` com `pilotProgress`/`savePilotProgress` e leitura tolerante a JSON corrompido em `loadAll()`.
+  - `recordCampaignMissionResult(...)` soma XP e estrelas (mantendo a melhor nota), registra a missão como concluída, libera `newlyUnlockedIds`/`grantedItemIds` e entrega drones, peças e rádios na Oficina via `_grantOwnedContent` sem cobrar moedas.
+  - Consultas `isMapUnlockedInCampaign`, `isDroneUnlockedInCampaign`, `isPartUnlockedInCampaign` e `isRadioUnlockedInCampaign`, em que conteúdo já possesso nunca é bloqueado.
+  - `_migratePilotProgressFromExistingSave()` converte estrelas e missões dos recordes por mapa em progresso de campanha e registra drones, peças e rádios já comprados como liberados, persistindo o resultado — aplicada em `loadAll()` e também na importação de backups v1.
+- **Backup com schema v2 retrocompatível ([backup_service.dart](lib/services/backup_service.dart)):**
+  - `BackupPayload.currentSchemaVersion = 2` com `minimumSupportedSchemaVersion = 1`; as novas exportações incluem o bloco `pilotProgress`.
+  - `BackupService.decode` aceita v1 (sem `pilotProgress`) e v2, rejeitando schema ausente, não inteiro ou fora da faixa 1–2 com mensagens em `FormatException`; `encode` exige a versão corrente.
+- **Testes ([campaign_progression_test.dart](test/campaign_progression_test.dart)):**
+  - **24 testes** em 5 grupos: balanceamento do catálogo, `UnlockRequirement`, `PilotProgress`, migração automática de saves v1 (`loadAll()` e `importBackupJson()` de backup v1) e `recordCampaignMissionResult` (replays acumulando XP e preservando a melhor nota; `missionId` vazio não altera o progresso).
+  - Contagem estática da suíte: **418 testes** no total; a suíte não foi executada nesta rodada.
+
 ### Regra de Manutenção do Mapa do Projeto
 - Sempre que concluir alterações relevantes de código, execute `python3 .agents/skills/project-map-sync/scripts/update_project_map.py` (skill `project-map-sync`) antes do commit para manter `PROJECT_MAP.md` atualizado.
 

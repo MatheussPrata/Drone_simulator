@@ -262,7 +262,7 @@ void main() {
       expect(reloaded.droneTuning, equals(miniTuning));
     });
 
-    test('backup round-trip mantém schemaVersion 1 e estado híbrido', () async {
+    test('backup round-trip mantém schemaVersion 2 e estado híbrido', () async {
       final source = RecordsRepository(store: InMemoryKeyValueStore());
       await source.loadAll();
       await source.setAllDronesUnlocked(true);
@@ -290,9 +290,10 @@ void main() {
       final rawBackup = source.exportBackupJson();
       final decoded = BackupService.decode(rawBackup);
       expect(decoded.schemaVersion, BackupPayload.currentSchemaVersion);
-      expect(decoded.schemaVersion, 1);
+      expect(decoded.schemaVersion, 2);
       expect(decoded.workshop, isNotNull);
-      expect(rawBackup, contains('"schemaVersion": 1'));
+      expect(decoded.pilotProgress, isNotNull);
+      expect(rawBackup, contains('"schemaVersion": 2'));
 
       final target = RecordsRepository(store: InMemoryKeyValueStore());
       await target.loadAll();
