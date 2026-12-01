@@ -23,4 +23,5 @@ flutter:
   assets:
     - assets/scene3d/
     - assets/images/
+    - assets/missions/
     - catalog/workshop_catalog.json

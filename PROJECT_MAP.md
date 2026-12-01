@@ -1,15 +1,15 @@
 # Mapeamento do Projeto — Drone Simulator
 
-> Gerado automaticamente pela skill `project-map-sync` em **2026-12-01 17:16 UTC**.
+> Gerado automaticamente pela skill `project-map-sync` em **2026-12-01 18:12 UTC**.
 > Para atualizar após mudanças no código, execute: `python3 .agents/skills/project-map-sync/scripts/update_project_map.py`
 
 ## Visão Geral Quantitativa
 
 | Métrica | Valor |
 |---|---:|
-| Arquivos Dart em `lib/` | 53 (38,314 linhas) |
+| Arquivos Dart em `lib/` | 57 (39,771 linhas) |
 | Cena 3D (`assets/scene3d/index.html`) | 5,617 linhas |
-| Arquivos de teste em `test/` | 45 (14,435 linhas) |
+| Arquivos de teste em `test/` | 47 (14,805 linhas) |
 | Mapas jogáveis (`FlightMap`) | 6 |
 | Tipos de missão (`MissionKind`) | 6 |
 | Modelos de rádio (`RadioCatalog`) | 4 |
@@ -71,6 +71,7 @@
 | [`lib/models/drone_profile.dart`](lib/models/drone_profile.dart) | 292 | `DroneTuning`, `DroneProfile`, `enum DroneProfileType` |
 | [`lib/models/drone_state.dart`](lib/models/drone_state.dart) | 191 | `DroneState`, `enum FlightMode`, `enum CameraViewMode` |
 | [`lib/models/flight_map.dart`](lib/models/flight_map.dart) | 756 | `MapPoi`, `NoFlyZone`, `PresetMission`, `FlightMap`, `enum PoiType`, `enum MapCategory` |
+| [`lib/models/mission_objective.dart`](lib/models/mission_objective.dart) | 334 | `MissionObjective`, `CampaignMissionDef`, `enum MissionObjectiveType` |
 | [`lib/models/race_course.dart`](lib/models/race_course.dart) | 446 | `RaceGate`, `RaceCourse`, `enum CourseDifficulty`, `enum CourseDirection` |
 | [`lib/models/radio.dart`](lib/models/radio.dart) | 500 | `RadioModel`, `RadioCatalog`, `RadioState`, `enum RadioCapability`, `enum RadioAntennaStyle` |
 | [`lib/models/time_of_day_preset.dart`](lib/models/time_of_day_preset.dart) | 17 | `enum TimeOfDayPreset` |
@@ -94,13 +95,15 @@
 | [`lib/services/backup_service.dart`](lib/services/backup_service.dart) | 152 | `BackupPayload`, `BackupService` |
 | [`lib/services/feedback_service.dart`](lib/services/feedback_service.dart) | 153 | `SimSoundEvent`, `FeedbackService`, `enum SimSoundKind` |
 | [`lib/services/gamepad_service.dart`](lib/services/gamepad_service.dart) | 335 | `GamepadInputBridge` |
+| [`lib/services/mission_catalog_service.dart`](lib/services/mission_catalog_service.dart) | 108 | `MissionCatalogService` |
 | [`lib/services/records_repository.dart`](lib/services/records_repository.dart) | 1432 | `SessionPreferences`, `GhostFrame`, `GhostTrajectory`, `MapRecord`, `KeyValueStore`, `InMemoryKeyValueStore`, `MethodChannelKeyValueStore`, `RecordsRepository`, `enum MedalTier` |
-| [`lib/services/remote_catalog_service.dart`](lib/services/remote_catalog_service.dart) | 490 | `RemoteCatalogPolicy`, `RemoteCatalogPayload`, `RemoteCatalogService` |
+| [`lib/services/remote_catalog_service.dart`](lib/services/remote_catalog_service.dart) | 505 | `RemoteCatalogPolicy`, `RemoteCatalogPayload`, `RemoteCatalogService` |
 
 ### `lib/simulation/`
 
 | Arquivo | Linhas | Classes / Enums Públicos |
 |---|---:|---|
+| [`lib/simulation/daily_contract_generator.dart`](lib/simulation/daily_contract_generator.dart) | 133 | `DailyContract`, `DailyContractGenerator` |
 | [`lib/simulation/flight_physics.dart`](lib/simulation/flight_physics.dart) | 12 | — |
 | [`lib/simulation/freestyle_manager.dart`](lib/simulation/freestyle_manager.dart) | 482 | `FreestyleChallenge`, `FreestyleManager` |
 | [`lib/simulation/game_mode_session.dart`](lib/simulation/game_mode_session.dart) | 239 | `GameModeSession`, `GameModeSessionAdapter`, `FreeFlightSession`, `GateRaceSession`, `TimeAttackSession`, `FreestyleSession`, `MissionSession`, `TrainingSession`, `GameModeSessionFactory`, `enum SimulatorMode` |
@@ -109,7 +112,7 @@
 | [`lib/simulation/mission_radio_evaluator.dart`](lib/simulation/mission_radio_evaluator.dart) | 426 | `MissionRadioAssessment`, `MissionRadioEvaluator`, `MissionEligibilityService` |
 | [`lib/simulation/quadrotor_physics_6dof.dart`](lib/simulation/quadrotor_physics_6dof.dart) | 1295 | `AcroSettings`, `Vec3`, `Quat`, `DronePhysicsParams`, `PilotStickInput`, `PhysicsSnapshot`, `QuadrotorPhysicsEngine`, `enum FlightControlMode`, `enum AcroRatePreset` |
 | [`lib/simulation/race_manager.dart`](lib/simulation/race_manager.dart) | 377 | `RaceManager`, `enum RaceStatus` |
-| [`lib/simulation/simulator_controller.dart`](lib/simulation/simulator_controller.dart) | 3764 | `ReplayMarker`, `SimulatorController`, `enum AutoManeuverType`, `enum SimulatorStatus` |
+| [`lib/simulation/simulator_controller.dart`](lib/simulation/simulator_controller.dart) | 3786 | `ReplayMarker`, `SimulatorController`, `enum AutoManeuverType`, `enum SimulatorStatus` |
 | [`lib/simulation/training_manager.dart`](lib/simulation/training_manager.dart) | 414 | `TrainingManager` |
 | [`lib/simulation/world_generator.dart`](lib/simulation/world_generator.dart) | 1180 | `WorldGenerator`, `enum WorldScenario` |
 
@@ -117,9 +120,10 @@
 
 | Arquivo | Linhas | Classes / Enums Públicos |
 |---|---:|---|
-| [`lib/ui/screens/home_menu_screen.dart`](lib/ui/screens/home_menu_screen.dart) | 2667 | `HomeMenuScreen` |
-| [`lib/ui/screens/workshop_screen.dart`](lib/ui/screens/workshop_screen.dart) | 2351 | `WorkshopScreen` |
+| [`lib/ui/screens/home_menu_screen.dart`](lib/ui/screens/home_menu_screen.dart) | 2781 | `HomeMenuScreen`, `enum HomeSectionTab` |
+| [`lib/ui/screens/workshop_screen.dart`](lib/ui/screens/workshop_screen.dart) | 2388 | `WorkshopScreen` |
 | [`lib/ui/theme/app_theme.dart`](lib/ui/theme/app_theme.dart) | 116 | `AppColors`, `AppTypography`, `AppTheme` |
+| [`lib/ui/widgets/campaign_missions_tab.dart`](lib/ui/widgets/campaign_missions_tab.dart) | 694 | `CampaignMissionsTab` |
 
 ### `lib/widgets/`
 
@@ -157,7 +161,7 @@
 
 | Arquivo de Teste | Linhas |
 |---|---:|
-| [`test/battery_gps_parts_test.dart`](test/battery_gps_parts_test.dart) | 606 |
+| [`test/battery_gps_parts_test.dart`](test/battery_gps_parts_test.dart) | 608 |
 | [`test/block1_improvements_test.dart`](test/block1_improvements_test.dart) | 413 |
 | [`test/block2_gameplay_test.dart`](test/block2_gameplay_test.dart) | 437 |
 | [`test/block3_controls_and_visuals_test.dart`](test/block3_controls_and_visuals_test.dart) | 434 |
@@ -170,7 +174,8 @@
 | [`test/block6_services_and_widgets_test.dart`](test/block6_services_and_widgets_test.dart) | 601 |
 | [`test/block6_ui_components_test.dart`](test/block6_ui_components_test.dart) | 244 |
 | [`test/camera_mode_toggle_test.dart`](test/camera_mode_toggle_test.dart) | 214 |
-| [`test/campaign_progression_test.dart`](test/campaign_progression_test.dart) | 687 |
+| [`test/campaign_progression_test.dart`](test/campaign_progression_test.dart) | 691 |
+| [`test/campaign_ui_and_contracts_test.dart`](test/campaign_ui_and_contracts_test.dart) | 183 |
 | [`test/crash_physics_test.dart`](test/crash_physics_test.dart) | 134 |
 | [`test/delivery_and_filming_missions_test.dart`](test/delivery_and_filming_missions_test.dart) | 291 |
 | [`test/flight_map_test.dart`](test/flight_map_test.dart) | 84 |
@@ -179,7 +184,7 @@
 | [`test/fpv_camera_view_test.dart`](test/fpv_camera_view_test.dart) | 502 |
 | [`test/fpv_osd_and_gimbal_test.dart`](test/fpv_osd_and_gimbal_test.dart) | 336 |
 | [`test/game_hud_test.dart`](test/game_hud_test.dart) | 130 |
-| [`test/garage_workshop_radio_test.dart`](test/garage_workshop_radio_test.dart) | 985 |
+| [`test/garage_workshop_radio_test.dart`](test/garage_workshop_radio_test.dart) | 991 |
 | [`test/geofence_validator_test.dart`](test/geofence_validator_test.dart) | 107 |
 | [`test/ground_map_projection_test.dart`](test/ground_map_projection_test.dart) | 217 |
 | [`test/hud_layout_test.dart`](test/hud_layout_test.dart) | 190 |
@@ -188,6 +193,7 @@
 | [`test/maps_and_scenarios_v2_test.dart`](test/maps_and_scenarios_v2_test.dart) | 281 |
 | [`test/maps_missions_ui_test.dart`](test/maps_missions_ui_test.dart) | 253 |
 | [`test/mini_map_widget_test.dart`](test/mini_map_widget_test.dart) | 127 |
+| [`test/mission_catalog_and_objectives_test.dart`](test/mission_catalog_and_objectives_test.dart) | 171 |
 | [`test/mission_radio_gate_test.dart`](test/mission_radio_gate_test.dart) | 456 |
 | [`test/new_features_and_home_test.dart`](test/new_features_and_home_test.dart) | 591 |
 | [`test/pilot_interface_test.dart`](test/pilot_interface_test.dart) | 286 |
@@ -199,6 +205,6 @@
 | [`test/six_dof_integration_test.dart`](test/six_dof_integration_test.dart) | 119 |
 | [`test/third_person_integration_test.dart`](test/third_person_integration_test.dart) | 149 |
 | [`test/widget_test.dart`](test/widget_test.dart) | 97 |
-| [`test/workshop_and_coins_test.dart`](test/workshop_and_coins_test.dart) | 799 |
+| [`test/workshop_and_coins_test.dart`](test/workshop_and_coins_test.dart) | 803 |
 | [`test/world_3d_view_test.dart`](test/world_3d_view_test.dart) | 178 |
 | [`test/world_collision_test.dart`](test/world_collision_test.dart) | 442 |

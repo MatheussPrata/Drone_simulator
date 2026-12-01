@@ -617,6 +617,8 @@ void main() {
         () async {
       final repo = RecordsRepository(store: InMemoryKeyValueStore());
       await repo.loadAll();
+      await repo.savePilotProgress(
+          repo.pilotProgress.copyWith(devUnlockAll: true));
       await repo.addCoins(5000);
       final controller = SimulatorController(records: repo);
       addTearDown(controller.dispose);
@@ -746,6 +748,8 @@ void main() {
 
       final repo = RecordsRepository(store: InMemoryKeyValueStore());
       await repo.loadAll();
+      await repo.savePilotProgress(
+          repo.pilotProgress.copyWith(devUnlockAll: true));
       await repo.addCoins(5000);
       final controller = SimulatorController(records: repo);
       addTearDown(controller.dispose);
@@ -814,6 +818,8 @@ void main() {
 
       final repo = RecordsRepository(store: InMemoryKeyValueStore());
       await repo.loadAll();
+      await repo.savePilotProgress(
+          repo.pilotProgress.copyWith(devUnlockAll: true));
       await repo.addCoins(5000);
 
       await tester.pumpWidget(

@@ -513,6 +513,8 @@ void main() {
 
       final repo = RecordsRepository(store: InMemoryKeyValueStore());
       await repo.loadAll();
+      await repo.savePilotProgress(
+          repo.pilotProgress.copyWith(devUnlockAll: true));
       await repo.addCoins(2000);
 
       await tester.pumpWidget(

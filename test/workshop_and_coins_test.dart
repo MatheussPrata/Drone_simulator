@@ -307,6 +307,8 @@ void main() {
       final store = InMemoryKeyValueStore();
       final repo = RecordsRepository(store: store, infiniteCoins: true);
       await repo.loadAll();
+      await repo.savePilotProgress(
+          repo.pilotProgress.copyWith(devUnlockAll: true));
       await repo.addCoins(500);
 
       expect(repo.infiniteCoins, isTrue);
@@ -625,6 +627,8 @@ void main() {
       final repo = RecordsRepository(
           store: InMemoryKeyValueStore(), infiniteCoins: false);
       await repo.loadAll();
+      await repo.savePilotProgress(
+          repo.pilotProgress.copyWith(devUnlockAll: true));
       await repo.addCoins(500);
 
       DroneModel? lastSelected;

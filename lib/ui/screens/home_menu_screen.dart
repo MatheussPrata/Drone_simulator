@@ -5,13 +5,16 @@ import 'package:flutter/services.dart';
 import 'package:drone_simulator/main.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/models/flight_map.dart';
+import 'package:drone_simulator/models/mission_objective.dart';
 import 'package:drone_simulator/models/radio.dart';
 import 'package:drone_simulator/models/workshop.dart';
+import 'package:drone_simulator/services/mission_catalog_service.dart';
 import 'package:drone_simulator/services/records_repository.dart';
 import 'package:drone_simulator/services/remote_catalog_service.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
 import 'package:drone_simulator/simulation/world_generator.dart';
 import 'package:drone_simulator/ui/screens/workshop_screen.dart';
+import 'package:drone_simulator/ui/widgets/campaign_missions_tab.dart';
 import 'package:drone_simulator/widgets/game_hud_overlay.dart';
 import 'package:drone_simulator/widgets/unified_settings_sheet.dart';
 
@@ -33,9 +36,12 @@ class HomeMenuScreen extends StatefulWidget {
   State<HomeMenuScreen> createState() => _HomeMenuScreenState();
 }
 
+enum HomeSectionTab { freeFlight, campaign }
+
 class _HomeMenuScreenState extends State<HomeMenuScreen> {
   late final RecordsRepository _records;
 
+  HomeSectionTab _activeHomeTab = HomeSectionTab.freeFlight;
   SimulatorMode _selectedMode = SimulatorMode.gateRace;
   FlightMap _selectedMap = FlightMap.dronePark;
   DroneModel _selectedModel = WorkshopCatalog.byId('fpv_racer') ??
@@ -85,7 +91,10 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
     _isLoading = true;
     _loadError = null;
     try {
-      await _records.loadAll();
+      await Future.wait([
+        _records.loadAll(),
+        MissionCatalogService.instance.ensureLoaded(),
+      ]);
       if (!mounted) return;
       setState(() {
         _selectedModel = _records.selectedDroneModel;
@@ -404,6 +413,25 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
   void _toggleHaptics() {
     setState(() => _hapticsEnabled = !_hapticsEnabled);
     _persistSessionPreferences();
+  }
+
+  Future<void> _startCampaignMission(CampaignMissionDef mission) async {
+    final map = FlightMap.availableMaps.firstWhere(
+      (m) => m.id == mission.mapId,
+      orElse: () => _selectedMap,
+    );
+    setState(() {
+      _selectedMap = map;
+      _selectedMode = SimulatorMode.missions;
+      _selectedMissionId = mission.id;
+      if (mission.weatherPreset != null) {
+        _weatherProfile = WeatherProfile.forPreset(mission.weatherPreset!);
+      }
+      if (mission.timeOfDayPreset != null) {
+        _selectedTimeOfDay = mission.timeOfDayPreset!;
+      }
+    });
+    await _startFlight();
   }
 
   Future<void> _startFlight() async {
@@ -1340,18 +1368,93 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                 ],
                 const SizedBox(height: 10),
                 Expanded(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(flex: 42, child: _buildModesColumn()),
-                      const SizedBox(width: 12),
-                      Expanded(flex: 58, child: _buildSetupColumn()),
-                    ],
-                  ),
+                  child: _activeHomeTab == HomeSectionTab.campaign
+                      ? CampaignMissionsTab(
+                          records: _records,
+                          onStartMission: _startCampaignMission,
+                          onOpenWorkshopRadio: _openWorkshop,
+                        )
+                      : Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(flex: 42, child: _buildModesColumn()),
+                            const SizedBox(width: 12),
+                            Expanded(flex: 58, child: _buildSetupColumn()),
+                          ],
+                        ),
                 ),
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHomeSectionTabs() {
+    final progress = _records.pilotProgress;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _homeTabButton(
+          key: const Key('home_tab_campaign'),
+          icon: Icons.military_tech_rounded,
+          label: 'CAMPANHA ★${progress.totalStars}',
+          selected: _activeHomeTab == HomeSectionTab.campaign,
+          accent: Colors.tealAccent,
+          onTap: () => setState(() => _activeHomeTab = HomeSectionTab.campaign),
+        ),
+        const SizedBox(width: 6),
+        _homeTabButton(
+          key: const Key('home_tab_free_flight'),
+          icon: Icons.flight_rounded,
+          label: 'VOO LIVRE',
+          selected: _activeHomeTab == HomeSectionTab.freeFlight,
+          accent: Colors.cyanAccent,
+          onTap: () =>
+              setState(() => _activeHomeTab = HomeSectionTab.freeFlight),
+        ),
+      ],
+    );
+  }
+
+  Widget _homeTabButton({
+    required Key key,
+    required IconData icon,
+    required String label,
+    required bool selected,
+    required Color accent,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      key: key,
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(9),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? accent.withOpacity(0.18) : Colors.white.withOpacity(0.04),
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(
+            color: selected ? accent : Colors.white12,
+            width: selected ? 1.4 : 1.0,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: selected ? accent : Colors.white60),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                color: selected ? accent : Colors.white70,
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 0.4,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -1442,6 +1545,8 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
             ],
           ),
         ),
+        const SizedBox(width: 10),
+        _buildHomeSectionTabs(),
       ],
     );
   }
@@ -2507,6 +2612,15 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                       ),
                     ),
                   ),
+                  if (!_records.isMapUnlockedInCampaign(map.id))
+                    const Padding(
+                      padding: EdgeInsets.only(right: 3),
+                      child: Icon(
+                        Icons.lock_outline_rounded,
+                        size: 11,
+                        color: Colors.amberAccent,
+                      ),
+                    ),
                   _medalBadge(medal),
                 ],
               ),

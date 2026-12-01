@@ -3,9 +3,11 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
+import 'package:drone_simulator/models/mission_objective.dart';
 import 'package:drone_simulator/models/radio.dart';
 import 'package:drone_simulator/models/workshop.dart';
 import 'package:drone_simulator/models/workshop_parts.dart';
+import 'package:drone_simulator/services/mission_catalog_service.dart';
 
 class RemoteCatalogPolicy {
   final bool? defaultAllUnlocked;
@@ -64,6 +66,7 @@ class RemoteCatalogPayload {
   final List<GpsPart> gpsModules;
   final List<DecalStyle> decals;
   final List<RadioModel> radios;
+  final List<CampaignMissionDef> campaignMissions;
 
   RemoteCatalogPayload({
     this.schemaVersion = currentSchemaVersion,
@@ -78,6 +81,7 @@ class RemoteCatalogPayload {
     this.gpsModules = const [],
     this.decals = const [],
     this.radios = const [],
+    this.campaignMissions = const [],
   });
 
   Map<String, dynamic> toJson() => {
@@ -93,6 +97,9 @@ class RemoteCatalogPayload {
         'gpsModules': gpsModules.map((part) => part.toJson()).toList(),
         'decals': decals.map((part) => part.toJson()).toList(),
         'radios': radios.map((radio) => radio.toJson()).toList(),
+        if (campaignMissions.isNotEmpty)
+          'campaignMissions':
+              campaignMissions.map((m) => m.toJson()).toList(),
       };
 
   factory RemoteCatalogPayload.fromJson(Map<String, dynamic> json) {
@@ -140,6 +147,10 @@ class RemoteCatalogPayload {
       gpsModules: parseList<GpsPart>(json['gpsModules'], GpsPart.fromJson),
       decals: parseList<DecalStyle>(json['decals'], DecalStyle.fromJson),
       radios: parseList<RadioModel>(json['radios'], RadioModel.fromJson),
+      campaignMissions: parseList<CampaignMissionDef>(
+        json['campaignMissions'],
+        CampaignMissionDef.fromJson,
+      ),
     );
   }
 }
@@ -271,6 +282,10 @@ class RemoteCatalogService {
             (r) => r.id,
           ),
         );
+      }
+      if (payload.campaignMissions.isNotEmpty) {
+        MissionCatalogService.instance
+            .applyRemoteMissions(payload.campaignMissions);
       }
     } catch (_) {
       snapshot.restore();

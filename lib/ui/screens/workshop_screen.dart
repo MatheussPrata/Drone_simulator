@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:drone_simulator/models/campaign_progression.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/models/radio.dart';
 import 'package:drone_simulator/models/workshop.dart';
@@ -193,6 +194,14 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     }
 
     if (_state.canPurchase(model)) {
+      if (!widget.records.isDroneUnlockedInCampaign(model.id) &&
+          !_state.allDronesUnlocked) {
+        _showSnack(
+          CampaignCatalog.requirementFor(model.id).describeRequirement(),
+          backgroundColor: Colors.amber.shade800,
+        );
+        return;
+      }
       final confirmed = await _confirmPaidPurchase(
         itemName: model.name,
         price: model.priceCoins,
@@ -285,6 +294,13 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
   }) async {
     final owned = _state.isPartOwned(partId) || _state.allDronesUnlocked;
     if (!owned) {
+      if (!widget.records.isPartUnlockedInCampaign(partId)) {
+        _showSnack(
+          CampaignCatalog.requirementFor(partId).describeRequirement(),
+          backgroundColor: Colors.amber.shade800,
+        );
+        return;
+      }
       if (!_state.canAfford(price)) {
         _showSnack(
           'Moedas insuficientes para esta peça.',
@@ -323,6 +339,14 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     if (_radioState.isOwned(radio.id)) {
       ok = await widget.records.selectRadio(radio.id);
     } else {
+      if (!widget.records.isRadioUnlockedInCampaign(radio.id) &&
+          !_state.allDronesUnlocked) {
+        _showSnack(
+          CampaignCatalog.requirementFor(radio.id).describeRequirement(),
+          backgroundColor: Colors.amber.shade800,
+        );
+        return;
+      }
       final confirmed = await _confirmPaidPurchase(
         itemName: radio.name,
         price: radio.priceCoins,
@@ -804,7 +828,11 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     final model = _focusedModel;
     final isEquipped = state.selectedDroneModelId == model.id;
     final isUnlocked = state.isUnlocked(model);
-    final canBuy = state.canPurchase(model);
+    final isCampaignUnlocked =
+        widget.records.isDroneUnlockedInCampaign(model.id) ||
+            state.allDronesUnlocked ||
+            isUnlocked;
+    final canBuy = isCampaignUnlocked && state.canPurchase(model);
 
     final String actionLabel;
     final Color actionBg;
@@ -821,6 +849,15 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
       actionBg = Colors.cyanAccent;
       actionFg = const Color(0xFF04131E);
       onAction = _handlePrimaryAction;
+    } else if (!isCampaignUnlocked) {
+      actionLabel =
+          '🔒 ${CampaignCatalog.requirementFor(model.id).describeRequirement()}';
+      actionBg = Colors.amberAccent.withOpacity(0.14);
+      actionFg = Colors.amberAccent;
+      onAction = () => _showSnack(
+            CampaignCatalog.requirementFor(model.id).describeRequirement(),
+            backgroundColor: Colors.amber.shade800,
+          );
     } else if (canBuy) {
       actionLabel = 'COMPRAR · ${model.priceCoins} 🪙';
       actionBg = Colors.amberAccent;

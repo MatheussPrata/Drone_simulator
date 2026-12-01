@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:drone_simulator/models/campaign_progression.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/models/race_course.dart';
 import 'package:drone_simulator/models/radio.dart';
@@ -9,6 +10,7 @@ import 'package:drone_simulator/models/time_of_day_preset.dart';
 import '../models/workshop.dart';
 import 'package:drone_simulator/models/workshop_parts.dart';
 import 'package:drone_simulator/services/feedback_service.dart';
+import 'package:drone_simulator/services/mission_catalog_service.dart';
 import 'package:drone_simulator/services/records_repository.dart';
 import 'package:drone_simulator/simulation/flight_physics.dart';
 import 'package:drone_simulator/simulation/freestyle_manager.dart';
@@ -1416,21 +1418,41 @@ class SimulatorController extends ChangeNotifier {
       manager.mission.mapId,
       manager.mission.id,
     );
+    final campaignDef =
+        MissionCatalogService.instance.missionById(manager.mission.id);
+    final stars = campaignDef != null
+        ? campaignDef.starsForTime(manager.elapsedSeconds)
+        : _missionStars(manager);
     records
         .saveMissionCompleted(
       mapId: manager.mission.mapId,
       missionId: manager.mission.id,
-      stars: _missionStars(manager),
+      stars: stars,
       score: manager.score,
     )
         .then((_) async {
       if (_disposed) return;
-      final reward = CoinRewardCalculator.forMission(
-        isFirstCompletion: isFirstCompletion,
-        kind: manager.mission.kind,
-        tier: manager.mission.tier,
-        cargoMassKg: manager.mission.cargoMassKg,
+      await records.recordCampaignMissionResult(
+        missionId: manager.mission.id,
+        stars: stars,
+        xpEarned: isFirstCompletion
+            ? (campaignDef?.rewardXp ?? CampaignCatalog.missionXp)
+            : 15,
+        newlyUnlockedIds:
+            campaignDef?.unlockedIds ?? const <String>[],
+        grantedItemIds: isFirstCompletion
+            ? (campaignDef?.grantedItemIds ?? const <String>[])
+            : const <String>[],
       );
+      if (_disposed) return;
+      final reward = isFirstCompletion && campaignDef != null
+          ? campaignDef.rewardCoins
+          : CoinRewardCalculator.forMission(
+              isFirstCompletion: isFirstCompletion,
+              kind: manager.mission.kind,
+              tier: manager.mission.tier,
+              cargoMassKg: manager.mission.cargoMassKg,
+            );
       if (reward > 0) {
         await records.addCoins(reward);
         if (_disposed) return;
