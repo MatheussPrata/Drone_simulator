@@ -1,6 +1,6 @@
 # Mapeamento do Projeto — Drone Simulator
 
-> Gerado automaticamente pela skill `project-map-sync` em **2026-12-03 21:46 UTC**.
+> Gerado automaticamente pela skill `project-map-sync` em **2026-12-03 23:31 UTC**.
 > Para atualizar após mudanças no código, execute: `python3 .agents/skills/project-map-sync/scripts/update_project_map.py`
 
 ## Visão Geral Quantitativa
@@ -8,7 +8,7 @@
 | Métrica | Valor |
 |---|---:|
 | Arquivos Dart em `lib/` | 68 (40,593 linhas) |
-| Cena 3D (`assets/scene3d/index.html`) | 7,106 linhas |
+| Cena 3D (`assets/scene3d/index.html`) | 7,134 linhas |
 | Arquivos de teste em `test/` | 48 (15,043 linhas) |
 | Mapas jogáveis (`FlightMap`) | 6 |
 | Tipos de missão (`MissionKind`) | 6 |
@@ -161,7 +161,7 @@
 
 ## Cena 3D, Catálogo OTA & CI/CD
 
-- **Cena 3D:** [`assets/scene3d/index.html`](assets/scene3d/index.html) (7106 linhas)
+- **Cena 3D:** [`assets/scene3d/index.html`](assets/scene3d/index.html) (7134 linhas)
   - Bridge JS (`window.*`): `applyFrameState`, `loadMapScenario`, `loadWorldObstacles`, `resetWorkshopCamera`, `setAudioMixer`, `setAudioSuspended`, `setDroneAppearance`, `setDroneModel`, `setLightingPreset`, `setRenderingPaused`, `setVisualEffects`, `setWaterZones`, `setWeatherState`, `setWorkshopAutoRotate`, `setWorkshopPreviewMode`, `showMapBanner`, `triggerSoundEffect`, `triggerWaterSplash`, `updateDroneState`, `updateMissionState`, `updateMovingObstacles`, `updateRaceState`
 - **Catálogo OTA:** [`catalog/workshop_catalog.json`](catalog/workshop_catalog.json)
 - **Workflow CI:** [`.github/workflows/build_android.yml`](.github/workflows/build_android.yml)

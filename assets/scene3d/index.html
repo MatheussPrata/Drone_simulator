@@ -551,7 +551,7 @@
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.06;
+      renderer.toneMappingExposure = 0.96;
       container.appendChild(renderer.domElement);
 
       var maxTextureAnisotropy = Math.min(
@@ -562,11 +562,11 @@
       );
 
       // ── Iluminação Atmosférica, IBL Procedural e Ciclo Dia/Pôr do Sol/Noite ──
-      var hemiLight = new THREE.HemisphereLight(0xdff0ff, 0x3d502a, 0.72);
+      var hemiLight = new THREE.HemisphereLight(0xdff0ff, 0x3d502a, 0.55);
       hemiLight.position.set(0, 500, 0);
       scene.add(hemiLight);
 
-      var sunLight = new THREE.DirectionalLight(0xfffaee, 1.32);
+      var sunLight = new THREE.DirectionalLight(0xfffaee, 1.15);
       sunLight.position.set(160, 340, 180);
       sunLight.castShadow = true;
       sunLight.shadow.mapSize.width = 2048;
@@ -581,7 +581,7 @@
       scene.add(sunLight);
 
       // Luz de preenchimento celeste oposta ao sol para suavizar sombras duras.
-      var rimFillLight = new THREE.DirectionalLight(0x9bc4f0, 0.34);
+      var rimFillLight = new THREE.DirectionalLight(0x9bc4f0, 0.25);
       rimFillLight.position.set(-180, 160, -140);
       scene.add(rimFillLight);
 
@@ -687,18 +687,45 @@
       skyDome.renderOrder = -10;
       scene.add(skyDome);
 
-      // IBL procedural via PMREMGenerator (atualizado apenas ao trocar cenário/horário).
+      // IBL procedural via PMREMGenerator (MeshBasicMaterial com encodings_fragment para RGBE no Three.js r128).
       var pmremGenerator = typeof THREE.PMREMGenerator === 'function'
         ? new THREE.PMREMGenerator(renderer)
         : null;
+      var envSkyCanvas = document.createElement('canvas');
+      envSkyCanvas.width = 64;
+      envSkyCanvas.height = 64;
+      var envSkyTex = new THREE.CanvasTexture(envSkyCanvas);
+      envSkyTex.encoding = THREE.sRGBEncoding;
+      var envSkyMat = new THREE.MeshBasicMaterial({
+        side: THREE.BackSide,
+        map: envSkyTex,
+        toneMapped: false
+      });
       var envScene = new THREE.Scene();
       var envSkyMesh = new THREE.Mesh(
         new THREE.SphereGeometry(12, 16, 12),
-        skyMat
+        envSkyMat
       );
       envScene.add(envSkyMesh);
       var envRenderTarget = null;
       var lastEnvKey = '';
+
+      function paintEnvSkyTexture() {
+        var ctx = envSkyCanvas.getContext('2d');
+        if (!ctx) return;
+        var iblScale = currentLightingPreset === 'night' ? 0.38 : 0.48;
+        var z = skyUniforms.uZenithColor.value.clone().multiplyScalar(iblScale);
+        var h = skyUniforms.uHorizonColor.value.clone().multiplyScalar(iblScale);
+        var g = skyUniforms.uGroundColor.value.clone().multiplyScalar(iblScale * 0.72);
+        var grad = ctx.createLinearGradient(0, 0, 0, envSkyCanvas.height);
+        grad.addColorStop(0.0, '#' + z.getHexString());
+        grad.addColorStop(0.48, '#' + h.getHexString());
+        grad.addColorStop(0.56, '#' + g.getHexString());
+        grad.addColorStop(1.0, '#' + g.getHexString());
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, envSkyCanvas.width, envSkyCanvas.height);
+        envSkyTex.needsUpdate = true;
+      }
 
       function updateSkyEnvironmentMap(force) {
         if (!pmremGenerator ||
@@ -709,6 +736,7 @@
         if (!force && key === lastEnvKey && envRenderTarget) return;
         lastEnvKey = key;
         try {
+          paintEnvSkyTexture();
           var nextTarget = pmremGenerator.fromScene(envScene, 0.04);
           if (envRenderTarget && envRenderTarget.dispose) {
             envRenderTarget.dispose();
@@ -1815,14 +1843,14 @@
           }
           hemiLight.color.setHex(0x3a588a);
           hemiLight.groundColor.setHex(0x101820);
-          hemiLight.intensity = 0.42;
+          hemiLight.intensity = 0.36;
           sunLight.color.setHex(0x8db0e0);
-          sunLight.intensity = 0.48;
+          sunLight.intensity = 0.45;
           sunLightOffset.set(-140, 260, -160);
           applySunLightPosition();
           rimFillLight.color.setHex(0x2d486f);
-          rimFillLight.intensity = 0.22;
-          renderer.toneMappingExposure = 0.96;
+          rimFillLight.intensity = 0.18;
+          renderer.toneMappingExposure = 0.92;
           windowEmissive = 1.48;
           skyUniforms.uZenithColor.value.setHex(0x050a14);
           skyUniforms.uHorizonColor.value.setHex(0x13243d);
@@ -1840,14 +1868,14 @@
           }
           hemiLight.color.setHex(0xffc99e);
           hemiLight.groundColor.setHex(0x473026);
-          hemiLight.intensity = 0.66;
+          hemiLight.intensity = 0.52;
           sunLight.color.setHex(0xff9c52);
-          sunLight.intensity = 1.42;
+          sunLight.intensity = 1.25;
           sunLightOffset.set(-280, 120, 220);
           applySunLightPosition();
           rimFillLight.color.setHex(0x7c8cc4);
-          rimFillLight.intensity = 0.32;
-          renderer.toneMappingExposure = 1.12;
+          rimFillLight.intensity = 0.24;
+          renderer.toneMappingExposure = 1.00;
           windowEmissive = 0.72;
           skyUniforms.uZenithColor.value.setHex(0x3b4d7c);
           skyUniforms.uHorizonColor.value.setHex(0xf39e6c);
@@ -1863,14 +1891,14 @@
           }
           hemiLight.color.setHex(0xdff0ff);
           hemiLight.groundColor.setHex(0x3d502a);
-          hemiLight.intensity = 0.72;
+          hemiLight.intensity = 0.55;
           sunLight.color.setHex(0xfffaee);
-          sunLight.intensity = 1.32;
+          sunLight.intensity = 1.15;
           sunLightOffset.set(160, 340, 180);
           applySunLightPosition();
           rimFillLight.color.setHex(0x9bc4f0);
-          rimFillLight.intensity = 0.34;
-          renderer.toneMappingExposure = 1.06;
+          rimFillLight.intensity = 0.25;
+          renderer.toneMappingExposure = 0.96;
           windowEmissive = 0.08;
           skyUniforms.uZenithColor.value.copy(baseSky).lerp(new THREE.Color(0x2867b5), 0.55);
           skyUniforms.uHorizonColor.value.copy(baseSky).lerp(new THREE.Color(0xdceeff), 0.35);
