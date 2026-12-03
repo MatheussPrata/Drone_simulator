@@ -869,10 +869,15 @@ class FpvCameraPainter extends CustomPainter {
       final topSeg = projector.projectLine(x1, y1, maxAlt, x2, y2, maxAlt);
       final colSeg = projector.projectLine(x1, y1, 0.0, x1, y1, maxAlt);
 
-      if (bottomSeg != null)
+      if (bottomSeg != null) {
         canvas.drawLine(bottomSeg[0], bottomSeg[1], wirePaint);
-      if (topSeg != null) canvas.drawLine(topSeg[0], topSeg[1], wirePaint);
-      if (colSeg != null) canvas.drawLine(colSeg[0], colSeg[1], wirePaint);
+      }
+      if (topSeg != null) {
+        canvas.drawLine(topSeg[0], topSeg[1], wirePaint);
+      }
+      if (colSeg != null) {
+        canvas.drawLine(colSeg[0], colSeg[1], wirePaint);
+      }
 
       // Painel translúcido de parede
       final pB1 = projector.project(x1, y1, 0.0);
@@ -965,12 +970,15 @@ class FpvCameraPainter extends CustomPainter {
         final topCross =
             projector.projectLine(gx - 5.0, gy, 12.0, gx + 5.0, gy, 12.0);
 
-        if (leftPost != null)
+        if (leftPost != null) {
           canvas.drawLine(leftPost[0], leftPost[1], gatePaint);
-        if (rightPost != null)
+        }
+        if (rightPost != null) {
           canvas.drawLine(rightPost[0], rightPost[1], gatePaint);
-        if (topCross != null)
+        }
+        if (topCross != null) {
           canvas.drawLine(topCross[0], topCross[1], gatePaint);
+        }
 
         // Faixa de topo do portão
         final p1 = projector.project(gx - 5.0, gy, 10.0);

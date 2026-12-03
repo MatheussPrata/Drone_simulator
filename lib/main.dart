@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:drone_simulator/models/control_settings.dart';
@@ -25,11 +26,13 @@ import 'package:drone_simulator/widgets/world_3d_view.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-  SystemChrome.setPreferredOrientations([
-    DeviceOrientation.landscapeLeft,
-    DeviceOrientation.landscapeRight,
-  ]);
+  if (!kIsWeb) {
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    SystemChrome.setPreferredOrientations([
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+  }
   runApp(const DroneSimulatorApp(showHomeOnStart: true));
 }
 
@@ -112,6 +115,7 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen>
   bool _lastIsTrainingMode = false;
   ControlSettings _lastControlSettings = const ControlSettings();
   bool _isAppBackgrounded = false;
+  bool _showWebShortcutsHint = kIsWeb;
   Offset _leftStickOffset = Offset.zero;
   Offset _rightStickOffset = Offset.zero;
 
@@ -522,6 +526,66 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen>
                 ),
               ),
             ),
+
+            // ── Camada 6.5: Dica discreta de atalhos de teclado no Web Desktop ──
+            if (_showWebShortcutsHint &&
+                !_lastIsPaused &&
+                MediaQuery.sizeOf(context).width >= 820)
+              Positioned(
+                bottom: 14,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: Container(
+                    key: const Key('web_shortcuts_hint_pill'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xCC0D1622),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: Colors.cyanAccent.withOpacity(0.35),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.keyboard_alt_outlined,
+                          size: 14,
+                          color: Colors.cyanAccent,
+                        ),
+                        const SizedBox(width: 8),
+                        const Text(
+                          'WASD + Setas: Voar · Espaço: Decolar · L: Pousar · C: Câmera · M: Modo · H: RTH · P: Pausa',
+                          style: TextStyle(
+                            color: Colors.white70,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        InkWell(
+                          key: const Key('btn_dismiss_web_shortcuts_hint'),
+                          onTap: () => setState(() {
+                            _showWebShortcutsHint = false;
+                          }),
+                          child: const Padding(
+                            padding: EdgeInsets.all(2),
+                            child: Icon(
+                              Icons.close,
+                              size: 14,
+                              color: Colors.white54,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
 
             // ── Camada 7: Menu de Pausa Modal ──
             if (_lastIsPaused)

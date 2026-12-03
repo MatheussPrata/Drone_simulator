@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
-import 'package:flutter/services.dart';
 import 'package:drone_simulator/models/campaign_progression.dart';
 import 'package:drone_simulator/models/control_settings.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
@@ -12,8 +11,12 @@ import 'package:drone_simulator/models/weather_profile.dart';
 import 'package:drone_simulator/models/workshop.dart';
 import 'package:drone_simulator/models/workshop_parts.dart';
 import 'package:drone_simulator/services/backup_service.dart';
+import 'package:drone_simulator/services/key_value_store.dart';
+import 'package:drone_simulator/services/platform_key_value_store.dart';
 import 'package:drone_simulator/simulation/game_mode_session.dart';
 import 'package:drone_simulator/simulation/quadrotor_physics_6dof.dart';
+
+export 'package:drone_simulator/services/key_value_store.dart';
 
 /// Medalhas de desempenho para corridas cronometradas.
 enum MedalTier { none, bronze, silver, gold }
@@ -539,54 +542,13 @@ class MapRecord {
   }
 }
 
-/// Abstração simples de armazenamento chave-valor para persistência local.
-abstract class KeyValueStore {
-  Future<String?> getString(String key);
-  Future<void> setString(String key, String value);
-}
-
-/// Armazenamento em memória (usado em testes e fallback quando canal nativo indisponível).
-class InMemoryKeyValueStore implements KeyValueStore {
-  final Map<String, String> _data = {};
-
-  @override
-  Future<String?> getString(String key) async => _data[key];
-
-  @override
-  Future<void> setString(String key, String value) async {
-    _data[key] = value;
-  }
-}
-
-/// Implementação nativa Android via MethodChannel (SharedPreferences) com fallback seguro.
-class MethodChannelKeyValueStore implements KeyValueStore {
-  static const MethodChannel _channel =
-      MethodChannel('com.dronesim.drone_simulator/storage');
-  static final InMemoryKeyValueStore _fallback = InMemoryKeyValueStore();
-
-  @override
-  Future<String?> getString(String key) async {
-    try {
-      final val = await _channel.invokeMethod<String>('load', {'key': key});
-      return val ?? await _fallback.getString(key);
-    } catch (_) {
-      return _fallback.getString(key);
-    }
-  }
-
-  @override
-  Future<void> setString(String key, String value) async {
-    await _fallback.setString(key, value);
-    try {
-      await _channel.invokeMethod<bool>('save', {'key': key, 'value': value});
-    } catch (_) {
-      // Em testes unitários / headless sem Android host, mantém fallback em memória.
-    }
-  }
-}
-
 /// Repositório singleton/injetável de recordes, medalhas e trajetórias Ghost.
 class RecordsRepository {
+  /// Flag de build (`--dart-define=DEV_UNLOCK_ALL=true`) usada em builds
+  /// de teste/Web para liberar mapas, capítulos e itens da Oficina.
+  static const bool kDefaultDevUnlockAll =
+      bool.fromEnvironment('DEV_UNLOCK_ALL', defaultValue: false);
+
   static const String storageKey = 'drone_simulator_records_v1';
   static const String acroSettingsStorageKey =
       'drone_simulator_acro_settings_v1';
@@ -606,6 +568,7 @@ class RecordsRepository {
 
   final KeyValueStore _store;
   final bool? _infiniteCoinsOverride;
+  final bool? _devUnlockAllOverride;
   final Map<String, MapRecord> _records = {};
   final Set<String> _completedTrainingIds = <String>{};
   int _lastTrainingIndex = 0;
@@ -621,10 +584,17 @@ class RecordsRepository {
   WorkshopState _workshopState;
   bool _loaded = false;
 
-  RecordsRepository({KeyValueStore? store, bool? infiniteCoins})
-      : _store = store ?? MethodChannelKeyValueStore(),
+  RecordsRepository({
+    KeyValueStore? store,
+    bool? infiniteCoins,
+    bool? devUnlockAll,
+  })  : _store = store ?? createPlatformKeyValueStore(),
         _infiniteCoinsOverride = infiniteCoins,
-        _workshopState = WorkshopState(infiniteCoins: infiniteCoins);
+        _devUnlockAllOverride =
+            devUnlockAll ?? (kDefaultDevUnlockAll ? true : null),
+        _workshopState = WorkshopState(infiniteCoins: infiniteCoins) {
+    _pilotProgress = _applyDevUnlockOverride(_pilotProgress);
+  }
 
   bool get isLoaded => _loaded;
   Map<String, MapRecord> get allRecords => Map.unmodifiable(_records);
@@ -776,6 +746,7 @@ class RecordsRepository {
       }
     }
     await _migratePilotProgressFromExistingSave();
+    _pilotProgress = _applyDevUnlockOverride(_pilotProgress);
     _loaded = true;
   }
 
@@ -862,6 +833,12 @@ class RecordsRepository {
     final override = _infiniteCoinsOverride;
     if (override == null || state.infiniteCoins == override) return state;
     return state.copyWith(infiniteCoins: override);
+  }
+
+  PilotProgress _applyDevUnlockOverride(PilotProgress progress) {
+    final override = _devUnlockAllOverride;
+    if (override == null || progress.devUnlockAll == override) return progress;
+    return progress.copyWith(devUnlockAll: override);
   }
 
   /// Liga/desliga o modo de moedas infinitas, persistindo a escolha.
@@ -1047,10 +1024,10 @@ class RecordsRepository {
 
   /// Persiste o progresso do piloto na campanha.
   Future<void> savePilotProgress(PilotProgress progress) async {
-    _pilotProgress = progress;
+    _pilotProgress = _applyDevUnlockOverride(progress);
     await _store.setString(
       _pilotProgressKey,
-      jsonEncode(progress.toJson()),
+      jsonEncode(_pilotProgress.toJson()),
     );
   }
 
@@ -1275,6 +1252,7 @@ class RecordsRepository {
     // Saves v1 não possuem `pilotProgress`: o progresso é reconstruído a
     // partir dos recordes e do conteúdo já comprado na Oficina.
     await _migratePilotProgressFromExistingSave();
+    _pilotProgress = _applyDevUnlockOverride(_pilotProgress);
   }
 
   Future<void> _persist() async {

@@ -3,9 +3,10 @@ import 'dart:math';
 
 import 'package:drone_simulator/models/flight_map.dart';
 import 'package:drone_simulator/models/world_obstacle.dart';
+import 'package:drone_simulator/simulation/terrain_elevation.dart';
 
-/// Cenário geométrico/temático de um mapa de voo.
-enum WorldScenario { urban, forest, canyon, industrial, harbor, alpine }
+export 'package:drone_simulator/simulation/terrain_elevation.dart'
+    show TerrainElevation, WorldScenario;
 
 /// Gerador determinístico único da planta de obstáculos.
 ///
@@ -39,6 +40,10 @@ class WorldGenerator {
         return WorldScenario.urban;
     }
   }
+
+  /// Retorna a elevação determinística do terreno no ponto ([x], [y]) em metros.
+  static double terrainHeightAt(FlightMap map, double x, double y) =>
+      TerrainElevation.heightAt(scenarioFor(map), x, y);
 
   /// Retorna a planta de obstáculos do mapa (determinística e memoizada).
   static List<WorldObstacle> generateFor(FlightMap map) {
@@ -815,7 +820,7 @@ class WorldGenerator {
 
       // Lança do guindaste (mesma geometria desenhada pelo Three.js). É um
       // colisor suspenso: o drone passa por baixo, mas não atravessa a viga.
-      final half = craneWidth * 0.32;
+      const half = craneWidth * 0.32;
       final boomLen = max(16.0, craneWidth * 2.4);
       final jibMinX = craneX - boomLen * 0.32;
       final jibMaxX = craneX + boomLen - half;

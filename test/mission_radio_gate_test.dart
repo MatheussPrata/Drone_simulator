@@ -3,8 +3,6 @@ import 'package:drone_simulator/models/flight_map.dart';
 import 'package:drone_simulator/models/radio.dart';
 import 'package:drone_simulator/models/world_obstacle.dart';
 import 'package:drone_simulator/services/records_repository.dart';
-import 'package:drone_simulator/simulation/game_mode_session.dart';
-import 'package:drone_simulator/simulation/mission_radio_evaluator.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
 import 'package:drone_simulator/simulation/world_generator.dart';
 

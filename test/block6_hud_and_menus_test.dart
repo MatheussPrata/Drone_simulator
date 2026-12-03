@@ -1,10 +1,6 @@
-import 'package:drone_simulator/models/control_settings.dart';
 import 'package:drone_simulator/models/flight_map.dart';
-import 'package:drone_simulator/models/time_of_day_preset.dart';
-import 'package:drone_simulator/models/weather_profile.dart';
 import 'package:drone_simulator/models/world_obstacle.dart';
 import 'package:drone_simulator/services/records_repository.dart';
-import 'package:drone_simulator/simulation/quadrotor_physics_6dof.dart';
 import 'package:drone_simulator/simulation/race_manager.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
 import 'package:drone_simulator/simulation/world_generator.dart';

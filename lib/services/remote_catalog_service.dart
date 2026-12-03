@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
@@ -7,6 +6,7 @@ import 'package:drone_simulator/models/mission_objective.dart';
 import 'package:drone_simulator/models/radio.dart';
 import 'package:drone_simulator/models/workshop.dart';
 import 'package:drone_simulator/models/workshop_parts.dart';
+import 'package:drone_simulator/services/catalog_http_client.dart';
 import 'package:drone_simulator/services/mission_catalog_service.dart';
 
 class RemoteCatalogPolicy {
@@ -365,20 +365,7 @@ class RemoteCatalogService {
       return fetcher(target).timeout(timeout);
     }
 
-    final client = HttpClient()..connectionTimeout = timeout;
-    try {
-      final request = await client.getUrl(Uri.parse(target)).timeout(timeout);
-      final response = await request.close().timeout(timeout);
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw HttpException(
-          'Falha ao baixar catálogo remoto: HTTP ${response.statusCode}',
-          uri: Uri.parse(target),
-        );
-      }
-      return await utf8.decoder.bind(response).join().timeout(timeout);
-    } finally {
-      client.close(force: true);
-    }
+    return fetchCatalogUrl(target, timeout);
   }
 }
 

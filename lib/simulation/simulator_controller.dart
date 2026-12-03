@@ -6,7 +6,6 @@ import 'package:drone_simulator/models/campaign_progression.dart';
 import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/models/race_course.dart';
 import 'package:drone_simulator/models/radio.dart';
-import 'package:drone_simulator/models/time_of_day_preset.dart';
 import '../models/workshop.dart';
 import 'package:drone_simulator/models/workshop_parts.dart';
 import 'package:drone_simulator/services/feedback_service.dart';
@@ -14,7 +13,6 @@ import 'package:drone_simulator/services/mission_catalog_service.dart';
 import 'package:drone_simulator/services/records_repository.dart';
 import 'package:drone_simulator/simulation/flight_physics.dart';
 import 'package:drone_simulator/simulation/freestyle_manager.dart';
-import 'package:drone_simulator/simulation/game_mode_session.dart';
 import 'package:drone_simulator/simulation/quadrotor_physics_6dof.dart';
 import 'package:drone_simulator/simulation/race_manager.dart';
 
@@ -2649,7 +2647,9 @@ class SimulatorController extends ChangeNotifier {
     double north,
     double currentAltitude,
   ) {
-    double surface = 0.0;
+    final scenario = WorldGenerator.scenarioFor(activeMap);
+    double surface =
+        TerrainElevation.solidGroundHeightAt(scenario, east, north);
     final obstacles = WorldGenerator.generateFor(activeMap);
     for (final obstacle in obstacles) {
       if (!obstacle.isWalkableRoof) continue;
@@ -3516,11 +3516,36 @@ class SimulatorController extends ChangeNotifier {
     double normalY = 0.0;
     double normalZ = 0.0;
     double minClearance = 999.0;
+    final scenario = WorldGenerator.scenarioFor(activeMap);
     final trackClearance = _simulatorMode == SimulatorMode.freestyle;
     final nearObstacleDirs = <(double, double)>[];
 
     for (final WorldObstacle rawObstacle in obstacles) {
-      final obstacle = rawObstacle.atTime(_simulationTimeSec);
+      var obstacle = rawObstacle.atTime(_simulationTimeSec);
+      if (!rawObstacle.collisionOnly &&
+          !rawObstacle.isMoving &&
+          rawObstacle.baseHeight == 0.0 &&
+          (rawObstacle.type == ObstacleType.tree ||
+              rawObstacle.type == ObstacleType.rock)) {
+        final terrainOffset = TerrainElevation.solidGroundHeightAt(
+          scenario,
+          obstacle.x,
+          obstacle.y,
+        );
+        if (terrainOffset > 0.05) {
+          obstacle = WorldObstacle(
+            id: obstacle.id,
+            type: obstacle.type,
+            x: obstacle.x,
+            y: obstacle.y,
+            width: obstacle.width,
+            depth: obstacle.depth,
+            height: obstacle.height + terrainOffset,
+            baseHeight: terrainOffset,
+            radius: obstacle.radius,
+          );
+        }
+      }
       if (trackClearance && altitude < obstacle.height + 3.0) {
         final dxObs = obstacle.x - east;
         final dyObs = obstacle.y - north;

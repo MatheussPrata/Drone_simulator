@@ -7,6 +7,7 @@ import 'package:drone_simulator/services/feedback_service.dart';
 import 'package:drone_simulator/simulation/race_manager.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
 import 'package:drone_simulator/simulation/world_generator.dart';
+import 'package:drone_simulator/widgets/scene3d_web_bridge.dart';
 
 /// Widget de renderização do cenário 3D em Three.js local via WebView.
 ///
@@ -48,11 +49,16 @@ class World3dView extends StatefulWidget {
 
 class _World3dViewState extends State<World3dView> with WidgetsBindingObserver {
   WebViewController? _webViewController;
+  Scene3dWebController? _webBridgeController;
   bool _isPageLoaded = false;
   bool _hasLoadError = false;
   String? _loadErrorMessage;
   bool _isSending = false;
   bool _lifecyclePaused = false;
+  bool _audioUnlockedOnWeb = false;
+
+  bool get _hasBridge =>
+      _webViewController != null || _webBridgeController != null;
   String? _loadedScenarioId;
   String? _lastRaceMapId;
   String? _lastRaceVariantKey;
@@ -123,6 +129,30 @@ class _World3dViewState extends State<World3dView> with WidgetsBindingObserver {
       return;
     }
 
+    if (isScene3dWebSupported) {
+      _webBridgeController = Scene3dWebController(
+        onReady: () {
+          if (!mounted) return;
+          setState(() {
+            _isPageLoaded = true;
+            _hasLoadError = false;
+            _loadErrorMessage = null;
+          });
+          _resetSyncGuards();
+          _syncStateTo3d();
+        },
+        onError: (String message) {
+          if (!mounted) return;
+          setState(() {
+            _isPageLoaded = false;
+            _hasLoadError = true;
+            _loadErrorMessage = message;
+          });
+        },
+      );
+      return;
+    }
+
     // Em ambiente de testes sem plataforma nativa de WebView registrada,
     // não tenta instanciar para evitar asserções do Flutter Test.
     if (WebViewPlatform.instance == null) {
@@ -169,7 +199,9 @@ class _World3dViewState extends State<World3dView> with WidgetsBindingObserver {
       _isPageLoaded = false;
     });
     _resetSyncGuards();
-    if (_webViewController != null) {
+    if (_webBridgeController != null) {
+      _webBridgeController!.reload();
+    } else if (_webViewController != null) {
       _webViewController!
           .loadFlutterAsset('assets/scene3d/index.html')
           .catchError((Object error) {
@@ -206,23 +238,34 @@ class _World3dViewState extends State<World3dView> with WidgetsBindingObserver {
     _syncStateTo3d();
   }
 
+  void _invokeBridge(String fnName, dynamic arg, {String? errorLabel}) {
+    if (_webBridgeController != null) {
+      _webBridgeController!.callFunction(fnName, arg);
+      return;
+    }
+    if (_webViewController == null) return;
+    final jsArg =
+        arg is bool ? '$arg' : "'${arg.toString().replaceAll("'", "\\'")}'";
+    _webViewController!
+        .runJavaScript('window.$fnName($jsArg);')
+        .catchError((Object error) {
+      debugPrint('Erro ao enviar ${errorLabel ?? fnName} ao WebView: $error');
+    });
+  }
+
   /// Envia o preset de iluminação (day, sunset, night) quando mudar.
   void _pushLightingPreset() {
-    if (_webViewController == null) return;
+    if (!_hasBridge) return;
     final preset = widget.controller.timeOfDay;
     if (_lastLightingPreset == preset) return;
     _lastLightingPreset = preset;
 
-    _webViewController!
-        .runJavaScript("window.setLightingPreset('${preset.name}');")
-        .catchError((Object error) {
-      debugPrint('Erro ao enviar iluminação ao WebView: $error');
-    });
+    _invokeBridge('setLightingPreset', preset.name, errorLabel: 'iluminação');
   }
 
   /// Envia clima dinâmico (chuva, neblina, vento) quando o perfil mudar.
   void _pushWeatherState() {
-    if (_webViewController == null) return;
+    if (!_hasBridge) return;
     final weather = widget.controller.weatherProfile;
     if (_lastWeatherProfile == weather) return;
     _lastWeatherProfile = weather;
@@ -231,16 +274,12 @@ class _World3dViewState extends State<World3dView> with WidgetsBindingObserver {
         '{"rainIntensity":${weather.rainIntensity.toStringAsFixed(2)},'
         '"fogDensity":${weather.fogDensity.toStringAsFixed(2)},'
         '"windSpeedMs":${weather.baseWindMs.toStringAsFixed(2)}}';
-    _webViewController!
-        .runJavaScript("window.setWeatherState('$payload');")
-        .catchError((Object error) {
-      debugPrint('Erro ao enviar clima ao WebView: $error');
-    });
+    _invokeBridge('setWeatherState', payload, errorLabel: 'clima');
   }
 
   /// Envia o mixer de 3 canais de áudio quando mudar.
   void _pushAudioMixer() {
-    if (_webViewController == null) return;
+    if (!_hasBridge) return;
     final mixer = widget.controller.controlSettings.audioMixer;
     if (_lastAudioMixer == mixer) return;
     _lastAudioMixer = mixer;
@@ -248,61 +287,45 @@ class _World3dViewState extends State<World3dView> with WidgetsBindingObserver {
     final payload = '{"motors":${mixer.motorsVolume.toStringAsFixed(2)},'
         '"effects":${mixer.effectsVolume.toStringAsFixed(2)},'
         '"ambient":${mixer.ambientVolume.toStringAsFixed(2)}}';
-    _webViewController!
-        .runJavaScript("window.setAudioMixer('$payload');")
-        .catchError((Object error) {
-      debugPrint('Erro ao enviar mixer de áudio ao WebView: $error');
-    });
+    _invokeBridge('setAudioMixer', payload, errorLabel: 'mixer de áudio');
   }
 
   /// Envia opções de efeitos visuais (rastros e partículas de vento).
   void _pushVisualEffects() {
-    if (_webViewController == null) return;
+    if (!_hasBridge) return;
     final fx = widget.controller.controlSettings.visualEffects;
     if (_lastVisualEffects == fx) return;
     _lastVisualEffects = fx;
 
     final payload = '{"trailsEnabled":${fx.trailsEnabled},'
         '"windParticlesEnabled":${fx.windParticlesEnabled}}';
-    _webViewController!
-        .runJavaScript("window.setVisualEffects('$payload');")
-        .catchError((Object error) {
-      debugPrint('Erro ao enviar efeitos visuais ao WebView: $error');
-    });
+    _invokeBridge('setVisualEffects', payload, errorLabel: 'efeitos visuais');
   }
 
   /// Suspende/retoma o AudioContext quando o app vai a segundo plano ou pausa.
   void _pushAudioSuspended() {
-    if (!_isPageLoaded || _webViewController == null) return;
+    if (!_isPageLoaded || !_hasBridge) return;
     final suspended = widget.audioSuspended || widget.controller.isPaused;
     if (_lastAudioSuspended == suspended) return;
     _lastAudioSuspended = suspended;
 
-    _webViewController!
-        .runJavaScript('window.setAudioSuspended($suspended);')
-        .catchError((Object error) {
-      debugPrint('Erro ao suspender/retomar áudio no WebView: $error');
-    });
+    _invokeBridge('setAudioSuspended', suspended, errorLabel: 'áudio');
   }
 
   /// Suspende/retoma o loop requestAnimationFrame da cena Three.js.
   void _pushRenderingPaused() {
-    if (!_isPageLoaded || _webViewController == null) return;
+    if (!_isPageLoaded || !_hasBridge) return;
     final paused = widget.renderingPaused || _lifecyclePaused;
     if (_lastRenderingPaused == paused) return;
     _lastRenderingPaused = paused;
 
-    _webViewController!
-        .runJavaScript('window.setRenderingPaused($paused);')
-        .catchError((Object error) {
-      debugPrint('Erro ao pausar/retomar renderização no WebView: $error');
-    });
+    _invokeBridge('setRenderingPaused', paused, errorLabel: 'renderização');
   }
 
   /// Reconstrói a lista de obstáculos móveis (~20 Hz). Retorna null se não for
   /// hora de atualizar ou se a lista estiver vazia.
   String? _takeMovingObstaclesJson() {
-    if (_webViewController == null) return null;
+    if (!_hasBridge) return null;
     _movingObstaclesTickCounter++;
     if (_movingObstaclesTickCounter < 3) return null;
     _movingObstaclesTickCounter = 0;
@@ -343,7 +366,7 @@ class _World3dViewState extends State<World3dView> with WidgetsBindingObserver {
 
   /// Drena os eventos sonoros pendentes em um único lote JSON (ou null).
   String? _takeSoundEventsJson() {
-    if (_webViewController == null) return null;
+    if (!_hasBridge) return null;
     final events = widget.controller.feedback.drainPendingSounds();
     if (events.isEmpty) return null;
     final list = events
@@ -357,7 +380,7 @@ class _World3dViewState extends State<World3dView> with WidgetsBindingObserver {
 
   /// Envia a aparência completa da garagem (chassi, cores, peças e adesivos).
   void _pushDroneAppearance() {
-    if (_webViewController == null) return;
+    if (!_hasBridge) return;
     final tuning = widget.controller.droneTuning;
     final model = widget.controller.selectedDroneModel;
     final frameType = model.frameType.name;
@@ -430,17 +453,17 @@ class _World3dViewState extends State<World3dView> with WidgetsBindingObserver {
       'gpsVisualStyle': gpsPart.visualStyle,
       'gpsColorHex': gpsPart.defaultColorHex,
       'gpsAntennaScale': gpsPart.antennaScale,
-    }).replaceAll("'", "\\'");
-    _webViewController!
-        .runJavaScript("window.setDroneAppearance('$payload');")
-        .catchError((Object error) {
-      debugPrint('Erro ao enviar aparência do drone ao WebView: $error');
     });
+    _invokeBridge(
+      'setDroneAppearance',
+      payload,
+      errorLabel: 'aparência do drone',
+    );
   }
 
   /// Monta o JSON do circuito quando o estado mudou (ou null se nada mudou).
   String? _takeRaceStateJson() {
-    if (_webViewController == null) return null;
+    if (!_hasBridge) return null;
     final controller = widget.controller;
     final course = controller.raceCourse;
     final manager = controller.raceManager;
@@ -495,7 +518,7 @@ class _World3dViewState extends State<World3dView> with WidgetsBindingObserver {
 
   /// Monta o JSON da missão ativa quando o estado mudou (ou null).
   String? _takeMissionStateJson() {
-    if (_webViewController == null) return null;
+    if (!_hasBridge) return null;
     final controller = widget.controller;
     final mission = controller.activeMission;
     final manager = controller.missionManager;
@@ -548,26 +571,18 @@ class _World3dViewState extends State<World3dView> with WidgetsBindingObserver {
   /// Envia o cenário (tema do terreno + planta de obstáculos + zonas de água)
   /// sempre que o mapa ativo muda, mantendo 3D e colisão perfeitamente alinhados.
   void _pushObstacleLayout() {
-    if (_webViewController == null) return;
+    if (!_hasBridge) return;
     final map = widget.controller.activeMap;
     if (_loadedScenarioId == map.id) return;
     _loadedScenarioId = map.id;
 
-    final json = WorldGenerator.obstaclesJson(map).replaceAll("'", "\\'");
-    _webViewController!
-        .runJavaScript("window.loadMapScenario('$json');")
-        .catchError((Object error) {
-      debugPrint('Erro ao enviar obstáculos ao WebView: $error');
-    });
+    final json = WorldGenerator.obstaclesJson(map);
+    _invokeBridge('loadMapScenario', json, errorLabel: 'obstáculos');
 
     final waterJson = jsonEncode(
       widget.controller.waterZones.map((z) => z.toJson()).toList(),
-    ).replaceAll("'", "\\'");
-    _webViewController!
-        .runJavaScript("window.setWaterZones('$waterJson');")
-        .catchError((Object error) {
-      debugPrint('Erro ao enviar zonas de água ao WebView: $error');
-    });
+    );
+    _invokeBridge('setWaterZones', waterJson, errorLabel: 'zonas de água');
   }
 
   String _buildStatePayload() {
@@ -632,7 +647,7 @@ class _World3dViewState extends State<World3dView> with WidgetsBindingObserver {
   }
 
   void _syncStateTo3d() {
-    if (!_isPageLoaded || _webViewController == null) return;
+    if (!_isPageLoaded || !_hasBridge) return;
 
     _pushObstacleLayout();
     _pushLightingPreset();
@@ -642,6 +657,13 @@ class _World3dViewState extends State<World3dView> with WidgetsBindingObserver {
     _pushAudioSuspended();
     _pushRenderingPaused();
     _pushDroneAppearance();
+
+    if (_webBridgeController != null &&
+        !_audioUnlockedOnWeb &&
+        (widget.controller.isArmed || widget.controller.isReplaying)) {
+      _audioUnlockedOnWeb = true;
+      _webBridgeController!.unlockAudio();
+    }
 
     if (_isSending) return;
     _isSending = true;
@@ -661,7 +683,14 @@ class _World3dViewState extends State<World3dView> with WidgetsBindingObserver {
     if (soundsJson != null) frame.write(',"soundEvents":$soundsJson');
     frame.write('}');
 
-    final payload = frame.toString().replaceAll("'", "\\'");
+    final rawFrame = frame.toString();
+    if (_webBridgeController != null) {
+      _webBridgeController!.callFunction('applyFrameState', rawFrame);
+      _isSending = false;
+      return;
+    }
+
+    final payload = rawFrame.replaceAll("'", "\\'");
     _webViewController!
         .runJavaScript("window.applyFrameState('$payload');")
         .catchError((Object error) {
@@ -675,6 +704,8 @@ class _World3dViewState extends State<World3dView> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     widget.controller.removeListener(_onControllerTick);
+    _webBridgeController?.dispose();
+    _webBridgeController = null;
     _webViewController = null;
     _isPageLoaded = false;
     _isSending = false;
@@ -777,7 +808,7 @@ class _World3dViewState extends State<World3dView> with WidgetsBindingObserver {
       return _buildErrorFallback();
     }
 
-    if (_webViewController == null) {
+    if (!_hasBridge) {
       if (widget.initialLoadingOverride) {
         return Stack(
           fit: StackFit.expand,
@@ -804,10 +835,15 @@ class _World3dViewState extends State<World3dView> with WidgetsBindingObserver {
       children: [
         IgnorePointer(
           ignoring: true,
-          child: WebViewWidget(
-            key: const Key('world_3d_webview'),
-            controller: _webViewController!,
-          ),
+          child: _webBridgeController != null
+              ? Scene3dWebView(
+                  key: const Key('world_3d_webview'),
+                  controller: _webBridgeController!,
+                )
+              : WebViewWidget(
+                  key: const Key('world_3d_webview'),
+                  controller: _webViewController!,
+                ),
         ),
         if (!_isPageLoaded)
           IgnorePointer(

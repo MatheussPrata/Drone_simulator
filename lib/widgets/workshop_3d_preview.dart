@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -8,6 +9,7 @@ import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/models/radio.dart';
 import 'package:drone_simulator/models/workshop.dart';
 import 'package:drone_simulator/models/workshop_parts.dart';
+import 'package:drone_simulator/widgets/scene3d_web_bridge.dart';
 
 /// Preview 3D interativo da Oficina: usa o motor Three.js offline em WebView
 /// (Android/iOS) e um CustomPainter de fallback limpo em ambiente de testes.
@@ -37,11 +39,13 @@ class Workshop3dPreview extends StatefulWidget {
 
 class _Workshop3dPreviewState extends State<Workshop3dPreview> {
   WebViewController? _webViewController;
+  Scene3dWebController? _webBridgeController;
   bool _isPageLoaded = false;
   bool _hasLoadError = false;
   bool _autoRotate = true;
   bool _sentOnce = false;
   bool _resetRequested = true;
+  double _lastScale = 1.0;
 
   @override
   void initState() {
@@ -55,6 +59,28 @@ class _Workshop3dPreviewState extends State<Workshop3dPreview> {
       _webViewController = widget.customWebViewController;
       _isPageLoaded = true;
       _sendPreviewMode();
+      return;
+    }
+
+    if (isScene3dWebSupported) {
+      _webBridgeController = Scene3dWebController(
+        onReady: () {
+          if (!mounted) return;
+          setState(() {
+            _isPageLoaded = true;
+            _hasLoadError = false;
+          });
+          _resetRequested = true;
+          _sendPreviewMode();
+        },
+        onError: (_) {
+          if (!mounted) return;
+          setState(() {
+            _isPageLoaded = false;
+            _hasLoadError = true;
+          });
+        },
+      );
       return;
     }
 
@@ -107,6 +133,10 @@ class _Workshop3dPreviewState extends State<Workshop3dPreview> {
 
   void _setAutoRotate(bool value) {
     setState(() => _autoRotate = value);
+    if (_webBridgeController != null) {
+      _webBridgeController!.callFunction('setWorkshopAutoRotate', value);
+      return;
+    }
     _webViewController
         ?.runJavaScript('window.setWorkshopAutoRotate($value);')
         .catchError((Object error) {
@@ -116,6 +146,10 @@ class _Workshop3dPreviewState extends State<Workshop3dPreview> {
 
   void _resetCamera() {
     _resetRequested = true;
+    if (_webBridgeController != null) {
+      _webBridgeController!.callFunction('resetWorkshopCamera', null, false);
+      return;
+    }
     _webViewController
         ?.runJavaScript('window.resetWorkshopCamera();')
         .catchError((Object error) {
@@ -182,9 +216,6 @@ class _Workshop3dPreviewState extends State<Workshop3dPreview> {
   }
 
   void _sendPreviewMode() {
-    final controller = _webViewController;
-    if (controller == null) return;
-
     final payload = <String, dynamic>{
       'enabled': true,
       'subject': widget.subject == 'radio' ? 'radio' : 'drone',
@@ -193,7 +224,19 @@ class _Workshop3dPreviewState extends State<Workshop3dPreview> {
       'drone': _buildDronePayload(),
       'radio': _buildRadioPayload(),
     };
-    final json = jsonEncode(payload).replaceAll("'", "\\'");
+    final rawJson = jsonEncode(payload);
+    if (_webBridgeController != null) {
+      if (!_webBridgeController!.isReady) return;
+      _webBridgeController!.callFunction('setWorkshopPreviewMode', rawJson);
+      _sentOnce = true;
+      _resetRequested = false;
+      return;
+    }
+
+    final controller = _webViewController;
+    if (controller == null) return;
+
+    final json = rawJson.replaceAll("'", "\\'");
     controller
         .runJavaScript("window.setWorkshopPreviewMode('$json');")
         .then((_) {
@@ -211,7 +254,16 @@ class _Workshop3dPreviewState extends State<Workshop3dPreview> {
 
   bool get _hasWebView =>
       widget.customWebViewController != null ||
+      _webBridgeController != null ||
       WebViewPlatform.instance != null;
+
+  @override
+  void dispose() {
+    _webBridgeController?.dispose();
+    _webBridgeController = null;
+    _webViewController = null;
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -230,7 +282,39 @@ class _Workshop3dPreviewState extends State<Workshop3dPreview> {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          if (_hasWebView && _webViewController != null && !_hasLoadError)
+          if (_hasWebView && _webBridgeController != null && !_hasLoadError)
+            Listener(
+              onPointerSignal: (event) {
+                if (event is PointerScrollEvent) {
+                  final factor = event.scrollDelta.dy > 0 ? 1.08 : 0.92;
+                  _webBridgeController?.sendZoomDelta(factor);
+                }
+              },
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onScaleStart: (_) => _lastScale = 1.0,
+                onScaleUpdate: (details) {
+                  final d = details.focalPointDelta;
+                  if (d.dx != 0.0 || d.dy != 0.0) {
+                    _webBridgeController?.sendOrbitDelta(d.dx, d.dy);
+                  }
+                  if ((details.scale - _lastScale).abs() > 0.01 &&
+                      _lastScale > 0) {
+                    final ratio = _lastScale / details.scale;
+                    _lastScale = details.scale;
+                    _webBridgeController?.sendZoomDelta(ratio.clamp(0.85, 1.18));
+                  }
+                },
+                child: IgnorePointer(
+                  ignoring: true,
+                  child: Scene3dWebView(
+                    key: const Key('workshop_3d_webview'),
+                    controller: _webBridgeController!,
+                  ),
+                ),
+              ),
+            )
+          else if (_hasWebView && _webViewController != null && !_hasLoadError)
             WebViewWidget(
               key: const Key('workshop_3d_webview'),
               controller: _webViewController!,

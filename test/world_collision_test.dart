@@ -2,7 +2,6 @@ import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:drone_simulator/simulation/flight_physics.dart';
-import 'package:drone_simulator/simulation/quadrotor_physics_6dof.dart';
 
 void main() {
   group('Etapa 2 — Planta única de obstáculos e colisão sólida', () {

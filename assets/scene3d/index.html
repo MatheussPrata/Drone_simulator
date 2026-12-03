@@ -547,18 +547,26 @@
       });
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.outputEncoding = THREE.sRGBEncoding;
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.05;
+      renderer.toneMappingExposure = 1.06;
       container.appendChild(renderer.domElement);
 
-      // ── Iluminação Atmosférica e Ciclo Dia/Pôr do Sol/Noite ──
-      var hemiLight = new THREE.HemisphereLight(0xdff0ff, 0x3d502a, 0.65);
+      var maxTextureAnisotropy = Math.min(
+        8,
+        (renderer.capabilities && renderer.capabilities.getMaxAnisotropy)
+          ? renderer.capabilities.getMaxAnisotropy()
+          : 4
+      );
+
+      // ── Iluminação Atmosférica, IBL Procedural e Ciclo Dia/Pôr do Sol/Noite ──
+      var hemiLight = new THREE.HemisphereLight(0xdff0ff, 0x3d502a, 0.72);
       hemiLight.position.set(0, 500, 0);
       scene.add(hemiLight);
 
-      var sunLight = new THREE.DirectionalLight(0xfffaee, 1.25);
+      var sunLight = new THREE.DirectionalLight(0xfffaee, 1.32);
       sunLight.position.set(160, 340, 180);
       sunLight.castShadow = true;
       sunLight.shadow.mapSize.width = 2048;
@@ -571,6 +579,11 @@
       sunLight.shadow.camera.bottom = -260;
       sunLight.shadow.bias = -0.0003;
       scene.add(sunLight);
+
+      // Luz de preenchimento celeste oposta ao sol para suavizar sombras duras.
+      var rimFillLight = new THREE.DirectionalLight(0x9bc4f0, 0.34);
+      rimFillLight.position.set(-180, 160, -140);
+      scene.add(rimFillLight);
 
       // A câmera de sombra acompanha horizontalmente o drone para manter
       // sombras nítidas em mapas grandes (porto_costeiro 850m, vale_alpino 800m).
@@ -604,15 +617,344 @@
       var droneLedGlowLight = new THREE.PointLight(0x00d4ff, 0.0, 14, 1.8);
       scene.add(droneLedGlowLight);
 
-      // ── Texturas Procedurais Específicas por Cenário ──
-      // Cache por tipo visual equivalente: mapas que compartilham o mesmo
-      // terreno (ex.: florestal/alpino, desértico/portuário) reutilizam a
-      // mesma textura 2048x2048 em vez de alocar uma nova a cada troca.
+      // ── Sky Dome GLSL Atmosférica + Sol/Lua + Estrelas + IBL ──
+      var skyUniforms = {
+        uZenithColor: { value: new THREE.Color(0x3a7bc8) },
+        uHorizonColor: { value: new THREE.Color(0xaed4f2) },
+        uGroundColor: { value: new THREE.Color(0x4c5d49) },
+        uSunDir: { value: new THREE.Vector3(160, 340, 180).normalize() },
+        uSunColor: { value: new THREE.Color(0xfff5dc) },
+        uNightFactor: { value: 0.0 },
+        uSunsetFactor: { value: 0.0 },
+        uTime: { value: 0.0 }
+      };
+
+      var skyMat = new THREE.ShaderMaterial({
+        uniforms: skyUniforms,
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+        vertexShader: [
+          'varying vec3 vWorldDir;',
+          'void main() {',
+          '  vWorldDir = normalize(position);',
+          '  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);',
+          '}'
+        ].join('\n'),
+        fragmentShader: [
+          'uniform vec3 uZenithColor;',
+          'uniform vec3 uHorizonColor;',
+          'uniform vec3 uGroundColor;',
+          'uniform vec3 uSunDir;',
+          'uniform vec3 uSunColor;',
+          'uniform float uNightFactor;',
+          'uniform float uSunsetFactor;',
+          'uniform float uTime;',
+          'varying vec3 vWorldDir;',
+          'float hash31(vec3 p) {',
+          '  p = fract(p * 0.1031);',
+          '  p += dot(p, p.yzx + 33.33);',
+          '  return fract((p.x + p.y) * p.z);',
+          '}',
+          'void main() {',
+          '  vec3 dir = normalize(vWorldDir);',
+          '  float up = dir.y;',
+          '  float hBlend = pow(clamp(1.0 - max(up, 0.0), 0.0, 1.0), 2.35);',
+          '  vec3 sky = mix(uZenithColor, uHorizonColor, hBlend);',
+          '  if (up < 0.0) {',
+          '    sky = mix(uHorizonColor, uGroundColor, clamp(-up * 4.5, 0.0, 1.0));',
+          '  }',
+          '  float sunCos = max(dot(dir, normalize(uSunDir)), 0.0);',
+          '  float halo = pow(sunCos, 10.0) * (0.28 + 0.42 * uSunsetFactor) * (1.0 - uNightFactor * 0.65);',
+          '  float corona = pow(sunCos, 96.0) * (0.65 - uNightFactor * 0.35);',
+          '  float disc = smoothstep(0.9987, 0.99945, sunCos) * (1.0 - uNightFactor * 0.55);',
+          '  sky += uSunColor * (halo + corona + disc * 1.45);',
+          '  if (uNightFactor > 0.05 && up > 0.02) {',
+          '    vec3 grid = floor(dir * 260.0);',
+          '    float s = hash31(grid);',
+          '    if (s > 0.9955) {',
+          '      float twinkle = 0.6 + 0.4 * sin(uTime * 2.2 + s * 120.0);',
+          '      float starBright = smoothstep(0.9955, 0.9999, s) * twinkle * smoothstep(0.02, 0.25, up) * uNightFactor;',
+          '      sky += vec3(0.86, 0.92, 1.0) * starBright * 1.35;',
+          '    }',
+          '  }',
+          '  gl_FragColor = vec4(sky, 1.0);',
+          '}'
+        ].join('\n')
+      });
+      var skyDome = new THREE.Mesh(new THREE.SphereGeometry(1850, 32, 20), skyMat);
+      skyDome.frustumCulled = false;
+      skyDome.renderOrder = -10;
+      scene.add(skyDome);
+
+      // IBL procedural via PMREMGenerator (atualizado apenas ao trocar cenário/horário).
+      var pmremGenerator = typeof THREE.PMREMGenerator === 'function'
+        ? new THREE.PMREMGenerator(renderer)
+        : null;
+      var envScene = new THREE.Scene();
+      var envSkyMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(12, 16, 12),
+        skyMat
+      );
+      envScene.add(envSkyMesh);
+      var envRenderTarget = null;
+      var lastEnvKey = '';
+
+      function updateSkyEnvironmentMap(force) {
+        if (!pmremGenerator ||
+            (typeof workshopPreview !== 'undefined' && workshopPreview && workshopPreview.enabled)) {
+          return;
+        }
+        var key = currentScenario + ':' + currentLightingPreset;
+        if (!force && key === lastEnvKey && envRenderTarget) return;
+        lastEnvKey = key;
+        try {
+          var nextTarget = pmremGenerator.fromScene(envScene, 0.04);
+          if (envRenderTarget && envRenderTarget.dispose) {
+            envRenderTarget.dispose();
+          }
+          envRenderTarget = nextTarget;
+          scene.environment = envRenderTarget.texture;
+        } catch (e) {
+          scene.environment = null;
+        }
+      }
+
+      // ── Nuvens 3D Volumétricas Derivando com o Vento ──
+      var cloudsGroup = new THREE.Group();
+      scene.add(cloudsGroup);
+      var cloudMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.96,
+        metalness: 0.0,
+        transparent: true,
+        opacity: 0.80,
+        depthWrite: false
+      });
+      var cloudItems = [];
+      (function initClouds() {
+        var puffGeo = new THREE.SphereGeometry(1, 10, 8);
+        for (var ci = 0; ci < 30; ci++) {
+          var cluster = new THREE.Group();
+          var seedA = Math.sin(ci * 12.9898) * 43758.5453;
+          var rx = ((seedA - Math.floor(seedA)) - 0.5) * 1650;
+          var seedB = Math.sin((ci + 19) * 78.233) * 43758.5453;
+          var rz = ((seedB - Math.floor(seedB)) - 0.5) * 1650;
+          var cy = 195 + (ci % 7) * 20;
+          var puffs = 3 + (ci % 3);
+          for (var p = 0; p < puffs; p++) {
+            var puff = new THREE.Mesh(puffGeo, cloudMat);
+            var pw = 24 + ((ci + p * 3) % 5) * 8;
+            var ph = 8 + ((ci + p) % 4) * 3;
+            var pd = 18 + ((ci * 2 + p) % 5) * 6;
+            puff.scale.set(pw, ph, pd);
+            puff.position.set(
+              (p - (puffs - 1) * 0.5) * 18,
+              (p % 2 === 0 ? 1.5 : -1.0),
+              ((p * 7 + ci) % 3 - 1) * 9
+            );
+            puff.userData = { sharedGeometry: true };
+            cluster.add(puff);
+          }
+          cluster.position.set(rx, cy, rz);
+          cluster.rotation.y = (ci * 0.7) % (Math.PI * 2);
+          cloudsGroup.add(cluster);
+          cloudItems.push({
+            mesh: cluster,
+            speed: 1.6 + (ci % 5) * 0.55
+          });
+        }
+      })();
+
+      function updateClouds(dt) {
+        if (!cloudsGroup.visible) return;
+        var windBoost = 1.0 + Math.min(2.6, (Number(weatherState.windSpeedMs) || 0.0) * 0.14);
+        for (var i = 0; i < cloudItems.length; i++) {
+          var c = cloudItems[i];
+          c.mesh.position.x += c.speed * windBoost * dt;
+          if (c.mesh.position.x > 920) c.mesh.position.x = -920;
+        }
+      }
+
+      // ── Relevo 3D Determinístico (sincronizado com TerrainElevation em Dart) ──
+      function clamp01(v) {
+        return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v);
+      }
+      function smoothstep(edge0, edge1, x) {
+        var t = clamp01((x - edge0) / (edge1 - edge0));
+        return t * t * (3.0 - 2.0 * t);
+      }
+      function terrainFbm(x, y) {
+        var px = x;
+        var py = y;
+        var sum = 0.0;
+        var amp = 0.52;
+        var norm = 0.0;
+        for (var i = 0; i < 4; i++) {
+          var n = 0.5 +
+            0.25 * Math.sin(px * 1.37 + Math.cos(py * 1.13) * 1.4) +
+            0.25 * Math.cos(py * 1.29 - Math.sin(px * 1.41) * 1.2);
+          sum += n * amp;
+          norm += amp;
+          var nx = px * 1.62 - py * 1.21 + 3.17;
+          var ny = px * 1.21 + py * 1.62 - 2.43;
+          px = nx;
+          py = ny;
+          amp *= 0.5;
+        }
+        return clamp01(sum / norm);
+      }
+      function terrainRidge(x, y) {
+        var px = x;
+        var py = y;
+        var sum = 0.0;
+        var amp = 0.58;
+        var norm = 0.0;
+        for (var i = 0; i < 3; i++) {
+          var wave = Math.sin(px * 1.21 + Math.cos(py * 0.97) * 1.5) *
+            Math.cos(py * 1.17 - Math.sin(px * 1.09) * 1.3);
+          var ridge = 1.0 - Math.abs(wave);
+          sum += (ridge * ridge) * amp;
+          norm += amp;
+          var nx = px * 1.72 - py * 1.14 + 1.93;
+          var ny = px * 1.14 + py * 1.72 + 2.71;
+          px = nx;
+          py = ny;
+          amp *= 0.48;
+        }
+        return clamp01(sum / norm);
+      }
+      function terrainTerrace(h, stepSize) {
+        if (h <= 0.0 || stepSize <= 0.0) return h;
+        var scaled = h / stepSize;
+        var baseStep = Math.floor(scaled);
+        var frac = scaled - baseStep;
+        return (baseStep + smoothstep(0.18, 0.82, frac)) * stepSize;
+      }
+      function dist2d(x1, y1, x2, y2) {
+        var dx = x1 - x2;
+        var dy = y1 - y2;
+        return Math.sqrt(dx * dx + dy * dy);
+      }
+
+      function terrainHeightAt(scenario, x, y) {
+        var r = Math.sqrt(x * x + y * y);
+        var homeMask = smoothstep(28.0, 58.0, r);
+
+        if (scenario === 'urban') {
+          var hillStart = smoothstep(465.0, 900.0, r);
+          if (hillStart <= 0.0) return 0.0;
+          var uHills = 18.0 +
+            34.0 * terrainFbm(x * 0.0028 + 0.8, y * 0.0028 - 0.4) +
+            18.0 * terrainRidge(x * 0.0020 + 1.4, y * 0.0020 + 0.6);
+          return hillStart * uHills * homeMask;
+        }
+        if (scenario === 'forest') {
+          var trailX = smoothstep(9.0, 26.0, Math.abs(x));
+          var trailY = smoothstep(9.0, 26.0, Math.abs(y));
+          var ringTrail = smoothstep(9.0, 24.0, Math.abs(r - 210.0));
+          var trailMask = trailX * trailY * ringTrail;
+          var cabinPad = smoothstep(14.0, 32.0, dist2d(x, y, -155.0, -145.0));
+          var towerPad = smoothstep(10.0, 26.0, dist2d(x, y, 215.0, -175.0));
+          var pondDist = dist2d(x, y, 155.0, 165.0);
+          var pondShoreMask = smoothstep(34.0, 56.0, pondDist);
+          var pondBasin = -3.2 * (1.0 - smoothstep(14.0, 37.5, pondDist));
+          var innerUndul = 5.4 * terrainFbm(x * 0.0065 + 2.1, y * 0.0065 - 1.3) *
+            homeMask * trailMask * cabinPad * towerPad;
+          var outerHills = smoothstep(360.0, 960.0, r) * (26.0 +
+            42.0 * terrainFbm(x * 0.0030 - 0.5, y * 0.0030 + 1.1) +
+            26.0 * terrainRidge(x * 0.0022 + 0.3, y * 0.0022 - 0.9));
+          return (innerUndul + outerHills) * pondShoreMask + pondBasin;
+        }
+        if (scenario === 'canyon') {
+          var bridgeMask = Math.abs(x + 5.0) < 235.0
+            ? smoothstep(12.0, 32.0, Math.abs(y + 60.0))
+            : 1.0;
+          var damMask = Math.abs(y) < 325.0
+            ? smoothstep(20.0, 44.0, Math.abs(x + 330.0))
+            : 1.0;
+          var stationPad = smoothstep(16.0, 34.0, dist2d(x, y, -292.0, -185.0));
+          var inResX = smoothstep(-318.0, -294.0, x) * (1.0 - smoothstep(430.0, 470.0, x));
+          var inResY = (1.0 - smoothstep(-142.0, -120.0, y)) * smoothstep(-570.0, -535.0, y);
+          var reservoirFactor = inResX * inResY * stationPad * damMask;
+          var reservoirDepth = -5.5 * reservoirFactor;
+          var innerDesert = 3.2 * terrainFbm(x * 0.0058 - 1.7, y * 0.0058 + 2.4) *
+            homeMask * bridgeMask * damMask;
+          var rawMesas = smoothstep(320.0, 880.0, r) * (30.0 +
+            46.0 * terrainFbm(x * 0.0035 + 4.2, y * 0.0035 - 1.8) +
+            36.0 * terrainRidge(x * 0.0026 - 0.7, y * 0.0026 + 2.1));
+          var terracedMesas = terrainTerrace(rawMesas, 14.0) * damMask;
+          return (innerDesert + terracedMesas) * (1.0 - reservoirFactor) + reservoirDepth;
+        }
+        if (scenario === 'industrial') {
+          var indHill = smoothstep(320.0, 880.0, r);
+          if (indHill <= 0.0) return 0.0;
+          var c1 = smoothstep(14.0, 34.0, dist2d(x, y, 250.0, 220.0));
+          var c2 = smoothstep(14.0, 34.0, dist2d(x, y, 305.0, 175.0));
+          var c3 = smoothstep(14.0, 34.0, dist2d(x, y, -265.0, 235.0));
+          var c4 = smoothstep(14.0, 34.0, dist2d(x, y, -285.0, -225.0));
+          var indHills = 16.0 +
+            26.0 * terrainFbm(x * 0.0034 + 0.9, y * 0.0034 - 1.2) +
+            14.0 * terrainRidge(x * 0.0025 - 0.4, y * 0.0025 + 1.7);
+          return indHill * indHills * c1 * c2 * c3 * c4 * homeMask;
+        }
+        if (scenario === 'harbor') {
+          var lhDist = dist2d(x, y, 420.0, 0.0);
+          var lhCape = 1.0 - smoothstep(16.0, 44.0, lhDist);
+          var lhPad = smoothstep(10.0, 22.0, lhDist);
+          var islDist = dist2d(x, y, 750.0, 0.0);
+          var islMask = 1.0 - smoothstep(38.0, 82.0, islDist);
+          var islPadMask = smoothstep(18.0, 34.0, islDist) *
+            smoothstep(10.0, 22.0, dist2d(x, y, 785.0, 30.0));
+          var islElev = islMask * islPadMask * (4.5 * terrainFbm(x * 0.025, y * 0.025) + 1.2);
+          var quayMask = (1.0 - smoothstep(175.0, 230.0, x)) *
+            smoothstep(-360.0, -310.0, x) *
+            smoothstep(-116.0, -96.0, y) *
+            (1.0 - smoothstep(68.0, 92.0, y));
+          var southSea = 1.0 - smoothstep(-126.0, -98.0, y);
+          var eastSea = smoothstep(185.0, 240.0, x) * (1.0 - smoothstep(22.0, 62.0, y));
+          var rawWater = Math.max(southSea, eastSea);
+          var landOverride = Math.max(lhCape, islMask);
+          var waterFactor = clamp01(rawWater * (1.0 - landOverride) * (1.0 - quayMask));
+          var seaDepth = -7.5 * waterFactor;
+          var northHills = smoothstep(78.0, 560.0, y) * homeMask * (16.0 +
+            38.0 * terrainFbm(x * 0.0030 - 1.1, y * 0.0030 + 0.7) +
+            24.0 * terrainRidge(x * 0.0022 + 0.5, y * 0.0022 - 0.8));
+          var lhLift = lhCape * lhPad * 1.4 * terrainFbm(x * 0.04, y * 0.04);
+          return (northHills + islElev + lhLift) * (1.0 - waterFactor) + seaDepth;
+        }
+        if (scenario === 'alpine') {
+          var lakeDist = dist2d(x, y, -220.0, -180.0);
+          var lakeShore = smoothstep(156.0, 192.0, lakeDist);
+          var lakeBasin = -6.0 * (1.0 - smoothstep(95.0, 168.0, lakeDist));
+          var ac0 = smoothstep(16.0, 34.0, dist2d(x, y, -80.0, 210.0));
+          var ac1 = smoothstep(14.0, 32.0, dist2d(x, y, -190.0, 120.0));
+          var ac2 = smoothstep(14.0, 32.0, dist2d(x, y, 160.0, 160.0));
+          var aLookout = smoothstep(12.0, 30.0, dist2d(x, y, 260.0, -180.0));
+          var at1 = smoothstep(10.0, 24.0, dist2d(x, y, -40.0, -40.0));
+          var at2 = smoothstep(10.0, 24.0, dist2d(x, y, -140.0, -120.0));
+          var aBridge = Math.abs(x) < 92.0 ? smoothstep(12.0, 30.0, Math.abs(y - 120.0)) : 1.0;
+          var aPadMask = ac0 * ac1 * ac2 * aLookout * at1 * at2 * aBridge;
+          var valleyMeadow = 6.5 * terrainFbm(x * 0.0052 + 1.2, y * 0.0052 - 0.8) *
+            homeMask * aPadMask;
+          var alpinePeaks = smoothstep(295.0, 940.0, r) * (34.0 +
+            78.0 * terrainRidge(x * 0.0024 + 0.7, y * 0.0024 - 0.5) +
+            54.0 * terrainFbm(x * 0.0031 - 1.4, y * 0.0031 + 0.9)) * aLookout;
+          return (valleyMeadow + alpinePeaks) * lakeShore + lakeBasin;
+        }
+        return 0.0;
+      }
+
+      // ── Texturas Procedurais 2048x2048 + Bump Maps 1024x1024 por Cenário ──
       var groundTextureCache = {};
+      var groundBumpCache = {};
 
       function groundVisualTypeFor(scenario) {
-        if (scenario === 'forest' || scenario === 'alpine') return 'forest';
-        if (scenario === 'canyon' || scenario === 'harbor') return 'canyon';
+        if (scenario === 'forest') return 'forest';
+        if (scenario === 'canyon') return 'canyon';
+        if (scenario === 'industrial') return 'industrial';
+        if (scenario === 'harbor') return 'harbor';
+        if (scenario === 'alpine') return 'alpine';
         return 'urban';
       }
 
@@ -623,7 +965,79 @@
             if (cachedTexture && cachedTexture.dispose) cachedTexture.dispose();
           }
         }
+        for (var bKey in groundBumpCache) {
+          if (Object.prototype.hasOwnProperty.call(groundBumpCache, bKey)) {
+            var cachedBump = groundBumpCache[bKey];
+            if (cachedBump && cachedBump.dispose) cachedBump.dispose();
+          }
+        }
         groundTextureCache = {};
+        groundBumpCache = {};
+      }
+
+      function texHash(x, y) {
+        var n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+        return n - Math.floor(n);
+      }
+
+      function paintMicroGrain(ctx, size, count, darkRgba, lightRgba, minR, maxR) {
+        for (var i = 0; i < count; i++) {
+          var hx = texHash(i, 1.3) * size;
+          var hy = texHash(i, 7.9) * size;
+          var rad = minR + texHash(i, 19.1) * (maxR - minR);
+          ctx.fillStyle = (i % 2 === 0) ? darkRgba : lightRgba;
+          ctx.beginPath();
+          ctx.arc(hx, hy, rad, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      function createGroundBumpTexture(scenario) {
+        var visualType = groundVisualTypeFor(scenario);
+        if (groundBumpCache[visualType]) return groundBumpCache[visualType];
+
+        var bSize = 1024;
+        var bCanvas = document.createElement('canvas');
+        bCanvas.width = bSize;
+        bCanvas.height = bSize;
+        var bCtx = bCanvas.getContext('2d');
+        bCtx.fillStyle = '#808080';
+        bCtx.fillRect(0, 0, bSize, bSize);
+
+        var grainCount = (visualType === 'urban' || visualType === 'industrial') ? 3200 : 4800;
+        for (var i = 0; i < grainCount; i++) {
+          var gx = texHash(i, 3.7) * bSize;
+          var gy = texHash(i, 11.3) * bSize;
+          var gr = (visualType === 'canyon' || visualType === 'alpine')
+            ? (1.5 + texHash(i, 23.5) * 6.5)
+            : (1.0 + texHash(i, 23.5) * 3.8);
+          var shade = Math.floor(105 + texHash(i, 31.9) * 48);
+          bCtx.fillStyle = 'rgb(' + shade + ',' + shade + ',' + shade + ')';
+          bCtx.beginPath();
+          bCtx.arc(gx, gy, gr, 0, Math.PI * 2);
+          bCtx.fill();
+        }
+
+        if (visualType === 'urban' || visualType === 'industrial') {
+          bCtx.strokeStyle = '#686868';
+          bCtx.lineWidth = 1.5;
+          var step = bSize / 16;
+          for (var k = 0; k <= 16; k++) {
+            bCtx.beginPath();
+            bCtx.moveTo(k * step, 0);
+            bCtx.lineTo(k * step, bSize);
+            bCtx.moveTo(0, k * step);
+            bCtx.lineTo(bSize, k * step);
+            bCtx.stroke();
+          }
+        }
+
+        var bumpTex = new THREE.CanvasTexture(bCanvas);
+        bumpTex.wrapS = THREE.ClampToEdgeWrapping;
+        bumpTex.wrapT = THREE.ClampToEdgeWrapping;
+        bumpTex.anisotropy = maxTextureAnisotropy;
+        groundBumpCache[visualType] = bumpTex;
+        return bumpTex;
       }
 
       function createGroundTexture(scenario) {
@@ -635,137 +1049,450 @@
         canvas.width = size;
         canvas.height = size;
         var ctx = canvas.getContext('2d');
-        var scale = size / 1600.0;
+        var scale = size / 2200.0;
         var centerX = size / 2;
         var centerY = size / 2;
 
         if (visualType === 'forest') {
-          var fGrad = ctx.createRadialGradient(centerX, centerY, 40, centerX, centerY, size * 0.7);
-          fGrad.addColorStop(0, '#4e7f34');
-          fGrad.addColorStop(0.45, '#3f6d2b');
-          fGrad.addColorStop(1, '#2f5620');
+          var fGrad = ctx.createRadialGradient(centerX, centerY, 45, centerX, centerY, size * 0.72);
+          fGrad.addColorStop(0, '#5a8e3d');
+          fGrad.addColorStop(0.42, '#43732c');
+          fGrad.addColorStop(1, '#2b4f1d');
           ctx.fillStyle = fGrad;
           ctx.fillRect(0, 0, size, size);
 
-          for (var fi = 0; fi < 280; fi++) {
-            var fx = (Math.sin(fi * 887) * 0.5 + 0.5) * size;
-            var fy = (Math.cos(fi * 541) * 0.5 + 0.5) * size;
-            ctx.fillStyle = fi % 2 === 0 ? 'rgba(85, 130, 50, 0.26)' : 'rgba(42, 78, 26, 0.25)';
-            ctx.beginPath();
-            ctx.ellipse(fx, fy, 26 + (fi % 70), 20 + (fi % 55), fi * 0.5, 0, Math.PI * 2);
-            ctx.fill();
-          }
+          paintMicroGrain(ctx, size, 3800, 'rgba(32, 62, 18, 0.22)', 'rgba(110, 155, 68, 0.20)', 2, 14);
+          paintMicroGrain(ctx, size, 650, 'rgba(130, 102, 56, 0.16)', 'rgba(88, 128, 48, 0.22)', 10, 34);
 
-          // Trilhas de terra em cruz + clareira central natural
-          ctx.fillStyle = '#8b6d4b';
+          // Trilhas orgânicas de terra com bordas esmaecidas e marcas de rodado.
           var trailW = 16 * scale;
+          ctx.fillStyle = '#7b5f41';
           ctx.fillRect(centerX - trailW / 2, 0, trailW, size);
           ctx.fillRect(0, centerY - trailW / 2, size, trailW);
+          ctx.fillStyle = '#977958';
+          ctx.fillRect(centerX - trailW * 0.28, 0, trailW * 0.56, size);
+          ctx.fillRect(0, centerY - trailW * 0.28, size, trailW * 0.56);
 
-          ctx.strokeStyle = '#7b5f40';
-          ctx.lineWidth = 10 * scale;
+          ctx.strokeStyle = '#8b6d4c';
+          ctx.lineWidth = 11 * scale;
           ctx.beginPath();
           ctx.arc(centerX, centerY, 210 * scale, 0, Math.PI * 2);
           ctx.stroke();
 
-          ctx.fillStyle = '#9a7e5a';
+          // Margem arenosa e de seixos ao redor do lago (155, 165 -> y invertido no canvas).
+          var pondCx = centerX + 155 * scale;
+          var pondCy = centerY - 165 * scale;
+          var pondShoreGrad = ctx.createRadialGradient(pondCx, pondCy, 28 * scale, pondCx, pondCy, 50 * scale);
+          pondShoreGrad.addColorStop(0, '#2a4536');
+          pondShoreGrad.addColorStop(0.55, '#a8926d');
+          pondShoreGrad.addColorStop(1, 'rgba(72, 118, 48, 0)');
+          ctx.fillStyle = pondShoreGrad;
           ctx.beginPath();
-          ctx.arc(centerX, centerY, 28 * scale, 0, Math.PI * 2);
+          ctx.arc(pondCx, pondCy, 50 * scale, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#a38963';
+          ctx.beginPath();
+          ctx.arc(centerX, centerY, 26 * scale, 0, Math.PI * 2);
           ctx.fill();
         } else if (visualType === 'canyon') {
-          var cGrad = ctx.createRadialGradient(centerX, centerY, 50, centerX, centerY, size * 0.72);
-          cGrad.addColorStop(0, '#c89b6e');
-          cGrad.addColorStop(0.55, '#b68558');
-          cGrad.addColorStop(1, '#8c5f3c');
+          var cGrad = ctx.createRadialGradient(centerX, centerY, 55, centerX, centerY, size * 0.72);
+          cGrad.addColorStop(0, '#cfa070');
+          cGrad.addColorStop(0.52, '#b97e4f');
+          cGrad.addColorStop(1, '#844e2e');
           ctx.fillStyle = cGrad;
           ctx.fillRect(0, 0, size, size);
 
-          for (var ci = 0; ci < 240; ci++) {
-            var cx = (Math.sin(ci * 733) * 0.5 + 0.5) * size;
-            var cy = (Math.cos(ci * 499) * 0.5 + 0.5) * size;
-            ctx.fillStyle = ci % 2 === 0 ? 'rgba(155, 102, 62, 0.25)' : 'rgba(218, 178, 132, 0.22)';
+          // Estratos sedimentares e ondulações de areia.
+          for (var si = 0; si < 32; si++) {
+            ctx.strokeStyle = si % 2 === 0 ? 'rgba(148, 82, 46, 0.16)' : 'rgba(232, 192, 142, 0.15)';
+            ctx.lineWidth = (10 + (si % 5) * 6) * scale;
             ctx.beginPath();
-            ctx.ellipse(cx, cy, 40 + (ci % 90), 18 + (ci % 40), ci * 0.35, 0, Math.PI * 2);
-            ctx.fill();
+            ctx.arc(centerX, centerY, (120 + si * 32) * scale, 0, Math.PI * 2);
+            ctx.stroke();
           }
+          paintMicroGrain(ctx, size, 3200, 'rgba(116, 68, 38, 0.22)', 'rgba(235, 198, 152, 0.20)', 2, 16);
 
-          // Plataforma arenosa e pátio de concreto junto à barragem
-          ctx.fillStyle = '#d7b98e';
+          // Pátio de concreto envelhecido junto à barragem (x=-330) e base central.
+          ctx.fillStyle = '#858a8e';
+          ctx.fillRect(centerX - 356 * scale, centerY - 315 * scale, 52 * scale, 630 * scale);
+          ctx.fillStyle = '#d7ba90';
           ctx.beginPath();
-          ctx.arc(centerX, centerY, 55 * scale, 0, Math.PI * 2);
+          ctx.arc(centerX, centerY, 38 * scale, 0, Math.PI * 2);
           ctx.fill();
-          ctx.fillStyle = '#7e8388';
-          ctx.fillRect(centerX - 360 * scale, centerY - 310 * scale, 48 * scale, 620 * scale);
-        } else {
-          // Distrito Urbano: quadras de concreto, avenidas asfaltadas e parques verdes
-          ctx.fillStyle = '#4e565e';
+        } else if (visualType === 'industrial') {
+          // Pátio de concreto industrial com juntas, áreas de brita e trilhos.
+          ctx.fillStyle = '#5c6166';
+          ctx.fillRect(0, 0, size, size);
+          paintMicroGrain(ctx, size, 3200, 'rgba(35, 38, 42, 0.24)', 'rgba(135, 142, 148, 0.18)', 2, 10);
+
+          // Bordas externas em solo batido / pedreira
+          var edgeMask = ctx.createRadialGradient(centerX, centerY, 295 * scale, centerX, centerY, 580 * scale);
+          edgeMask.addColorStop(0, 'rgba(92, 97, 102, 0)');
+          edgeMask.addColorStop(0.55, 'rgba(118, 104, 84, 0.68)');
+          edgeMask.addColorStop(1, 'rgba(94, 84, 68, 0.96)');
+          ctx.fillStyle = edgeMask;
           ctx.fillRect(0, 0, size, size);
 
-          for (var ui = 0; ui < 16; ui++) {
-            for (var uj = 0; uj < 16; uj++) {
-              var bx = ui * (size / 16) + 8;
-              var by = uj * (size / 16) + 8;
-              var bw = size / 16 - 16;
-              ctx.fillStyle = ((ui + uj) % 5 === 0) ? '#4b7843' : '#636c75';
+          // Juntas de dilatação e faixas amarelas de segurança
+          ctx.strokeStyle = 'rgba(28, 32, 36, 0.35)';
+          ctx.lineWidth = 2;
+          var slabStep = size / 24;
+          for (var sIdx = 0; sIdx <= 24; sIdx++) {
+            ctx.beginPath();
+            ctx.moveTo(sIdx * slabStep, 0);
+            ctx.lineTo(sIdx * slabStep, size);
+            ctx.moveTo(0, sIdx * slabStep);
+            ctx.lineTo(size, sIdx * slabStep);
+            ctx.stroke();
+          }
+
+          // Vias internas do pátio e faixas de segurança
+          var indRoad = 20 * scale;
+          ctx.fillStyle = '#2d3237';
+          ctx.fillRect(centerX - indRoad / 2, centerY - 310 * scale, indRoad, 620 * scale);
+          ctx.fillRect(centerX - 310 * scale, centerY - indRoad / 2, 620 * scale, indRoad);
+          ctx.strokeStyle = '#e5a910';
+          ctx.lineWidth = 2.5 * scale;
+          ctx.setLineDash([10 * scale, 8 * scale]);
+          ctx.strokeRect(centerX - 240 * scale, centerY - 240 * scale, 480 * scale, 480 * scale);
+          ctx.setLineDash([]);
+
+          // Trilhos ferroviários cruzando o pátio norte-sul (x = -125m)
+          var railX = centerX - 125 * scale;
+          ctx.fillStyle = '#4a3a2e';
+          for (var ty = centerY - 320 * scale; ty < centerY + 320 * scale; ty += 5 * scale) {
+            ctx.fillRect(railX - 4 * scale, ty, 8 * scale, 2.2 * scale);
+          }
+          ctx.fillStyle = '#a4adb5';
+          ctx.fillRect(railX - 2.4 * scale, centerY - 320 * scale, 1.0 * scale, 640 * scale);
+          ctx.fillRect(railX + 1.4 * scale, centerY - 320 * scale, 1.0 * scale, 640 * scale);
+        } else if (visualType === 'harbor') {
+          // Morros costeiros ao norte, cais de concreto e praia dourada/leito marinho ao sul.
+          ctx.fillStyle = '#5f7e47';
+          ctx.fillRect(0, 0, size, size);
+          paintMicroGrain(ctx, size, 3000, 'rgba(42, 65, 34, 0.20)', 'rgba(130, 158, 92, 0.18)', 2, 14);
+
+          // Faixa litorânea / praia de areia (y < 0 -> abaixo do centerY no canvas)
+          var coastY = centerY + 105 * scale;
+          var beachGrad = ctx.createLinearGradient(0, centerY + 45 * scale, 0, coastY + 60 * scale);
+          beachGrad.addColorStop(0, '#c8b288');
+          beachGrad.addColorStop(0.55, '#dfc89a');
+          beachGrad.addColorStop(1, '#315463');
+          ctx.fillStyle = beachGrad;
+          ctx.fillRect(0, centerY + 45 * scale, size, size - (centerY + 45 * scale));
+
+          // Cais principal de concreto (x in [-340, 195], y in [-105, 78])
+          var quayX0 = centerX - 340 * scale;
+          var quayY0 = centerY - 78 * scale;
+          var quayW = 535 * scale;
+          var quayH = 183 * scale;
+          ctx.fillStyle = '#797f85';
+          ctx.fillRect(quayX0, quayY0, quayW, quayH);
+          ctx.fillStyle = '#53585e';
+          ctx.fillRect(quayX0, quayY0 + quayH - 8 * scale, quayW, 8 * scale);
+          ctx.fillStyle = '#f2b705';
+          ctx.fillRect(quayX0, quayY0 + quayH - 10 * scale, quayW, 2.2 * scale);
+
+          // Avenida costeira
+          ctx.fillStyle = '#2c3136';
+          ctx.fillRect(centerX - 380 * scale, centerY - 14 * scale, 620 * scale, 18 * scale);
+
+          // Ilha costeira verde (750, 0) e cabo rochoso do farol (420, 0)
+          var islCx = centerX + 750 * scale;
+          var islGrad = ctx.createRadialGradient(islCx, centerY, 18 * scale, islCx, centerY, 78 * scale);
+          islGrad.addColorStop(0, '#5a8a44');
+          islGrad.addColorStop(0.62, '#6c924f');
+          islGrad.addColorStop(0.85, '#dfca9c');
+          islGrad.addColorStop(1, 'rgba(49, 84, 99, 0)');
+          ctx.fillStyle = islGrad;
+          ctx.beginPath();
+          ctx.arc(islCx, centerY, 78 * scale, 0, Math.PI * 2);
+          ctx.fill();
+
+          var lhCx = centerX + 420 * scale;
+          ctx.fillStyle = '#8b8378';
+          ctx.beginPath();
+          ctx.arc(lhCx, centerY, 36 * scale, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (visualType === 'alpine') {
+          // Prados alpinos verde-esmeralda com flores, estrada de montanha e margem de lago glacial.
+          var aGrad = ctx.createRadialGradient(centerX, centerY, 45, centerX, centerY, size * 0.72);
+          aGrad.addColorStop(0, '#5f9446');
+          aGrad.addColorStop(0.48, '#4a7a3a');
+          aGrad.addColorStop(1, '#687370');
+          ctx.fillStyle = aGrad;
+          ctx.fillRect(0, 0, size, size);
+
+          paintMicroGrain(ctx, size, 3600, 'rgba(40, 74, 34, 0.22)', 'rgba(138, 178, 92, 0.20)', 2, 14);
+          paintMicroGrain(ctx, size, 500, 'rgba(245, 240, 180, 0.25)', 'rgba(210, 220, 235, 0.22)', 1, 3);
+
+          // Estrada sinuosa do vale
+          ctx.strokeStyle = '#61666c';
+          ctx.lineWidth = 14 * scale;
+          ctx.beginPath();
+          ctx.moveTo(centerX - 380 * scale, centerY + 180 * scale);
+          ctx.bezierCurveTo(
+            centerX - 120 * scale, centerY + 40 * scale,
+            centerX + 80 * scale, centerY - 120 * scale,
+            centerX + 380 * scale, centerY - 200 * scale
+          );
+          ctx.stroke();
+
+          // Margem de seixos glaciais ao redor do lago (-220, -180 -> canvas: x-220, y+180)
+          var lakeCx = centerX - 220 * scale;
+          var lakeCy = centerY + 180 * scale;
+          var lakeShoreGrad = ctx.createRadialGradient(lakeCx, lakeCy, 145 * scale, lakeCx, lakeCy, 192 * scale);
+          lakeShoreGrad.addColorStop(0, '#44656e');
+          lakeShoreGrad.addColorStop(0.45, '#b8b2a2');
+          lakeShoreGrad.addColorStop(1, 'rgba(74, 122, 58, 0)');
+          ctx.fillStyle = lakeShoreGrad;
+          ctx.beginPath();
+          ctx.arc(lakeCx, lakeCy, 192 * scale, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#8b9094';
+          ctx.beginPath();
+          ctx.arc(centerX, centerY, 24 * scale, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          // Distrito Urbano: quadras com calçadas, parques arborizados, asfalto texturizado e faixas de pedestres.
+          ctx.fillStyle = '#535b63';
+          ctx.fillRect(0, 0, size, size);
+
+          var blocks = 16;
+          var blockSpan = (960 * scale) / blocks;
+          var originBlockX = centerX - 480 * scale;
+          var originBlockY = centerY - 480 * scale;
+          for (var ui = 0; ui < blocks; ui++) {
+            for (var uj = 0; uj < blocks; uj++) {
+              var bx = originBlockX + ui * blockSpan + 4 * scale;
+              var by = originBlockY + uj * blockSpan + 4 * scale;
+              var bw = blockSpan - 8 * scale;
+              var isPark = ((ui + uj) % 4 === 0);
+              // Calçada clara externa
+              ctx.fillStyle = '#8b9299';
               ctx.fillRect(bx, by, bw, bw);
+              // Interior da quadra (parque gramado ou pátio urbano)
+              ctx.fillStyle = isPark ? '#4b7e42' : '#5b636b';
+              ctx.fillRect(bx + 3 * scale, by + 3 * scale, bw - 6 * scale, bw - 6 * scale);
+              if (isPark) {
+                ctx.strokeStyle = '#a89f8d';
+                ctx.lineWidth = 2.0 * scale;
+                ctx.beginPath();
+                ctx.moveTo(bx + 4 * scale, by + bw * 0.5);
+                ctx.lineTo(bx + bw - 4 * scale, by + bw * 0.5);
+                ctx.stroke();
+              }
             }
           }
 
+          // Cinturão verde externo além dos prédios
+          var greenBelt = ctx.createRadialGradient(centerX, centerY, 440 * scale, centerX, centerY, 960 * scale);
+          greenBelt.addColorStop(0, 'rgba(72, 118, 52, 0)');
+          greenBelt.addColorStop(0.18, 'rgba(72, 118, 52, 0.92)');
+          greenBelt.addColorStop(1, 'rgba(48, 86, 36, 1)');
+          ctx.fillStyle = greenBelt;
+          ctx.fillRect(0, 0, size, size);
+
+          paintMicroGrain(ctx, size, 3200, 'rgba(28, 34, 38, 0.16)', 'rgba(180, 192, 198, 0.12)', 1.5, 8);
+
+          // Avenidas principais + calçadas centrais + anel viário
           var roadW = 24 * scale;
-          ctx.fillStyle = '#25292e';
+          ctx.fillStyle = '#252a30';
           ctx.fillRect(centerX - roadW / 2, 0, roadW, size);
           ctx.fillRect(0, centerY - roadW / 2, size, roadW);
 
           var ringRadius = 240 * scale;
-          ctx.strokeStyle = '#25292e';
-          ctx.lineWidth = 16 * scale;
+          ctx.strokeStyle = '#252a30';
+          ctx.lineWidth = 17 * scale;
           ctx.beginPath();
           ctx.arc(centerX, centerY, ringRadius, 0, Math.PI * 2);
           ctx.stroke();
 
-          ctx.strokeStyle = '#e6b800';
-          ctx.lineWidth = 2.0 * scale;
-          ctx.setLineDash([8 * scale, 8 * scale]);
+          // Faixas duplas amarelas nas avenidas
+          ctx.strokeStyle = '#eab308';
+          ctx.lineWidth = 1.6 * scale;
           ctx.beginPath();
-          ctx.moveTo(centerX, 0);
-          ctx.lineTo(centerX, size);
-          ctx.moveTo(0, centerY);
-          ctx.lineTo(size, centerY);
+          ctx.moveTo(centerX - 1.5 * scale, 0);
+          ctx.lineTo(centerX - 1.5 * scale, size);
+          ctx.moveTo(centerX + 1.5 * scale, 0);
+          ctx.lineTo(centerX + 1.5 * scale, size);
+          ctx.moveTo(0, centerY - 1.5 * scale);
+          ctx.lineTo(size, centerY - 1.5 * scale);
+          ctx.moveTo(0, centerY + 1.5 * scale);
+          ctx.lineTo(size, centerY + 1.5 * scale);
           ctx.stroke();
-          ctx.setLineDash([]);
+
+          // Faixas de pedestres (zebra) no cruzamento central e no anel viário
+          ctx.fillStyle = '#eef2f6';
+          var zOff = 28 * scale;
+          for (var zs = -8; zs <= 8; zs += 3) {
+            ctx.fillRect(centerX + zs * scale, centerY - zOff, 1.6 * scale, 5 * scale);
+            ctx.fillRect(centerX + zs * scale, centerY + zOff - 5 * scale, 1.6 * scale, 5 * scale);
+            ctx.fillRect(centerX - zOff, centerY + zs * scale, 5 * scale, 1.6 * scale);
+            ctx.fillRect(centerX + zOff - 5 * scale, centerY + zs * scale, 5 * scale, 1.6 * scale);
+          }
         }
 
         var texture = new THREE.CanvasTexture(canvas);
+        texture.encoding = THREE.sRGBEncoding;
         texture.wrapS = THREE.ClampToEdgeWrapping;
         texture.wrapT = THREE.ClampToEdgeWrapping;
+        texture.anisotropy = maxTextureAnisotropy;
         groundTextureCache[visualType] = texture;
         return texture;
       }
 
-      var groundGeo = new THREE.PlaneGeometry(1600, 1600);
+      var groundGeo = new THREE.PlaneGeometry(2200, 2200, 150, 150);
       groundGeo.rotateX(-Math.PI / 2);
+      var groundVertexCount = groundGeo.attributes.position.count;
+      groundGeo.setAttribute(
+        'color',
+        new THREE.BufferAttribute(new Float32Array(groundVertexCount * 3), 3)
+      );
+
       var groundMat = new THREE.MeshStandardMaterial({
         map: createGroundTexture('urban'),
+        bumpMap: createGroundBumpTexture('urban'),
+        bumpScale: 0.42,
         roughness: 0.88,
-        metalness: 0.08
+        metalness: 0.04,
+        vertexColors: true
       });
       var ground = new THREE.Mesh(groundGeo, groundMat);
       ground.receiveShadow = true;
       scene.add(ground);
 
+      function rebuildTerrainMesh(scenario) {
+        var posAttr = groundGeo.attributes.position;
+        var count = posAttr.count;
+        for (var i = 0; i < count; i++) {
+          var vx = posAttr.getX(i);
+          var vz = posAttr.getZ(i);
+          var h = terrainHeightAt(scenario, vx, -vz);
+          posAttr.setY(i, h);
+        }
+        posAttr.needsUpdate = true;
+        groundGeo.computeVertexNormals();
+
+        var normAttr = groundGeo.attributes.normal;
+        var colAttr = groundGeo.attributes.color;
+        for (var j = 0; j < count; j++) {
+          var y = posAttr.getY(j);
+          var ny = normAttr.getY(j);
+          var r = 1.0, g = 1.0, b = 1.0;
+
+          if (y < -0.45) {
+            // Leito submerso sob lagos/baía
+            var depthT = clamp01((-y - 0.45) / 5.0);
+            r = 1.0 - depthT * 0.45;
+            g = 1.0 - depthT * 0.25;
+            b = 1.0 - depthT * 0.12;
+          } else if (scenario === 'alpine') {
+            if (ny < 0.82 && y > 6.0) {
+              // Encosta rochosa íngreme
+              r = 0.72; g = 0.72; b = 0.75;
+            }
+            if (y > 42.0 && ny > 0.70) {
+              // Neve nos cumes alpinos
+              var snowMix = smoothstep(42.0, 68.0, y) * smoothstep(0.70, 0.86, ny);
+              r = r + (1.35 - r) * snowMix;
+              g = g + (1.40 - g) * snowMix;
+              b = b + (1.46 - b) * snowMix;
+            }
+          } else if (scenario === 'canyon') {
+            if (y > 4.0) {
+              // Estratos geológicos avermelhados/ocre no cânion
+              var band = Math.sin(y * 0.48) * 0.5 + 0.5;
+              var slope = clamp01((0.92 - ny) * 3.0);
+              r = 1.0 + band * 0.12 - slope * 0.06;
+              g = 0.94 - band * 0.14 - slope * 0.12;
+              b = 0.86 - band * 0.18 - slope * 0.16;
+            }
+          } else if (ny < 0.84 && y > 3.5) {
+            // Afloramento rochoso em encostas de colinas
+            r = 0.82; g = 0.80; b = 0.76;
+          }
+          colAttr.setXYZ(j, r, g, b);
+        }
+        colAttr.needsUpdate = true;
+      }
+      rebuildTerrainMesh('urban');
+
       var gridHelper = new THREE.GridHelper(1600, 80, 0x6e9060, 0x5a7850);
       gridHelper.position.y = 0.02;
       gridHelper.material.transparent = true;
-      gridHelper.material.opacity = 0.25;
+      gridHelper.material.opacity = 0.0;
+      gridHelper.visible = false;
       scene.add(gridHelper);
 
-      // ── Material de água compartilhado pelas zonas dinâmicas ──
-      var waterMat = new THREE.MeshStandardMaterial({
-        color: 0x1d6f8f,
+      // ── Água Realista Animada em GLSL (ondas, reflexão Fresnel e brilho solar) ──
+      var waterUniforms = {
+        uTime: { value: 0.0 },
+        uSunDir: { value: new THREE.Vector3(160, 340, 180).normalize() },
+        uSunColor: { value: new THREE.Color(0xfff5dc) },
+        uSkyColor: { value: new THREE.Color(0x8cb5df) },
+        uDeepColor: { value: new THREE.Color(0x0c3c54) },
+        uShallowColor: { value: new THREE.Color(0x1f7d99) },
+        uFogColor: { value: new THREE.Color(0x8cb5df) },
+        uFogDensity: { value: 0.0015 },
+        uNightFactor: { value: 0.0 }
+      };
+      var waterMat = new THREE.ShaderMaterial({
+        uniforms: waterUniforms,
         transparent: true,
-        opacity: 0.86,
-        roughness: 0.12,
-        metalness: 0.55
+        depthWrite: true,
+        vertexShader: [
+          'uniform float uTime;',
+          'varying vec3 vWorldPos;',
+          'varying vec2 vUv;',
+          'void main() {',
+          '  vUv = uv;',
+          '  vec4 worldPos = modelMatrix * vec4(position, 1.0);',
+          '  float wave = sin(worldPos.x * 0.18 + uTime * 1.6) * 0.045 + cos(worldPos.z * 0.22 - uTime * 1.3) * 0.04;',
+          '  worldPos.y += wave;',
+          '  vWorldPos = worldPos.xyz;',
+          '  gl_Position = projectionMatrix * viewMatrix * worldPos;',
+          '}'
+        ].join('\n'),
+        fragmentShader: [
+          'uniform float uTime;',
+          'uniform vec3 uSunDir;',
+          'uniform vec3 uSunColor;',
+          'uniform vec3 uSkyColor;',
+          'uniform vec3 uDeepColor;',
+          'uniform vec3 uShallowColor;',
+          'uniform vec3 uFogColor;',
+          'uniform float uFogDensity;',
+          'uniform float uNightFactor;',
+          'varying vec3 vWorldPos;',
+          'varying vec2 vUv;',
+          'void main() {',
+          '  vec2 p = vWorldPos.xz;',
+          '  float nx = cos(p.x * 0.42 + uTime * 2.1) * 0.07 + cos((p.x + p.y) * 0.85 - uTime * 2.7) * 0.045;',
+          '  float nz = sin(p.y * 0.48 - uTime * 1.8) * 0.07 + sin((p.x - p.y) * 0.92 + uTime * 2.4) * 0.045;',
+          '  vec3 N = normalize(vec3(nx, 1.0, nz));',
+          '  vec3 V = normalize(cameraPosition - vWorldPos);',
+          '  vec3 L = normalize(uSunDir);',
+          '  float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);',
+          '  float depthGrad = clamp(0.35 + 0.65 * sin(p.x * 0.02) * cos(p.y * 0.02), 0.0, 1.0);',
+          '  vec3 baseWater = mix(uDeepColor, uShallowColor, 0.35 + 0.4 * depthGrad);',
+          '  vec3 reflColor = mix(uSkyColor, vec3(0.12, 0.22, 0.34), uNightFactor * 0.65);',
+          '  vec3 col = mix(baseWater, reflColor, clamp(fresnel * 0.85 + 0.12, 0.0, 0.92));',
+          '  vec3 H = normalize(L + V);',
+          '  float spec = pow(max(dot(N, H), 0.0), 110.0) * (1.25 - uNightFactor * 0.65);',
+          '  col += uSunColor * spec;',
+          '  float edgeDist = min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y));',
+          '  float shoreFoam = smoothstep(0.035, 0.0, edgeDist) * (0.35 + 0.25 * sin(p.x * 0.5 + uTime * 2.0));',
+          '  float waveCrest = smoothstep(0.075, 0.105, abs(nx) + abs(nz)) * 0.16;',
+          '  col = mix(col, vec3(0.88, 0.96, 1.0), clamp(shoreFoam + waveCrest, 0.0, 0.85) * (1.0 - uNightFactor * 0.6));',
+          '  float camDist = length(cameraPosition - vWorldPos);',
+          '  float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * camDist * camDist);',
+          '  col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));',
+          '  gl_FragColor = vec4(col, 0.90);',
+          '}'
+        ].join('\n')
       });
 
       // ── Zonas de Água Dinâmicas, Splash e Afundamento ──
@@ -793,17 +1520,16 @@
           var level = typeof z.level === 'number' ? z.level : (typeof z.surfaceZ === 'number' ? z.surfaceZ : 0.09);
           var geo;
           if (typeof z.radius === 'number' && z.radius > 0) {
-            geo = new THREE.CircleGeometry(z.radius, 32);
+            geo = new THREE.CircleGeometry(z.radius, 48);
             geo.rotateX(-Math.PI / 2);
           } else {
             var w = Math.max(4, Number(z.width) || 40);
             var d = Math.max(4, Number(z.depth) || 40);
-            geo = new THREE.PlaneGeometry(w, d);
+            geo = new THREE.PlaneGeometry(w, d, 32, 32);
             geo.rotateX(-Math.PI / 2);
           }
           var m = new THREE.Mesh(geo, waterMat);
           m.position.set(Number(z.x) || 0, level, -(Number(z.y) || 0));
-          m.receiveShadow = true;
           waterZoneGroup.add(m);
         }
       };
@@ -1077,40 +1803,58 @@
         var baseFogDensity = typeof currentTheme.fogDensity === 'number' ? currentTheme.fogDensity : 0.0015;
         var extraWeatherFog = Math.max(0.0, Math.min(1.0, Number(weatherState.fogDensity) || 0.0)) * 0.0085;
         var windowEmissive = 0.08;
+        var nightFactor = 0.0;
+        var sunsetFactor = 0.0;
 
         if (currentLightingPreset === 'night') {
+          nightFactor = 1.0;
           scene.background = new THREE.Color(0x0b1526);
           if (scene.fog) {
             scene.fog.color.setHex(0x0b1526);
-            scene.fog.density = baseFogDensity * 1.45 + extraWeatherFog;
+            scene.fog.density = baseFogDensity * 1.35 + extraWeatherFog;
           }
           hemiLight.color.setHex(0x3a588a);
           hemiLight.groundColor.setHex(0x101820);
-          hemiLight.intensity = 0.35;
+          hemiLight.intensity = 0.42;
           sunLight.color.setHex(0x8db0e0);
-          sunLight.intensity = 0.42;
+          sunLight.intensity = 0.48;
           sunLightOffset.set(-140, 260, -160);
           applySunLightPosition();
-          renderer.toneMappingExposure = 0.92;
-          gridHelper.material.opacity = 0.14;
-          windowEmissive = 1.45;
+          rimFillLight.color.setHex(0x2d486f);
+          rimFillLight.intensity = 0.22;
+          renderer.toneMappingExposure = 0.96;
+          windowEmissive = 1.48;
+          skyUniforms.uZenithColor.value.setHex(0x050a14);
+          skyUniforms.uHorizonColor.value.setHex(0x13243d);
+          skyUniforms.uGroundColor.value.setHex(0x080d14);
+          skyUniforms.uSunColor.value.setHex(0xcbe0ff);
+          cloudMat.color.setHex(0x273954);
+          cloudMat.opacity = 0.36;
         } else if (currentLightingPreset === 'sunset') {
+          sunsetFactor = 1.0;
           var sunsetSky = baseSky.clone().lerp(new THREE.Color(0xe88d5d), 0.65);
           scene.background = sunsetSky;
           if (scene.fog) {
             scene.fog.color.copy(sunsetSky);
-            scene.fog.density = baseFogDensity * 1.25 + extraWeatherFog;
+            scene.fog.density = baseFogDensity * 1.15 + extraWeatherFog;
           }
           hemiLight.color.setHex(0xffc99e);
           hemiLight.groundColor.setHex(0x473026);
-          hemiLight.intensity = 0.58;
+          hemiLight.intensity = 0.66;
           sunLight.color.setHex(0xff9c52);
-          sunLight.intensity = 1.35;
+          sunLight.intensity = 1.42;
           sunLightOffset.set(-280, 120, 220);
           applySunLightPosition();
-          renderer.toneMappingExposure = 1.08;
-          gridHelper.material.opacity = 0.22;
-          windowEmissive = 0.68;
+          rimFillLight.color.setHex(0x7c8cc4);
+          rimFillLight.intensity = 0.32;
+          renderer.toneMappingExposure = 1.12;
+          windowEmissive = 0.72;
+          skyUniforms.uZenithColor.value.setHex(0x3b4d7c);
+          skyUniforms.uHorizonColor.value.setHex(0xf39e6c);
+          skyUniforms.uGroundColor.value.setHex(0x4e372c);
+          skyUniforms.uSunColor.value.setHex(0xffc078);
+          cloudMat.color.setHex(0xffd0ad);
+          cloudMat.opacity = 0.76;
         } else {
           scene.background = baseSky;
           if (scene.fog) {
@@ -1119,14 +1863,48 @@
           }
           hemiLight.color.setHex(0xdff0ff);
           hemiLight.groundColor.setHex(0x3d502a);
-          hemiLight.intensity = 0.65;
+          hemiLight.intensity = 0.72;
           sunLight.color.setHex(0xfffaee);
-          sunLight.intensity = 1.25;
+          sunLight.intensity = 1.32;
           sunLightOffset.set(160, 340, 180);
           applySunLightPosition();
-          renderer.toneMappingExposure = 1.05;
-          gridHelper.material.opacity = 0.25;
+          rimFillLight.color.setHex(0x9bc4f0);
+          rimFillLight.intensity = 0.34;
+          renderer.toneMappingExposure = 1.06;
           windowEmissive = 0.08;
+          skyUniforms.uZenithColor.value.copy(baseSky).lerp(new THREE.Color(0x2867b5), 0.55);
+          skyUniforms.uHorizonColor.value.copy(baseSky).lerp(new THREE.Color(0xdceeff), 0.35);
+          skyUniforms.uGroundColor.value.setHex(0x4b5c47);
+          skyUniforms.uSunColor.value.setHex(0xfff6dc);
+          cloudMat.color.setHex(0xffffff);
+          cloudMat.opacity = 0.80;
+        }
+
+        skyUniforms.uSunDir.value.copy(sunLightOffset).normalize();
+        skyUniforms.uNightFactor.value = nightFactor;
+        skyUniforms.uSunsetFactor.value = sunsetFactor;
+
+        waterUniforms.uSunDir.value.copy(sunLightOffset).normalize();
+        waterUniforms.uSunColor.value.copy(skyUniforms.uSunColor.value);
+        waterUniforms.uSkyColor.value.copy(skyUniforms.uHorizonColor.value);
+        waterUniforms.uNightFactor.value = nightFactor;
+        if (scene.fog) {
+          waterUniforms.uFogColor.value.copy(scene.fog.color);
+          waterUniforms.uFogDensity.value = scene.fog.density;
+        }
+
+        if (currentScenario === 'alpine') {
+          waterUniforms.uDeepColor.value.setHex(0x0b5266);
+          waterUniforms.uShallowColor.value.setHex(0x2ca6a8);
+        } else if (currentScenario === 'harbor') {
+          waterUniforms.uDeepColor.value.setHex(0x082e46);
+          waterUniforms.uShallowColor.value.setHex(0x1a6e8c);
+        } else if (currentScenario === 'canyon') {
+          waterUniforms.uDeepColor.value.setHex(0x0e444a);
+          waterUniforms.uShallowColor.value.setHex(0x237573);
+        } else {
+          waterUniforms.uDeepColor.value.setHex(0x154032);
+          waterUniforms.uShallowColor.value.setHex(0x2a6953);
         }
 
         if (typeof facadeMats !== 'undefined' && facadeMats) {
@@ -1141,9 +1919,13 @@
               : (currentLightingPreset === 'sunset' ? 0xffd27d : 0xdccfa0)
           );
         }
+        if (typeof urbanHeadlightMat !== 'undefined' && urbanHeadlightMat) {
+          urbanHeadlightMat.color.setHex(currentLightingPreset === 'night' ? 0xffffff : 0xfff3d0);
+        }
         if (typeof lastRaceData !== 'undefined' && lastRaceData && raceModeOn) {
           window.updateRaceState(lastRaceData);
         }
+        updateSkyEnvironmentMap(false);
       }
 
       window.setLightingPreset = function (preset) {
@@ -1151,31 +1933,35 @@
         applyLightingAndTheme();
       };
 
-      /// Aplica céu, neblina, cor do solo e água do cenário escolhido.
+      /// Aplica céu, neblina, relevo, texturas e água do cenário escolhido.
       function applyScenarioTheme(theme, scenario) {
         if (theme) currentTheme = theme;
         if (scenario) currentScenario = scenario;
 
+        rebuildTerrainMesh(currentScenario);
         if (ground && ground.material) {
           ground.material.map = createGroundTexture(currentScenario);
+          ground.material.bumpMap = createGroundBumpTexture(currentScenario);
           ground.material.color.set('#ffffff');
           ground.material.needsUpdate = true;
         }
         applyLightingAndTheme();
+        updateSkyEnvironmentMap(true);
       }
 
-      // ── Heliponto Home (0, 0, 0) com "H" Amarelo e Balizamento ──
+      // ── Heliponto Home (0, 0, 0) com "H" Amarelo, Balizamento e Biruta Animada ──
       var helipadGroupRef = null;
+      var windsockPivot = null;
       function createHelipad() {
         var helipadGroup = new THREE.Group();
         helipadGroup.position.set(0, 0.03, 0);
         helipadGroupRef = helipadGroup;
 
-        var padGeo = new THREE.CylinderGeometry(7.0, 7.2, 0.08, 36);
+        var padGeo = new THREE.CylinderGeometry(7.0, 7.3, 0.12, 36);
         var padMat = new THREE.MeshStandardMaterial({
-          color: 0x484d52,
-          roughness: 0.8,
-          metalness: 0.15
+          color: 0x454b52,
+          roughness: 0.78,
+          metalness: 0.14
         });
         var pad = new THREE.Mesh(padGeo, padMat);
         pad.receiveShadow = true;
@@ -1188,23 +1974,23 @@
           side: THREE.DoubleSide
         });
         var ring = new THREE.Mesh(ringGeo, yellowMat);
-        ring.position.y = 0.045;
+        ring.position.y = 0.065;
         helipadGroup.add(ring);
 
         var hBarGeo1 = new THREE.PlaneGeometry(0.7, 4.4);
         hBarGeo1.rotateX(-Math.PI / 2);
         var barLeft = new THREE.Mesh(hBarGeo1, yellowMat);
-        barLeft.position.set(-1.4, 0.046, 0);
+        barLeft.position.set(-1.4, 0.066, 0);
         helipadGroup.add(barLeft);
 
         var barRight = new THREE.Mesh(hBarGeo1, yellowMat);
-        barRight.position.set(1.4, 0.046, 0);
+        barRight.position.set(1.4, 0.066, 0);
         helipadGroup.add(barRight);
 
         var hBarGeo2 = new THREE.PlaneGeometry(2.1, 0.7);
         hBarGeo2.rotateX(-Math.PI / 2);
         var barCross = new THREE.Mesh(hBarGeo2, yellowMat);
-        barCross.position.set(0, 0.047, 0);
+        barCross.position.set(0, 0.067, 0);
         helipadGroup.add(barCross);
 
         var beaconMatGreen = new THREE.MeshBasicMaterial({ color: 0x00ff66 });
@@ -1234,6 +2020,32 @@
           helipadGroup.add(cap);
         });
 
+        // Mastro com biruta animada ao lado do heliponto
+        var wsMast = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.06, 0.09, 3.6, 8),
+          new THREE.MeshStandardMaterial({ color: 0xd0d5da, metalness: 0.7, roughness: 0.3 })
+        );
+        wsMast.position.set(8.2, 1.8, -6.2);
+        wsMast.castShadow = true;
+        helipadGroup.add(wsMast);
+
+        windsockPivot = new THREE.Group();
+        windsockPivot.position.set(8.2, 3.45, -6.2);
+        var wsOrange = new THREE.MeshStandardMaterial({ color: 0xff5500, roughness: 0.6, side: THREE.DoubleSide });
+        var wsWhite = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.6, side: THREE.DoubleSide });
+        for (var ws = 0; ws < 4; ws++) {
+          var r0 = 0.22 - ws * 0.032;
+          var r1 = 0.188 - ws * 0.032;
+          var seg = new THREE.Mesh(
+            new THREE.CylinderGeometry(r1, r0, 0.36, 10, 1, true),
+            (ws % 2 === 0) ? wsOrange : wsWhite
+          );
+          seg.rotation.z = -Math.PI / 2;
+          seg.position.set(0.28 + ws * 0.36, 0, 0);
+          windsockPivot.add(seg);
+        }
+        helipadGroup.add(windsockPivot);
+
         scene.add(helipadGroup);
       }
       createHelipad();
@@ -1243,65 +2055,109 @@
       scene.add(obstaclesGroup);
       var scenarioPropsGroup = new THREE.Group();
       scene.add(scenarioPropsGroup);
+      var livingWorldGroup = new THREE.Group();
+      scene.add(livingWorldGroup);
 
       var buildingColors = [0x4a6572, 0x34495e, 0x2c3e50, 0x5d6d7e, 0x7f8c8d, 0x95a5a6, 0x3a4b53, 0x2e4053];
       var roofColors = [0x22313f, 0x1a252f, 0x283747, 0x212f3d];
 
-      function makeFacadeTextures(baseColorHex, litOffset) {
+      function makeFacadeTextures(baseColorHex, litOffset, styleIdx) {
         var canvas = document.createElement('canvas');
-        canvas.width = 256;
+        canvas.width = 512;
         canvas.height = 512;
         var ctx = canvas.getContext('2d');
 
         var emCanvas = document.createElement('canvas');
-        emCanvas.width = 256;
+        emCanvas.width = 512;
         emCanvas.height = 512;
         var emCtx = emCanvas.getContext('2d');
 
-        ctx.fillStyle = '#' + ('000000' + baseColorHex.toString(16)).slice(-6);
-        ctx.fillRect(0, 0, 256, 512);
-        emCtx.fillStyle = '#000000';
-        emCtx.fillRect(0, 0, 256, 512);
+        var bumpCanvas = document.createElement('canvas');
+        bumpCanvas.width = 256;
+        bumpCanvas.height = 256;
+        var bCtx = bumpCanvas.getContext('2d');
 
+        ctx.fillStyle = '#' + ('000000' + baseColorHex.toString(16)).slice(-6);
+        ctx.fillRect(0, 0, 512, 512);
+        emCtx.fillStyle = '#000000';
+        emCtx.fillRect(0, 0, 512, 512);
+        bCtx.fillStyle = '#b4b4b4';
+        bCtx.fillRect(0, 0, 256, 256);
+
+        var style = (styleIdx || 0) % 4;
         var rows = 16;
-        var cols = 8;
-        var w = 18;
-        var h = 18;
-        var padX = (256 - cols * w) / (cols + 1);
+        var cols = style === 0 ? 10 : 8;
+        var w = style === 0 ? 38 : 42;
+        var h = style === 0 ? 22 : 19;
+        var padX = (512 - cols * w) / (cols + 1);
         var padY = (512 - rows * h) / (rows + 1);
 
+        // Faixas de laje horizontais entre andares
         for (var r = 0; r < rows; r++) {
+          var rowY = padY + r * (h + padY);
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+          ctx.fillRect(0, rowY - 3, 512, 3);
+          bCtx.fillStyle = '#d4d4d4';
+          bCtx.fillRect(0, (rowY - 3) * 0.5, 256, 2);
+
           for (var c = 0; c < cols; c++) {
             var x = padX + c * (w + padX);
-            var y = padY + r * (h + padY);
+            var y = rowY;
             var lightUp = ((r * 7 + c * 3 + litOffset) % 5) < 2;
-            ctx.fillStyle = lightUp ? 'rgba(255, 240, 170, 0.85)' : 'rgba(24, 38, 52, 0.90)';
+            if (style === 0) {
+              // Vidro espelhado com gradiente celeste
+              var gWin = ctx.createLinearGradient(x, y, x, y + h);
+              gWin.addColorStop(0, lightUp ? '#ffe5a3' : '#658eb5');
+              gWin.addColorStop(1, lightUp ? '#d9a452' : '#2b4764');
+              ctx.fillStyle = gWin;
+            } else if (style === 1) {
+              // Residencial moderno com sacadas
+              ctx.fillStyle = lightUp ? 'rgba(255, 232, 165, 0.88)' : 'rgba(24, 38, 52, 0.92)';
+              ctx.fillRect(x - 3, y + h - 4, w + 6, 5);
+            } else {
+              ctx.fillStyle = lightUp ? 'rgba(255, 240, 175, 0.86)' : 'rgba(22, 34, 48, 0.92)';
+            }
             ctx.fillRect(x, y, w, h);
+            bCtx.fillStyle = '#525252';
+            bCtx.fillRect(x * 0.5, y * 0.5, w * 0.5, h * 0.5);
+
             if (lightUp) {
               emCtx.fillStyle = ((r + c) % 3 === 0) ? '#ffe8a0' : '#ffcf70';
-              emCtx.fillRect(x, y, w, h);
+              emCtx.fillRect(x + 2, y + 2, w - 4, h - 4);
             }
           }
         }
 
+        // Térreo comercial escuro / entrada
+        ctx.fillStyle = 'rgba(18, 24, 30, 0.88)';
+        ctx.fillRect(0, 474, 512, 38);
+
         var tex = new THREE.CanvasTexture(canvas);
+        tex.encoding = THREE.sRGBEncoding;
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.RepeatWrapping;
+        tex.anisotropy = maxTextureAnisotropy;
         var emTex = new THREE.CanvasTexture(emCanvas);
         emTex.wrapS = THREE.RepeatWrapping;
         emTex.wrapT = THREE.RepeatWrapping;
-        return { map: tex, emissiveMap: emTex };
+        var bumpTex = new THREE.CanvasTexture(bumpCanvas);
+        bumpTex.wrapS = THREE.RepeatWrapping;
+        bumpTex.wrapT = THREE.RepeatWrapping;
+        return { map: tex, emissiveMap: emTex, bumpMap: bumpTex };
       }
 
       var facadeMats = buildingColors.map(function (c, i) {
-        var pair = makeFacadeTextures(c, i * 2);
+        var pair = makeFacadeTextures(c, i * 2, i);
+        var isGlass = (i % 4) === 0;
         return new THREE.MeshStandardMaterial({
           map: pair.map,
           emissiveMap: pair.emissiveMap,
+          bumpMap: pair.bumpMap,
+          bumpScale: 0.18,
           emissive: new THREE.Color(0xffdf80),
           emissiveIntensity: 0.08,
-          roughness: 0.62,
-          metalness: 0.22
+          roughness: isGlass ? 0.24 : 0.62,
+          metalness: isGlass ? 0.68 : 0.22
         });
       });
 
@@ -1309,28 +2165,40 @@
       var antennaGeo = new THREE.CylinderGeometry(0.18, 0.28, 7.0, 6);
       var warnSphereGeo = new THREE.SphereGeometry(0.45, 8, 8);
       var warnRedMat = new THREE.MeshBasicMaterial({ color: 0xff2222 });
-      var rockUnitGeo = new THREE.DodecahedronGeometry(1.0, 0);
+      var rockUnitGeo = new THREE.DodecahedronGeometry(1.0, 1);
       var poleUnitGeo = new THREE.CylinderGeometry(0.14, 0.18, 7.5, 6);
-      var bulbUnitGeo = new THREE.SphereGeometry(0.35, 6, 6);
-      var urbanPoleMat = new THREE.MeshStandardMaterial({ color: 0x2f3640, metalness: 0.7 });
+      var poleArmGeo = new THREE.BoxGeometry(2.4, 0.14, 0.14);
+      var bulbUnitGeo = new THREE.SphereGeometry(0.36, 8, 8);
+      var urbanPoleMat = new THREE.MeshStandardMaterial({ color: 0x2f3640, metalness: 0.72, roughness: 0.35 });
       var urbanLampMat = new THREE.MeshBasicMaterial({ color: 0xffeaa7 });
 
-      var trunkGeo = new THREE.CylinderGeometry(0.35, 0.55, 3.2, 6);
+      var trunkGeo = new THREE.CylinderGeometry(0.28, 0.56, 3.4, 7);
       var trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.9 });
 
-      var foliageGeo1 = new THREE.ConeGeometry(2.8, 5.5, 6);
-      var foliageGeo2 = new THREE.ConeGeometry(2.2, 4.2, 6);
-      var crownGeo = new THREE.DodecahedronGeometry(2.4, 1);
+      var foliageGeo1 = new THREE.ConeGeometry(2.9, 5.4, 8);
+      var foliageGeo2 = new THREE.ConeGeometry(2.2, 4.3, 8);
+      var foliageGeo3 = new THREE.ConeGeometry(1.45, 3.2, 8);
+      var crownGeo = new THREE.DodecahedronGeometry(2.35, 1);
+      var bushGeo = new THREE.DodecahedronGeometry(0.95, 1);
+      var flowerGeo = new THREE.DodecahedronGeometry(0.28, 0);
       var foliageMats = [
-        new THREE.MeshStandardMaterial({ color: 0x2e6b2e, roughness: 0.8 }),
-        new THREE.MeshStandardMaterial({ color: 0x3d7e3d, roughness: 0.8 }),
-        new THREE.MeshStandardMaterial({ color: 0x245824, roughness: 0.8 }),
-        new THREE.MeshStandardMaterial({ color: 0x548538, roughness: 0.8 })
+        new THREE.MeshStandardMaterial({ color: 0x2e6b2e, roughness: 0.82 }),
+        new THREE.MeshStandardMaterial({ color: 0x3d7e3d, roughness: 0.82 }),
+        new THREE.MeshStandardMaterial({ color: 0x245824, roughness: 0.84 }),
+        new THREE.MeshStandardMaterial({ color: 0x548538, roughness: 0.80 }),
+        new THREE.MeshStandardMaterial({ color: 0x738e3d, roughness: 0.82 })
       ];
+      var snowFoliageMat = new THREE.MeshStandardMaterial({ color: 0xe6eff6, roughness: 0.72 });
+      var wildflowerMat = new THREE.MeshBasicMaterial({ color: 0xf6d860 });
 
-      var rockMat = new THREE.MeshStandardMaterial({ color: 0x7d6552, roughness: 0.95, flatShading: true });
-      var concreteMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.85 });
+      var rockMat = new THREE.MeshStandardMaterial({ color: 0x7d6552, roughness: 0.94, flatShading: true });
+      var concreteMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.84 });
       var woodMat = new THREE.MeshStandardMaterial({ color: 0x7a5233, roughness: 0.88 });
+      var darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x2d343b, metalness: 0.65, roughness: 0.4 });
+      var roofHelipadMat = new THREE.MeshBasicMaterial({ color: 0xffd11a, side: THREE.DoubleSide });
+      var urbanCarColors = [0xd63031, 0x0984e3, 0xfdcb6e, 0xe17055, 0xecf0f1, 0x2d3436];
+      var urbanHeadlightMat = new THREE.MeshBasicMaterial({ color: 0xfff3d0 });
+      var urbanTaillightMat = new THREE.MeshBasicMaterial({ color: 0xff2b2b });
       var movingObstacleMat = new THREE.MeshStandardMaterial({
         color: 0xff6b35,
         emissive: new THREE.Color(0x551800),
@@ -1363,6 +2231,7 @@
         ctx.fillRect(0, 0, 128, 7);
         ctx.fillRect(0, 121, 128, 7);
         var tex = new THREE.CanvasTexture(canvas);
+        tex.encoding = THREE.sRGBEncoding;
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.RepeatWrapping;
         return tex;
@@ -1609,6 +2478,7 @@
         );
       }
 
+      var lighthouseBeamPivot = null;
       function addLighthouseObstacle(o) {
         var base = obstacleBase(o);
         var top = Math.max(base + 4.0, Number(o.height) || 30.0);
@@ -1625,7 +2495,7 @@
           );
         }
 
-        // Galeria e lanterna luminosa no topo.
+        // Galeria e lanterna luminosa no topo + feixe volumétrico rotativo.
         addObstacleCylinder(craneDarkMat, o.x, top + 0.5, -o.y, radius * 0.92, 1.0);
         addObstacleCylinder(
           lighthouseLampMat,
@@ -1639,6 +2509,23 @@
         );
         cap.position.set(o.x, top + 4.4, -o.y);
         addObstacleMesh(cap);
+
+        lighthouseBeamPivot = new THREE.Group();
+        lighthouseBeamPivot.position.set(o.x, top + 2.0, -o.y);
+        var beamGeo = new THREE.ConeGeometry(16, 130, 14, 1, true);
+        beamGeo.rotateZ(Math.PI / 2);
+        beamGeo.translate(65, 0, 0);
+        var beamMat = new THREE.MeshBasicMaterial({
+          color: 0xfff2a6,
+          transparent: true,
+          opacity: 0.16,
+          side: THREE.DoubleSide,
+          depthWrite: false
+        });
+        var beamMesh = new THREE.Mesh(beamGeo, beamMat);
+        beamMesh.rotation.z = -0.08;
+        lighthouseBeamPivot.add(beamMesh);
+        obstaclesGroup.add(lighthouseBeamPivot);
       }
 
       function addBridgeDeckObstacle(o) {
@@ -1806,60 +2693,548 @@
         }
       };
 
+      // ── Mundo Vivo: Tráfego, Barcos, Pássaros, Fumaça, Cachoeira e Clutter ──
+      var livingTraffic = [];
+      var livingBirds = [];
+      var livingBobbers = [];
+      var livingSteam = [];
+      var canyonWaterfallMat = null;
+      var campfireLight = null;
+
+      function createBirdMesh() {
+        var g = new THREE.Group();
+        var wingMat = new THREE.MeshBasicMaterial({ color: 0x2a2f36, side: THREE.DoubleSide });
+        var wingGeo = new THREE.PlaneGeometry(0.95, 0.34);
+        var lw = new THREE.Mesh(wingGeo, wingMat);
+        lw.rotation.x = -Math.PI / 2;
+        lw.position.set(-0.45, 0, 0);
+        lw.userData = { sharedGeometry: true };
+        var rw = new THREE.Mesh(wingGeo, wingMat);
+        rw.rotation.x = -Math.PI / 2;
+        rw.position.set(0.45, 0, 0);
+        rw.userData = { sharedGeometry: true };
+        g.add(lw);
+        g.add(rw);
+        return { group: g, lw: lw, rw: rw };
+      }
+
+      function createCarMesh(colorHex, isBus) {
+        var g = new THREE.Group();
+        var bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.35, metalness: 0.45 });
+        var w = isBus ? 2.6 : 1.9;
+        var h = isBus ? 2.4 : 0.95;
+        var l = isBus ? 7.8 : 4.1;
+        var chassis = new THREE.Mesh(unitBoxGeo, bodyMat);
+        chassis.scale.set(w, h, l);
+        chassis.position.y = h * 0.5 + 0.25;
+        chassis.castShadow = true;
+        chassis.userData = { sharedGeometry: true };
+        g.add(chassis);
+        if (!isBus) {
+          var cabin = new THREE.Mesh(unitBoxGeo, darkSteelMat);
+          cabin.scale.set(w * 0.86, 0.68, l * 0.52);
+          cabin.position.set(0, h + 0.45, -l * 0.04);
+          cabin.userData = { sharedGeometry: true };
+          g.add(cabin);
+        }
+        // Faróis dianteiros e lanternas traseiras
+        [-w * 0.32, w * 0.32].forEach(function (lx) {
+          var hl = new THREE.Mesh(unitBoxGeo, urbanHeadlightMat);
+          hl.scale.set(0.28, 0.22, 0.12);
+          hl.position.set(lx, 0.68, l * 0.5 + 0.04);
+          hl.userData = { sharedGeometry: true };
+          g.add(hl);
+
+          var tl = new THREE.Mesh(unitBoxGeo, urbanTaillightMat);
+          tl.scale.set(0.28, 0.22, 0.12);
+          tl.position.set(lx, 0.68, -l * 0.5 - 0.04);
+          tl.userData = { sharedGeometry: true };
+          g.add(tl);
+        });
+        return g;
+      }
+
+      function createBoatMesh(hullColor, hasSail) {
+        var g = new THREE.Group();
+        var hull = new THREE.Mesh(
+          unitBoxGeo,
+          new THREE.MeshStandardMaterial({ color: hullColor, roughness: 0.65, metalness: 0.2 })
+        );
+        hull.scale.set(2.4, 1.1, 6.4);
+        hull.position.y = 0.25;
+        hull.castShadow = true;
+        hull.userData = { sharedGeometry: true };
+        g.add(hull);
+        var cabin = new THREE.Mesh(unitBoxGeo, shipWhiteMat);
+        cabin.scale.set(1.6, 0.9, 2.2);
+        cabin.position.set(0, 1.1, -0.4);
+        cabin.userData = { sharedGeometry: true };
+        g.add(cabin);
+        if (hasSail) {
+          var mast = new THREE.Mesh(unitCylinderGeo, woodMat);
+          mast.scale.set(0.08, 6.2, 0.08);
+          mast.position.set(0, 3.6, 0.4);
+          mast.userData = { sharedGeometry: true };
+          g.add(mast);
+          var sail = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.1, 5.0),
+            new THREE.MeshStandardMaterial({ color: 0xf8f9fa, side: THREE.DoubleSide })
+          );
+          sail.scale.set(24.0, 1.0, 1.0);
+          sail.rotation.y = Math.PI / 2;
+          sail.position.set(0, 3.9, -0.6);
+          g.add(sail);
+        }
+        return g;
+      }
+
+      function updateLivingWorld(now, dt) {
+        dt = Math.max(0.001, Math.min(dt || 0.016, 0.08));
+        var t = now * 0.001;
+
+        if (windsockPivot) {
+          var wSpd = Math.max(1.2, Number(weatherState.windSpeedMs) || 3.0);
+          windsockPivot.rotation.y = Math.sin(t * 0.65) * 0.25;
+          windsockPivot.rotation.z = -0.35 + Math.min(0.32, wSpd * 0.028) + Math.sin(t * (3.5 + wSpd * 0.4)) * 0.08;
+        }
+        if (lighthouseBeamPivot) {
+          lighthouseBeamPivot.rotation.y += dt * 0.72;
+        }
+        if (canyonWaterfallMat) {
+          canyonWaterfallMat.opacity = 0.56 + 0.14 * Math.sin(t * 4.2);
+        }
+        if (campfireLight) {
+          campfireLight.intensity = 1.6 + Math.sin(t * 14.0) * 0.45 + Math.cos(t * 23.0) * 0.25;
+        }
+        for (var ci = 0; ci < livingTraffic.length; ci++) {
+          var car = livingTraffic[ci];
+          if (car.kind === 'ring') {
+            var ang = t * car.speed + car.phase;
+            var rx = Math.cos(ang) * car.radius;
+            var rz = Math.sin(ang) * car.radius;
+            car.mesh.position.set(rx, 0.04, rz);
+            car.mesh.rotation.y = -ang + (car.speed >= 0 ? 0 : Math.PI);
+          } else if (car.kind === 'ns') {
+            var span = 820;
+            var posZ = (((t * car.speed + car.phase) % span) + span) % span - span * 0.5;
+            if (Math.abs(posZ) < 12 && car.laneX < 0) posZ -= 14;
+            car.mesh.position.set(car.laneX, 0.04, posZ);
+            car.mesh.rotation.y = car.speed >= 0 ? 0 : Math.PI;
+          } else if (car.kind === 'ew') {
+            var spanE = 820;
+            var posX = (((t * car.speed + car.phase) % spanE) + spanE) % spanE - spanE * 0.5;
+            car.mesh.position.set(posX, 0.04, car.laneZ);
+            car.mesh.rotation.y = car.speed >= 0 ? Math.PI / 2 : -Math.PI / 2;
+          }
+        }
+        for (var bi = 0; bi < livingBirds.length; bi++) {
+          var b = livingBirds[bi];
+          var ba = t * b.speed + b.phase;
+          var bx = b.cx + Math.cos(ba) * b.radius;
+          var bz = b.cz + Math.sin(ba) * b.radius;
+          var by = b.alt + Math.sin(t * 1.4 + b.phase) * 2.2;
+          b.group.position.set(bx, by, bz);
+          b.group.rotation.y = -ba + Math.PI;
+          var flap = Math.sin(t * 8.5 + b.phase * 3.0) * 0.42;
+          b.lw.rotation.z = flap;
+          b.rw.rotation.z = -flap;
+        }
+        for (var bo = 0; bo < livingBobbers.length; bo++) {
+          var bob = livingBobbers[bo];
+          bob.mesh.position.y = bob.baseY + Math.sin(t * 1.8 + bob.phase) * 0.14;
+          bob.mesh.rotation.z = Math.sin(t * 1.4 + bob.phase) * 0.045;
+          bob.mesh.rotation.x = Math.cos(t * 1.1 + bob.phase) * 0.035;
+        }
+        for (var si = 0; si < livingSteam.length; si++) {
+          var st = livingSteam[si];
+          st.progress = (st.progress + dt * st.rate) % 1.0;
+          var pr = st.progress;
+          st.mesh.position.set(
+            st.x + pr * (5.0 + (Number(weatherState.windSpeedMs) || 2.0) * 1.4),
+            st.y + pr * st.rise,
+            st.z + Math.sin(t + st.phase) * pr * 2.5
+          );
+          var sc = st.baseScale * (0.7 + pr * 2.6);
+          st.mesh.scale.setScalar(sc);
+          st.mesh.material.opacity = Math.sin(pr * Math.PI) * 0.36;
+        }
+        // Pisca sutil nos faróis de obstrução vermelhos
+        if (warnRedMat) {
+          warnRedMat.color.setHex((Math.sin(t * 3.5) > 0.0) ? 0xff2222 : 0x660b0b);
+        }
+      }
+
+      function scatterGroundClutter(scenario, avoidRoads) {
+        var bushMatrices = [];
+        var grassMatrices = [];
+        var flowerMatrices = [];
+        var pebbleMatrices = [];
+        var clutterCount = (scenario === 'forest' || scenario === 'alpine') ? 380 : 240;
+
+        for (var i = 0; i < clutterCount; i++) {
+          var a = texHash(i, 41.3) * Math.PI * 2;
+          var d = 32 + texHash(i, 97.1) * 440;
+          var cx = Math.cos(a) * d;
+          var cy = Math.sin(a) * d;
+          if (avoidRoads && (Math.abs(cx) < 20 || Math.abs(cy) < 20 || Math.abs(d - 240) < 18)) continue;
+          var h = terrainHeightAt(scenario, cx, cy);
+          if (h < 0.0) continue; // Não coloca vegetação dentro d'água
+          if (scenario === 'harbor' && cy < -95) continue;
+
+          var sc = 0.65 + texHash(i, 13.7) * 0.85;
+          instDummy.rotation.set(0, texHash(i, 5.1) * Math.PI * 2, 0);
+          if (i % 5 === 0) {
+            instDummy.position.set(cx, h + 0.35 * sc, -cy);
+            instDummy.scale.set(sc * 0.9, sc * 0.55, sc * 0.9);
+            instDummy.updateMatrix();
+            pebbleMatrices.push(instDummy.matrix.clone());
+          } else if (i % 4 === 0 && (scenario === 'alpine' || scenario === 'forest' || scenario === 'urban')) {
+            instDummy.position.set(cx, h + 0.25 * sc, -cy);
+            instDummy.scale.set(sc, sc, sc);
+            instDummy.updateMatrix();
+            flowerMatrices.push(instDummy.matrix.clone());
+          } else {
+            instDummy.position.set(cx, h + 0.55 * sc, -cy);
+            instDummy.scale.set(sc * 1.15, sc * 0.78, sc * 1.15);
+            instDummy.updateMatrix();
+            if (i % 2 === 0) {
+              bushMatrices.push(instDummy.matrix.clone());
+            } else {
+              grassMatrices.push(instDummy.matrix.clone());
+            }
+          }
+        }
+        createInstancedBatch(bushGeo, foliageMats[1], bushMatrices, false, true, scenarioPropsGroup);
+        createInstancedBatch(bushGeo, foliageMats[3], grassMatrices, false, true, scenarioPropsGroup);
+        createInstancedBatch(flowerGeo, wildflowerMat, flowerMatrices, false, false, scenarioPropsGroup);
+        createInstancedBatch(rockUnitGeo, rockMat, pebbleMatrices, false, true, scenarioPropsGroup);
+      }
+
       function populateScenarioProps(scenario) {
         clearGroup(scenarioPropsGroup);
+        clearGroup(livingWorldGroup);
+        livingTraffic = [];
+        livingBirds = [];
+        livingBobbers = [];
+        livingSteam = [];
+        canyonWaterfallMat = null;
+        campfireLight = null;
+
+        // Pássaros planando nos céus de todos os cenários
+        var birdCount = scenario === 'harbor' ? 14 : (scenario === 'industrial' ? 6 : 10);
+        for (var bi = 0; bi < birdCount; bi++) {
+          var bird = createBirdMesh();
+          livingWorldGroup.add(bird.group);
+          livingBirds.push({
+            group: bird.group,
+            lw: bird.lw,
+            rw: bird.rw,
+            cx: ((bi % 3) - 1) * 140 + (scenario === 'harbor' ? 180 : 0),
+            cz: ((Math.floor(bi / 3) % 3) - 1) * 140 - (scenario === 'harbor' ? 160 : 0),
+            radius: 42 + (bi % 5) * 18,
+            alt: 38 + (bi % 6) * 12,
+            speed: 0.22 + (bi % 4) * 0.06,
+            phase: bi * 0.9
+          });
+        }
 
         if (scenario === 'canyon') {
           // O tabuleiro e as muretas da ponte são desenhados pelo próprio
           // obstáculo bridgeDeck vindo do WorldGenerator (mesma colisão).
 
-          // Anel de paredões rochosos do cânion na borda externa (~525m)
+          // Anel de paredões rochosos do cânion na borda externa (~525m) sobre o relevo
           var cliffMat = new THREE.MeshStandardMaterial({ color: 0x8f5b3c, roughness: 0.96, flatShading: true });
           for (var c = 0; c < 24; c++) {
             var ang = (c / 24) * Math.PI * 2;
             var dist = 528;
             var cw = 90 + (c % 3) * 28;
             var ch = 46 + (c % 5) * 14;
-            var cliff = new THREE.Mesh(new THREE.ConeGeometry(cw, ch, 5), cliffMat);
-            cliff.position.set(Math.cos(ang) * dist, ch * 0.45, Math.sin(ang) * dist);
+            var cliffX = Math.cos(ang) * dist;
+            var cliffZ = Math.sin(ang) * dist;
+            var cliff = new THREE.Mesh(
+              new THREE.CylinderGeometry(cw * 0.56, cw * 0.92, ch, 7),
+              cliffMat
+            );
+            cliff.position.set(cliffX, ch * 0.45, cliffZ);
             cliff.rotation.y = ang;
             scenarioPropsGroup.add(cliff);
           }
 
-          // Vertedouro branco na face da barragem
-          var spill = new THREE.Mesh(
-            new THREE.PlaneGeometry(80, 32),
-            new THREE.MeshBasicMaterial({ color: 0xdff5ff, transparent: true, opacity: 0.55, side: THREE.DoubleSide })
-          );
+          // Vertedouro branco animado na face da barragem
+          canyonWaterfallMat = new THREE.MeshBasicMaterial({
+            color: 0xdff5ff,
+            transparent: true,
+            opacity: 0.60,
+            side: THREE.DoubleSide
+          });
+          var spill = new THREE.Mesh(new THREE.PlaneGeometry(80, 32), canyonWaterfallMat);
           spill.position.set(-317.5, 16, 0);
           spill.rotation.y = Math.PI / 2;
           scenarioPropsGroup.add(spill);
+
+          // Cabos verticais estaiados sobre a ponte do cânion (-5, -60)
+          var towerMat = new THREE.MeshStandardMaterial({ color: 0xb0b7be, metalness: 0.5, roughness: 0.5 });
+          [-110, 100].forEach(function (tx) {
+            var pylon = new THREE.Mesh(new THREE.BoxGeometry(2.5, 22, 11.4), towerMat);
+            pylon.position.set(tx, 37, 60);
+            scenarioPropsGroup.add(pylon);
+          });
+          scatterGroundClutter('canyon', false);
         } else if (scenario === 'urban') {
           // Transformadores na Subestação Elétrica (x=120, y=-280 -> z=+280)
-          var txMat = new THREE.MeshStandardMaterial({ color: 0x3f4c56, metalness: 0.6 });
+          var txMat = new THREE.MeshStandardMaterial({ color: 0x3f4c56, metalness: 0.6, roughness: 0.45 });
           for (var t = -1; t <= 1; t++) {
             var unit = new THREE.Mesh(new THREE.BoxGeometry(8, 5, 6), txMat);
             unit.position.set(120 + t * 14, 2.5, 280);
             unit.castShadow = true;
             scenarioPropsGroup.add(unit);
           }
-          // Postes ao longo das avenidas principais usando InstancedMesh
+          // Postes com braço curvo dos dois lados das avenidas N-S e L-O via InstancedMesh
           var poleMatrices = [];
+          var armMatrices = [];
           var bulbMatrices = [];
-          for (var p = -360; p <= 360; p += 90) {
-            if (Math.abs(p) < 30) continue;
-            instDummy.rotation.set(0, 0, 0);
-            instDummy.scale.set(1, 1, 1);
-            instDummy.position.set(14, 3.75, p);
-            instDummy.updateMatrix();
-            poleMatrices.push(instDummy.matrix.clone());
+          for (var p = -360; p <= 360; p += 60) {
+            if (Math.abs(p) < 28) continue;
+            [-13.5, 13.5].forEach(function (sideX) {
+              instDummy.rotation.set(0, 0, 0);
+              instDummy.scale.set(1, 1, 1);
+              instDummy.position.set(sideX, 3.75, p);
+              instDummy.updateMatrix();
+              poleMatrices.push(instDummy.matrix.clone());
 
-            instDummy.position.set(14, 7.6, p);
-            instDummy.updateMatrix();
-            bulbMatrices.push(instDummy.matrix.clone());
+              var dirSign = sideX > 0 ? -1 : 1;
+              instDummy.position.set(sideX + dirSign * 1.1, 7.4, p);
+              instDummy.updateMatrix();
+              armMatrices.push(instDummy.matrix.clone());
+
+              instDummy.position.set(sideX + dirSign * 2.1, 7.28, p);
+              instDummy.updateMatrix();
+              bulbMatrices.push(instDummy.matrix.clone());
+            });
           }
           createInstancedBatch(poleUnitGeo, urbanPoleMat, poleMatrices, false, false, scenarioPropsGroup);
+          createInstancedBatch(poleArmGeo, urbanPoleMat, armMatrices, false, false, scenarioPropsGroup);
           createInstancedBatch(bulbUnitGeo, urbanLampMat, bulbMatrices, false, false, scenarioPropsGroup);
+
+          // Semáforos no cruzamento central e fonte na praça próxima
+          var sigRedMat = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
+          var sigGreenMat = new THREE.MeshBasicMaterial({ color: 0x2ecc71 });
+          [
+            { x: 15, z: 15, mat: sigGreenMat },
+            { x: -15, z: -15, mat: sigGreenMat },
+            { x: -15, z: 15, mat: sigRedMat },
+            { x: 15, z: -15, mat: sigRedMat }
+          ].forEach(function (sg) {
+            var sp = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.18, 5.2, 6), urbanPoleMat);
+            sp.position.set(sg.x, 2.6, sg.z);
+            scenarioPropsGroup.add(sp);
+            var box = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.2, 0.55), craneDarkMat);
+            box.position.set(sg.x, 5.2, sg.z);
+            scenarioPropsGroup.add(box);
+            var bulb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 6, 6), sg.mat);
+            bulb.position.set(sg.x, 5.4, sg.z);
+            scenarioPropsGroup.add(bulb);
+          });
+          var plazaBasin = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 7.0, 0.7, 20), concreteMat);
+          plazaBasin.position.set(42, 0.35, -42);
+          scenarioPropsGroup.add(plazaBasin);
+          var plazaWater = new THREE.Mesh(new THREE.CircleGeometry(5.8, 20), waterMat);
+          plazaWater.rotation.x = -Math.PI / 2;
+          plazaWater.position.set(42, 0.72, -42);
+          scenarioPropsGroup.add(plazaWater);
+
+          // Tráfego urbano vivo nas avenidas e anel viário
+          for (var vc = 0; vc < 12; vc++) {
+            var isBus = (vc % 4 === 0);
+            var carMesh = createCarMesh(urbanCarColors[vc % urbanCarColors.length], isBus);
+            livingWorldGroup.add(carMesh);
+            if (vc < 4) {
+              livingTraffic.push({
+                kind: 'ring',
+                mesh: carMesh,
+                radius: (vc % 2 === 0) ? 236.0 : 244.0,
+                speed: (vc % 2 === 0 ? 0.085 : -0.078),
+                phase: vc * 1.57
+              });
+            } else if (vc < 8) {
+              var laneSign = (vc % 2 === 0) ? 1 : -1;
+              livingTraffic.push({
+                kind: 'ns',
+                mesh: carMesh,
+                laneX: laneSign * 5.2,
+                speed: laneSign * (15 + (vc % 3) * 3),
+                phase: vc * 175
+              });
+            } else {
+              var ewSign = (vc % 2 === 0) ? 1 : -1;
+              livingTraffic.push({
+                kind: 'ew',
+                mesh: carMesh,
+                laneZ: ewSign * 5.2,
+                speed: ewSign * (14 + (vc % 3) * 3),
+                phase: vc * 185
+              });
+            }
+          }
+          scatterGroundClutter('urban', true);
+        } else if (scenario === 'forest') {
+          // Telhado inclinado da cabana florestal (-155, -145 -> Three: -155, +145) + fogueira + píer
+          var roofGable = new THREE.Mesh(
+            new THREE.ConeGeometry(10.5, 4.2, 4),
+            new THREE.MeshStandardMaterial({ color: 0x5c3624, roughness: 0.9 })
+          );
+          roofGable.rotation.y = Math.PI / 4;
+          roofGable.position.set(-155, 9.6, 145);
+          scenarioPropsGroup.add(roofGable);
+
+          // Fogueira acolhedora próxima à clareira (-24, 24)
+          var fireRing = new THREE.Mesh(
+            new THREE.TorusGeometry(0.95, 0.25, 6, 10),
+            rockMat
+          );
+          fireRing.rotation.x = Math.PI / 2;
+          fireRing.position.set(-24, 0.22, -24);
+          scenarioPropsGroup.add(fireRing);
+          var emberMesh = new THREE.Mesh(
+            new THREE.ConeGeometry(0.65, 1.4, 6),
+            new THREE.MeshBasicMaterial({ color: 0xff7b1a })
+          );
+          emberMesh.position.set(-24, 0.72, -24);
+          scenarioPropsGroup.add(emberMesh);
+          campfireLight = new THREE.PointLight(0xff8c33, 1.6, 26, 1.8);
+          campfireLight.position.set(-24, 1.8, -24);
+          livingWorldGroup.add(campfireLight);
+
+          // Píer de madeira e barquinho ancorado no lago (155, 165 -> Three: 155, -165)
+          var pierDeck = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.35, 14.0), woodMat);
+          pierDeck.position.set(155, 0.55, -132);
+          scenarioPropsGroup.add(pierDeck);
+          var fBoat = createBoatMesh(0x7c4a2d, false);
+          fBoat.position.set(162, 0.12, -145);
+          livingWorldGroup.add(fBoat);
+          livingBobbers.push({ mesh: fBoat, baseY: 0.12, phase: 0.6 });
+
+          scatterGroundClutter('forest', true);
+        } else if (scenario === 'industrial') {
+          // Vagões estacionados sobre os trilhos (x = -125)
+          for (var wIdx = 0; wIdx < 4; wIdx++) {
+            var car = new THREE.Mesh(
+              new THREE.BoxGeometry(3.6, 4.0, 15.0),
+              containerMats[wIdx % containerMats.length]
+            );
+            car.position.set(-125, 2.4, -75 + wIdx * 17.5);
+            car.castShadow = true;
+            scenarioPropsGroup.add(car);
+          }
+          // Plumas de vapor subindo das 4 chaminés industriais
+          var chimneys = [
+            { x: 250, y: 220, h: 68 },
+            { x: 305, y: 175, h: 72 },
+            { x: -265, y: 235, h: 62 },
+            { x: -285, y: -225, h: 75 }
+          ];
+          var steamGeo = new THREE.DodecahedronGeometry(2.6, 1);
+          chimneys.forEach(function (ch, idx) {
+            for (var sp = 0; sp < 4; sp++) {
+              var sMat = new THREE.MeshStandardMaterial({
+                color: 0xdce2e8,
+                transparent: true,
+                opacity: 0.3,
+                roughness: 1.0,
+                depthWrite: false
+              });
+              var puff = new THREE.Mesh(steamGeo, sMat);
+              puff.position.set(ch.x, ch.h + 2, -ch.y);
+              livingWorldGroup.add(puff);
+              livingSteam.push({
+                mesh: puff,
+                x: ch.x,
+                y: ch.h + 2,
+                z: -ch.y,
+                rise: 36,
+                baseScale: 1.1,
+                rate: 0.14,
+                progress: sp * 0.25,
+                phase: idx + sp
+              });
+            }
+          });
+          scatterGroundClutter('industrial', false);
+        } else if (scenario === 'harbor') {
+          // Veleiros e embarcações ancoradas balançando na baía + boias piscantes
+          var boatSpots = [
+            { x: -160, z: 190, color: 0xd64541, sail: true },
+            { x: 95, z: 210, color: 0x2c6e91, sail: true },
+            { x: 285, z: 165, color: 0xf4b942, sail: false },
+            { x: 520, z: 135, color: 0x3b7a57, sail: true }
+          ];
+          boatSpots.forEach(function (bs, idx) {
+            var bMesh = createBoatMesh(bs.color, bs.sail);
+            bMesh.position.set(bs.x, 0.12, bs.z);
+            bMesh.rotation.y = idx * 0.8;
+            livingWorldGroup.add(bMesh);
+            livingBobbers.push({ mesh: bMesh, baseY: 0.12, phase: idx * 1.4 });
+          });
+
+          // Palmeiras costeiras na ilha (750, 0) e ao longo da orla
+          var palmTrunkMats = [];
+          var palmLeafMats = [];
+          for (var pi = 0; pi < 22; pi++) {
+            var pa = (pi / 22) * Math.PI * 2;
+            var px = pi < 14 ? 750 + Math.cos(pa) * (34 + (pi % 3) * 9) : -280 + pi * 32;
+            var py = pi < 14 ? Math.sin(pa) * (34 + (pi % 3) * 9) : 64;
+            var ph = terrainHeightAt('harbor', px, py);
+            if (ph < 0.0) continue;
+            instDummy.rotation.set(0.08, pa, 0.06);
+            instDummy.position.set(px, ph + 3.2, -py);
+            instDummy.scale.set(0.65, 2.0, 0.65);
+            instDummy.updateMatrix();
+            palmTrunkMats.push(instDummy.matrix.clone());
+
+            instDummy.rotation.set(0, pa, 0);
+            instDummy.position.set(px, ph + 6.6, -py);
+            instDummy.scale.set(1.6, 0.5, 1.6);
+            instDummy.updateMatrix();
+            palmLeafMats.push(instDummy.matrix.clone());
+          }
+          createInstancedBatch(trunkGeo, trunkMat, palmTrunkMats, true, false, scenarioPropsGroup);
+          createInstancedBatch(crownGeo, foliageMats[3], palmLeafMats, true, false, scenarioPropsGroup);
+          scatterGroundClutter('harbor', false);
+        } else if (scenario === 'alpine') {
+          // Telhados inclinados nevados nos 3 chalés alpinos e cabos do teleférico
+          var chaletRoofMat = new THREE.MeshStandardMaterial({ color: 0xdfe8f0, roughness: 0.8 });
+          [
+            { x: -80, y: 210, h: 9.0, w: 18 },
+            { x: -190, y: 120, h: 8.0, w: 15 },
+            { x: 160, y: 160, h: 8.5, w: 16 }
+          ].forEach(function (ch) {
+            var roof = new THREE.Mesh(new THREE.ConeGeometry(ch.w * 0.72, 4.4, 4), chaletRoofMat);
+            roof.rotation.y = Math.PI / 4;
+            roof.position.set(ch.x, ch.h + 2.1, -ch.y);
+            scenarioPropsGroup.add(roof);
+          });
+
+          // Cabos de aço entre torres do teleférico (-40, -40) -> (-140, -120)
+          var cablePts = [
+            new THREE.Vector3(-40, 36.5, 40),
+            new THREE.Vector3(-140, 32.5, 120)
+          ];
+          var cableLine = new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints(cablePts),
+            new THREE.LineBasicMaterial({ color: 0x1c2126 })
+          );
+          scenarioPropsGroup.add(cableLine);
+
+          // Píer e barco no lago glacial (-220, -180 -> Three: -220, +180)
+          var aPier = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.35, 16.0), woodMat);
+          aPier.position.set(-220, 0.55, 24);
+          scenarioPropsGroup.add(aPier);
+          var aBoat = createBoatMesh(0x3a6e8c, false);
+          aBoat.position.set(-212, 0.12, 38);
+          livingWorldGroup.add(aBoat);
+          livingBobbers.push({ mesh: aBoat, baseY: 0.12, phase: 1.1 });
+
+          scatterGroundClutter('alpine', false);
         }
       }
 
@@ -1881,6 +3256,7 @@
         }
 
         clearGroup(obstaclesGroup);
+        lighthouseBeamPivot = null;
         movingObstacles = [];
 
         var buildingBatches = buildingColors.map(function () { return []; });
@@ -1891,9 +3267,12 @@
         var crownBatches = foliageMats.map(function () { return []; });
         var fol1Batches = foliageMats.map(function () { return []; });
         var fol2Batches = foliageMats.map(function () { return []; });
+        var fol3Batches = foliageMats.map(function () { return []; });
+        var snowCrownMatrices = [];
         var rockMatrices = [];
         var concreteBoxMatrices = [];
         var woodBoxMatrices = [];
+        var roofHelipadMatrices = [];
 
         data.obstacles.forEach(function (o, oIndex) {
           // Colisores complementares já possuem geometria na malha principal
@@ -1931,16 +3310,24 @@
               }
 
               var colorIdx = Math.abs(Math.round(o.x + o.y)) % buildingColors.length;
-              instDummy.position.set(o.x, o.height / 2, -o.y);
-              instDummy.scale.set(o.width, o.height, o.depth);
+              // Fundação estendida 1.5m abaixo do solo para evitar qualquer fresta.
+              var bFullH = o.height + 1.5;
+              instDummy.position.set(o.x, bFullH * 0.5 - 1.5, -o.y);
+              instDummy.scale.set(o.width, bFullH, o.depth);
               instDummy.updateMatrix();
               buildingBatches[colorIdx].push(instDummy.matrix.clone());
 
               if (((Math.round(o.height) + Math.round(o.x)) % 3) !== 0) {
-                instDummy.position.set(o.x, o.height + 1.5, -o.y);
-                instDummy.scale.set(o.width * 0.42, 3, o.depth * 0.42);
+                instDummy.position.set(o.x, o.height + 1.4, -o.y);
+                instDummy.scale.set(o.width * 0.42, 2.8, o.depth * 0.42);
                 instDummy.updateMatrix();
                 roofBatches[colorIdx % roofColors.length].push(instDummy.matrix.clone());
+              } else if (Math.min(o.width, o.depth) >= 22.0) {
+                // Heliponto decorativo no topo de prédios largos selecionados
+                instDummy.position.set(o.x, o.height + 0.04, -o.y);
+                instDummy.scale.set(9.0, 0.06, 9.0);
+                instDummy.updateMatrix();
+                roofHelipadMatrices.push(instDummy.matrix.clone());
               }
               if (o.height > 58) {
                 instDummy.position.set(o.x, o.height + 3.5, -o.y);
@@ -1956,29 +3343,46 @@
               break;
             }
             case 'tree': {
+              var groundH = Math.max(0.0, terrainHeightAt(currentScenario, o.x, o.y));
               var scale = Math.max(0.5, o.height / 9.5);
-              instDummy.position.set(o.x, 1.6 * scale, -o.y);
+              var rotY = texHash(o.x, o.y) * Math.PI * 2;
+              instDummy.rotation.set(0, rotY, 0);
+              instDummy.position.set(o.x, groundH + 1.65 * scale, -o.y);
               instDummy.scale.set(scale, scale, scale);
               instDummy.updateMatrix();
               trunkMatrices.push(instDummy.matrix.clone());
 
               var seedIdx = Math.abs(Math.round(o.x * 0.1 + o.y * 0.1));
               var matIdx = seedIdx % foliageMats.length;
-              if (currentScenario === 'forest' && (seedIdx % 3 === 0)) {
-                instDummy.position.set(o.x, 5.4 * scale, -o.y);
-                instDummy.scale.set(1.1 * scale, 1.25 * scale, 1.1 * scale);
+              if ((currentScenario === 'forest' || currentScenario === 'urban') && (seedIdx % 3 === 0)) {
+                instDummy.position.set(o.x, groundH + 5.3 * scale, -o.y);
+                instDummy.scale.set(1.15 * scale, 1.25 * scale, 1.15 * scale);
                 instDummy.updateMatrix();
                 crownBatches[matIdx].push(instDummy.matrix.clone());
+
+                instDummy.position.set(o.x + 0.9 * scale, groundH + 4.7 * scale, -o.y + 0.6 * scale);
+                instDummy.scale.set(0.75 * scale, 0.85 * scale, 0.75 * scale);
+                instDummy.updateMatrix();
+                crownBatches[(matIdx + 1) % foliageMats.length].push(instDummy.matrix.clone());
               } else {
-                instDummy.position.set(o.x, 4.8 * scale, -o.y);
+                instDummy.position.set(o.x, groundH + 4.6 * scale, -o.y);
                 instDummy.scale.set(scale, scale, scale);
                 instDummy.updateMatrix();
                 fol1Batches[matIdx].push(instDummy.matrix.clone());
 
-                instDummy.position.set(o.x, 7.2 * scale, -o.y);
+                instDummy.position.set(o.x, groundH + 7.1 * scale, -o.y);
                 instDummy.scale.set(scale, scale, scale);
                 instDummy.updateMatrix();
                 fol2Batches[matIdx].push(instDummy.matrix.clone());
+
+                instDummy.position.set(o.x, groundH + 9.2 * scale, -o.y);
+                instDummy.scale.set(scale, scale, scale);
+                instDummy.updateMatrix();
+                if (currentScenario === 'alpine' && (groundH > 8.0 || o.height > 15.0)) {
+                  snowCrownMatrices.push(instDummy.matrix.clone());
+                } else {
+                  fol3Batches[matIdx].push(instDummy.matrix.clone());
+                }
               }
               break;
             }
@@ -2001,9 +3405,11 @@
               addBridgeDeckObstacle(o);
               break;
             case 'rock': {
+              var rockGroundH = Math.max(0.0, terrainHeightAt(currentScenario, o.x, o.y));
               var radius = Math.max(1.0, o.radius || 1.5);
               var sy = Math.max(0.7, o.height / (radius * 2)) * radius;
-              instDummy.position.set(o.x, o.height * 0.45, -o.y);
+              instDummy.rotation.set(0, texHash(o.x, o.y) * Math.PI, 0);
+              instDummy.position.set(o.x, rockGroundH + o.height * 0.45, -o.y);
               instDummy.scale.set(radius, sy, radius);
               instDummy.updateMatrix();
               rockMatrices.push(instDummy.matrix.clone());
@@ -2032,6 +3438,7 @@
         for (var r = 0; r < roofBatches.length; r++) {
           createInstancedBatch(unitBoxGeo, roofMatCache[r], roofBatches[r], true, true, obstaclesGroup);
         }
+        createInstancedBatch(unitBoxGeo, roofHelipadMat, roofHelipadMatrices, false, true, obstaclesGroup);
         createInstancedBatch(antennaGeo, concreteMat, antennaMatrices, false, false, obstaclesGroup);
         createInstancedBatch(warnSphereGeo, warnRedMat, warnMatrices, false, false, obstaclesGroup);
 
@@ -2040,7 +3447,9 @@
           createInstancedBatch(crownGeo, foliageMats[f], crownBatches[f], true, false, obstaclesGroup);
           createInstancedBatch(foliageGeo1, foliageMats[f], fol1Batches[f], true, false, obstaclesGroup);
           createInstancedBatch(foliageGeo2, foliageMats[f], fol2Batches[f], true, false, obstaclesGroup);
+          createInstancedBatch(foliageGeo3, foliageMats[f], fol3Batches[f], true, false, obstaclesGroup);
         }
+        createInstancedBatch(foliageGeo3, snowFoliageMat, snowCrownMatrices, true, false, obstaclesGroup);
 
         createInstancedBatch(rockUnitGeo, rockMat, rockMatrices, true, true, obstaclesGroup);
         createInstancedBatch(unitBoxGeo, concreteMat, concreteBoxMatrices, true, true, obstaclesGroup);
@@ -3909,7 +5318,7 @@
         if (!wasInWater && droneState.inWater) {
           window.triggerWaterSplash(droneState.x, droneState.y, droneState.z);
         }
-        if (!wasCrashed && droneState.isCrashed) {
+        if (!wasCrashed && droneState.isCrashed && !droneState.inWater) {
           spawnCrashEffect(droneGroup.position, droneState.crashImpactSpeedKmh);
         }
       };
@@ -3985,7 +5394,8 @@
 
         // ── Pose 1ª pessoa: lente no nariz do drone ──
         var fpvPosX = droneX;
-        var fpvPosY = Math.max(0.18, droneY + 0.12);
+        var fpvGroundY = Math.max(0.0, terrainHeightAt(currentScenario, fpvPosX, -droneZ));
+        var fpvPosY = Math.max(fpvGroundY + 0.18, droneY + 0.12);
         var fpvPosZ = droneZ;
 
         var cosPitch = Math.cos(pitchRad);
@@ -4073,6 +5483,10 @@
           fpvPosY + (chaseSpringPos.y - fpvPosY) * blend,
           fpvPosZ + (chaseSpringPos.z - fpvPosZ) * blend
         );
+        var camTerrainH = Math.max(0.0, terrainHeightAt(currentScenario, camera.position.x, -camera.position.z));
+        if (camera.position.y < camTerrainH + 0.35) {
+          camera.position.y = camTerrainH + 0.35;
+        }
 
         // Em modo ACRO FPV, usa quatérnio completo 3D sem gimbal-lock (flips/rolls de 360° livres).
         var isAcroFpv = droneState.flightMode === 'acro' &&
@@ -5117,7 +6531,9 @@
 
       function hideWorkshopWorld() {
         workshopVisibilityCache = [];
+        scene.environment = null;
         var worldObjects = [
+          skyDome, cloudsGroup, livingWorldGroup,
           ground, gridHelper, waterZoneGroup, obstaclesGroup,
           scenarioPropsGroup, nfzGroup, geofenceSafetyGroup, helipadGroupRef,
           raceGroup, missionGroup, ghostGroup, landingMarkerGroup, rainMesh,
@@ -5131,6 +6547,9 @@
           }
         }
         // Reforça explicitamente a ocultação do cenário e do HUD 3D de corrida.
+        skyDome.visible = false;
+        cloudsGroup.visible = false;
+        livingWorldGroup.visible = false;
         ground.visible = false;
         gridHelper.visible = false;
         obstaclesGroup.visible = false;
@@ -5170,6 +6589,7 @@
           mapBannerEl.style.display = '';
         }
         applyLightingAndTheme();
+        updateSkyEnvironmentMap(true);
       }
 
       window.resetWorkshopCamera = function () {
@@ -5481,6 +6901,10 @@
         updateWaterParticles(frameDt);
         updateWeatherParticles(frameDt);
         updateMovingObstaclesFrame(now);
+        updateClouds(frameDt);
+        updateLivingWorld(now, frameDt);
+        skyUniforms.uTime.value = now * 0.001;
+        waterUniforms.uTime.value = now * 0.001;
         if (droneState.inWater) {
           droneGroup.position.y = droneState.z - waterSinkOffset + 0.11;
         }
@@ -5526,6 +6950,7 @@
           (Math.floor(performance.now() / 90) % 2 === 0);
 
         updateCameraFrame(frameDt);
+        skyDome.position.copy(camera.position);
         updateSunShadowFollow(frameDt);
         renderer.render(scene, camera);
       }
@@ -5599,6 +7024,7 @@
         }
       }
 
+      applyLightingAndTheme();
       animate();
 
       // ── Redimensionamento Responsivo ──
@@ -5609,6 +7035,69 @@
         camera.updateProjectionMatrix();
         renderer.setSize(w, h);
       });
+
+      // ── Ponte postMessage para execução no Flutter Web (mesma origem) ──
+      var allowedBridgeFns = {
+        applyFrameState: true,
+        loadMapScenario: true,
+        loadWorldObstacles: true,
+        setLightingPreset: true,
+        setWeatherState: true,
+        setAudioMixer: true,
+        setAudioSuspended: true,
+        setRenderingPaused: true,
+        setVisualEffects: true,
+        setDroneAppearance: true,
+        setDroneModel: true,
+        setWaterZones: true,
+        setWorkshopPreviewMode: true,
+        setWorkshopAutoRotate: true,
+        resetWorkshopCamera: true,
+        showMapBanner: true
+      };
+
+      window.addEventListener('message', function (event) {
+        if (!event || !event.data || typeof event.data !== 'object') return;
+        if (
+          event.origin &&
+          window.location &&
+          window.location.origin &&
+          window.location.origin !== 'null' &&
+          event.origin !== window.location.origin
+        ) {
+          return;
+        }
+        var msg = event.data;
+        if (msg.type === 'droneSimCall' && typeof msg.fn === 'string') {
+          if (allowedBridgeFns[msg.fn] && typeof window[msg.fn] === 'function') {
+            if (msg.hasArg) {
+              window[msg.fn](msg.arg);
+            } else {
+              window[msg.fn]();
+            }
+          }
+        } else if (msg.type === 'droneSimUnlockAudio') {
+          AudioEngine.resumeIfNeeded();
+        } else if (msg.type === 'workshopOrbitDelta' && workshopPreview.enabled) {
+          var dx = Number(msg.dx) || 0;
+          var dy = Number(msg.dy) || 0;
+          workshopOrbit.azimuth -= dx * 0.008;
+          workshopOrbit.polar = Math.max(0.28, Math.min(1.48, workshopOrbit.polar - dy * 0.006));
+        } else if (msg.type === 'workshopZoomDelta' && workshopPreview.enabled) {
+          var factor = Number(msg.factor) || 1.0;
+          workshopOrbit.radius = Math.max(0.55, Math.min(4.0, workshopOrbit.radius * factor));
+        }
+      });
+
+      if (window.parent && window.parent !== window && window.parent.postMessage) {
+        try {
+          var bridgeId = '';
+          if (typeof URLSearchParams === 'function' && window.location) {
+            bridgeId = new URLSearchParams(window.location.search).get('bridgeId') || '';
+          }
+          window.parent.postMessage({ type: 'droneSimReady', bridgeId: bridgeId }, '*');
+        } catch (e) {}
+      }
 
       console.log('Câmera dinâmica FPV, Acro 3D, Áudio e Ghost configurados com sucesso.');
     })();
