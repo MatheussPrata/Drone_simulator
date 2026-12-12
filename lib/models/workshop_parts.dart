@@ -545,7 +545,7 @@ class WorkshopPartsCatalog {
   static const List<MotorPart> defaultMotors = [
     MotorPart(
       id: 'motor_stock_2207',
-      name: 'Motor Stock 2207',
+      name: 'Motor Original 2207',
       description: 'Motor equilibrado que acompanha o drone de fábrica.',
       priceCoins: 0,
       thrustMultiplier: 1.0,
@@ -592,7 +592,7 @@ class WorkshopPartsCatalog {
   static const List<PropellerPart> defaultPropellers = [
     PropellerPart(
       id: 'prop_3blade_std',
-      name: 'Hélice 3 pás Standard',
+      name: 'Hélice 3 pás Padrão',
       description: 'Configuração padrão equilibrada para voo geral.',
       priceCoins: 0,
       bladeCount: 3,
@@ -641,7 +641,7 @@ class WorkshopPartsCatalog {
   static const List<CameraPart> defaultCameras = [
     CameraPart(
       id: 'cam_analog_std',
-      name: 'Câmera Analog Standard',
+      name: 'Câmera Analógica Padrão',
       description: 'Câmera analógica básica com latência previsível.',
       priceCoins: 0,
       lensType: CameraLensType.analog,
@@ -701,7 +701,7 @@ class WorkshopPartsCatalog {
     ),
     BatteryPart(
       id: 'battery_lipo_4s_race',
-      name: 'LiPo 4S Racing HV',
+      name: 'LiPo 4S Corrida HV',
       description: 'Descarga agressiva e resposta rápida para corridas.',
       priceCoins: 180,
       capacityMultiplier: 1.12,
@@ -714,7 +714,7 @@ class WorkshopPartsCatalog {
     ),
     BatteryPart(
       id: 'battery_lipo_6s_pro',
-      name: 'LiPo 6S Heavy Pro',
+      name: 'LiPo 6S Pesada Pro',
       description: 'Pacote robusto com alta capacidade para voos exigentes.',
       priceCoins: 360,
       capacityMultiplier: 1.38,
@@ -727,7 +727,7 @@ class WorkshopPartsCatalog {
     ),
     BatteryPart(
       id: 'battery_liion_lr',
-      name: 'Li-Ion Long Range',
+      name: 'Li-Ion Longo Alcance',
       description: 'Células de alta autonomia para travessias longas.',
       priceCoins: 520,
       capacityMultiplier: 1.72,
@@ -788,7 +788,7 @@ class WorkshopPartsCatalog {
     ),
     GpsPart(
       id: 'gps_rtk_dual',
-      name: 'RTK Dual-Band Pro',
+      name: 'RTK Banda Dupla Pro',
       description: 'Precisão centimétrica com dupla banda e RTH confiável.',
       priceCoins: 640,
       positionAccuracyM: 0.35,

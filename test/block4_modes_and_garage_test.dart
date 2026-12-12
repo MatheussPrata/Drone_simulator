@@ -133,7 +133,7 @@ void main() {
         geofenceBreach: false,
       );
       expect(nfzManager.status, MissionStatus.failed);
-      expect(nfzManager.failureReason, contains('No-Fly Zone'));
+      expect(nfzManager.failureReason, contains('Zona Proibida'));
     });
 
     test(

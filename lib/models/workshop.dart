@@ -231,7 +231,7 @@ class WorkshopCatalog {
     DroneModel(
       id: 'freestyle_apex',
       name: 'Apex 5" Freestyle',
-      category: 'Freestyle',
+      category: 'Estilo Livre',
       description:
           'Acrobacias e manobras com empuxo extra e resposta rápida nos comandos.',
       profile: DroneProfile.fpvRacer,
@@ -249,7 +249,7 @@ class WorkshopCatalog {
     DroneModel(
       id: 'long_range_7',
       name: 'Nomad 7" LR',
-      category: 'Long Range',
+      category: 'Longo Alcance',
       description:
           'Autonomia estendida para travessias longas e missões de exploração.',
       profile: DroneProfile.proCine900g,

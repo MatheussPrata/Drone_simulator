@@ -261,7 +261,7 @@ void main() {
       tester.takeException();
 
       expect(find.byType(FlightSimulatorScreen), findsOneWidget);
-      expect(find.text('TIME ATTACK'), findsOneWidget);
+      expect(find.text('CONTRA O TEMPO'), findsOneWidget);
       expect(find.byKey(const Key('race_panel')), findsOneWidget);
     });
 

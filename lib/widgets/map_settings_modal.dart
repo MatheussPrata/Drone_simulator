@@ -203,7 +203,7 @@ class MapSettingsModal extends StatelessWidget {
 
                   // ── Seção 2: Locais Pré-definidos de Decolagem ──
                   const Text(
-                    'LOCAIS DE DECOLAGEM (REDEFINE HOME 0,0)',
+                    'LOCAIS DE DECOLAGEM (REDEFINE BASE 0,0)',
                     style: TextStyle(
                       color: Colors.cyanAccent,
                       fontSize: 11,
@@ -272,8 +272,8 @@ class MapSettingsModal extends StatelessWidget {
                     children: [
                       _modeChip('Voo Livre', SimulatorMode.freeFlight),
                       _modeChip('Corrida 10 Portais', SimulatorMode.gateRace),
-                      _modeChip('Time Attack', SimulatorMode.timeAttack),
-                      _modeChip('Freestyle Acro', SimulatorMode.freestyle),
+                      _modeChip('Contra o Tempo', SimulatorMode.timeAttack),
+                      _modeChip('Estilo Livre Acro', SimulatorMode.freestyle),
                       _modeChip('Missões', SimulatorMode.missions),
                       _modeChip('Escola de Voo', SimulatorMode.training),
                     ],
@@ -542,7 +542,7 @@ class MapSettingsModal extends StatelessWidget {
                     children: [
                       _acroChip('Suave', AcroRatePreset.smooth),
                       _acroChip('Padrão', AcroRatePreset.standard),
-                      _acroChip('Freestyle', AcroRatePreset.freestyle),
+                      _acroChip('Estilo Livre', AcroRatePreset.freestyle),
                       _acroChip('Acro Puro', AcroRatePreset.pureAcro),
                     ],
                   ),
@@ -552,7 +552,7 @@ class MapSettingsModal extends StatelessWidget {
                       SizedBox(
                         width: 120,
                         child: Text(
-                          'Expo: ${(controller.acroSettings.expo * 100).round()}%',
+                          'Exponencial: ${(controller.acroSettings.expo * 100).round()}%',
                           style: const TextStyle(
                               color: Colors.white70, fontSize: 11.5),
                         ),
@@ -575,7 +575,7 @@ class MapSettingsModal extends StatelessWidget {
                       SizedBox(
                         width: 120,
                         child: Text(
-                          'Uptilt FPV: ${controller.acroSettings.fpvUptiltDeg.round()}°',
+                          'Inclinação FPV: ${controller.acroSettings.fpvUptiltDeg.round()}°',
                           style: const TextStyle(
                               color: Colors.white70, fontSize: 11.5),
                         ),
@@ -615,7 +615,7 @@ class MapSettingsModal extends StatelessWidget {
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     title: const Text(
-                      'Curva Coordenada no Acro (Auto-Yaw)',
+                      'Curva Coordenada no Acro (Guinada Auto.)',
                       style: TextStyle(color: Colors.white, fontSize: 12),
                     ),
                     value: controller.acroSettings.coordinatedTurn,
@@ -629,7 +629,7 @@ class MapSettingsModal extends StatelessWidget {
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     title: const Text(
-                      'Joystick Flutuante (toque livre)',
+                      'Alavanca Flutuante (toque livre)',
                       style: TextStyle(color: Colors.white, fontSize: 12),
                     ),
                     value: controller.acroSettings.floatingJoysticks,
@@ -643,7 +643,7 @@ class MapSettingsModal extends StatelessWidget {
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     title: const Text(
-                      'Throttle Livre no Acro (sem auto-centro)',
+                      'Acelerador Livre no Acro (sem auto-centro)',
                       style: TextStyle(color: Colors.white, fontSize: 12),
                     ),
                     value: controller.acroSettings.manualAcroThrottle,
@@ -656,7 +656,7 @@ class MapSettingsModal extends StatelessWidget {
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     title: const Text(
-                      'Ghost do Recorde na Corrida',
+                      'Fantasma do Recorde na Corrida',
                       style: TextStyle(color: Colors.white, fontSize: 12),
                     ),
                     value: controller.ghostEnabled,
@@ -1110,7 +1110,7 @@ class MapSettingsModal extends StatelessWidget {
                   _compactSlider(
                     key: const Key('modal_stick_deadzone_slider'),
                     label:
-                        'Deadzone: ${(controller.controlSettings.deadzone * 100).round()}%',
+                        'Zona Morta: ${(controller.controlSettings.deadzone * 100).round()}%',
                     value: controller.controlSettings.deadzone,
                     min: ControlSettings.minDeadzone,
                     max: ControlSettings.maxDeadzone,

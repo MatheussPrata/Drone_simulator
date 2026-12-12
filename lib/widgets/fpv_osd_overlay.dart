@@ -229,8 +229,8 @@ class _FpvOsdOverlayState extends State<FpvOsdOverlay> {
     final color = failsafe
         ? const Color(0xFFFF5252)
         : (weak ? const Color(0xFFFFC107) : const Color(0xFF00E5FF));
-    final prefix = failsafe ? 'RX LOSS' : (weak ? 'LOW RSSI' : 'TX');
-    final data = failsafe ? 'FAILSAFE · ${range}m' : '$percent% · ${range}m';
+    final prefix = failsafe ? 'SEM SINAL' : (weak ? 'SINAL FRACO' : 'TX');
+    final data = failsafe ? 'SEGURANÇA · ${range}m' : '$percent% · ${range}m';
 
     return Align(
       alignment: Alignment.topLeft,
@@ -698,7 +698,7 @@ class FpvOsdPainter extends CustomPainter {
 
     if (altitudeAgl != null || verticalSpeedMs != null) {
       final parts = <String>[
-        if (altitudeAgl != null) 'AGL ${altitudeAgl!.toStringAsFixed(1)}m',
+        if (altitudeAgl != null) 'SOLO ${altitudeAgl!.toStringAsFixed(1)}m',
         if (verticalSpeedMs != null)
           'V/S ${verticalSpeedMs! >= 0 ? '+' : ''}${verticalSpeedMs!.toStringAsFixed(1)}',
       ];

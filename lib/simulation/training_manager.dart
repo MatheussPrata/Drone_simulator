@@ -136,7 +136,7 @@ class TrainingManager {
     if (!isAirborne) {
       _hoverAccumSec = math.max(0.0, _hoverAccumSec - dt * 0.5);
       _progress = (_hoverAccumSec / _hoverRequiredSec).clamp(0.0, 1.0);
-      _statusMessage = 'Decole até ~${targetZ.toStringAsFixed(0)} m para iniciar o hover.';
+      _statusMessage = 'Decole até ~${targetZ.toStringAsFixed(0)} m para começar a pairar.';
       return false;
     }
 
@@ -229,14 +229,14 @@ class TrainingManager {
     if (!isAcroMode) {
       _lastRollRad = null;
       _lastPitchRad = null;
-      _statusMessage = 'Ative o modo Acro para realizar o flip.';
+      _statusMessage = 'Ative o modo Acro para realizar o giro 360°.';
       return false;
     }
 
     if (!isAirborne) {
       _lastRollRad = null;
       _lastPitchRad = null;
-      _statusMessage = 'Decole no modo Acro e ganhe altitude segura para o flip.';
+      _statusMessage = 'Decole no modo Acro e ganhe altitude segura para o giro 360°.';
       return false;
     }
 
@@ -267,7 +267,7 @@ class TrainingManager {
     _progress = _acroReachedInverted ? math.max(0.55, rotProgress) : rotProgress;
     _statusMessage = _acroReachedInverted
         ? 'Invertido! Complete a rotação e nivele o drone.'
-        : 'Comande Roll ou Pitch forte para girar 360°.';
+        : 'Comande Rolagem ou Arfagem forte para girar 360°.';
     return false;
   }
 

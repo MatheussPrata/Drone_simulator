@@ -380,7 +380,7 @@ void main() {
       await tester.pump();
 
       expect(
-        find.bySemanticsLabel('Joystick THROTTLE / YAW'),
+        find.bySemanticsLabel('Controle THROTTLE / YAW'),
         findsOneWidget,
       );
       expect(find.byKey(const Key('virtual_joystick_gesture')), findsOneWidget);

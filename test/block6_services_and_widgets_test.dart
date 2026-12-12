@@ -510,7 +510,7 @@ void main() {
         ),
       );
 
-      expect(find.text('BLACKBOX'), findsOneWidget);
+      expect(find.text('CAIXA PRETA'), findsOneWidget);
       expect(find.byType(CustomPaint), findsWidgets);
       expect(tester.takeException(), isNull);
     });

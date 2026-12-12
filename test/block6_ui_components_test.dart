@@ -188,7 +188,7 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(find.text('1/5'), findsOneWidget);
-      expect(find.text('Hover Estável'), findsOneWidget);
+      expect(find.text('Pairar Estável'), findsOneWidget);
       expect(find.byKey(const Key('training_stick_hint_indicator')), findsOneWidget);
       expect(find.byKey(const Key('training_completed_badge')), findsNothing);
 

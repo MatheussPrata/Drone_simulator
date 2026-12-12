@@ -773,7 +773,7 @@ class SimulatorController extends ChangeNotifier {
       case FlightControlMode.stabilized:
         return 'NORMAL';
       case FlightControlMode.sport:
-        return 'SPORT';
+        return 'ESPORTE';
       case FlightControlMode.acro:
         return 'ACRO';
     }
@@ -1612,7 +1612,7 @@ class SimulatorController extends ChangeNotifier {
         _lastRunWasNewRecord = false;
         _lastEarnedCoins = 0;
         _lastCoinRewardReason =
-            'Time Attack sem portais cruzados — recorde e recompensa bloqueados';
+            'Contra o Tempo sem portais cruzados — recorde e recompensa bloqueados';
         _safeNotify();
         return;
       }
@@ -1636,8 +1636,8 @@ class SimulatorController extends ChangeNotifier {
           if (_disposed) return;
           _lastEarnedCoins = reward;
           _lastCoinRewardReason = res.isNewRecord
-              ? 'Time Attack concluído (Novo recorde!)'
-              : 'Time Attack concluído';
+              ? 'Contra o Tempo concluído (Novo recorde!)'
+              : 'Contra o Tempo concluído';
         }
         _safeNotify();
       });
@@ -1708,8 +1708,8 @@ class SimulatorController extends ChangeNotifier {
         if (_disposed) return;
         _lastEarnedCoins = reward;
         _lastCoinRewardReason = challengeNewlyCompleted
-            ? 'Freestyle + Desafio concluído!'
-            : 'Sessão Freestyle concluída';
+            ? 'Estilo Livre + Desafio concluído!'
+            : 'Sessão Estilo Livre concluída';
       }
       _safeNotify();
     });

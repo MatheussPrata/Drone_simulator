@@ -316,7 +316,7 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
         ? Colors.redAccent
         : (weak ? Colors.amberAccent : Colors.greenAccent);
     final label = failsafe
-        ? 'FAILSAFE RÁDIO'
+        ? 'SEGURANÇA RÁDIO'
         : '$percent% · ${distance.toStringAsFixed(0)}/'
             '${range.toStringAsFixed(0)}m';
 
@@ -377,7 +377,7 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
         _radioActionButton(
           key: const Key('btn_radio_flip'),
           icon: Icons.flip_rounded,
-          label: maneuverLabel('FLIP', AutoManeuverType.flipForward),
+          label: maneuverLabel('GIRO', AutoManeuverType.flipForward),
           active: active == AutoManeuverType.flipForward,
           enabled: cooldown <= 0.0 && active == null,
           onTap: () => controller.triggerAutoManeuver(
@@ -391,7 +391,7 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
         _radioActionButton(
           key: const Key('btn_radio_roll'),
           icon: Icons.threesixty_rounded,
-          label: maneuverLabel('ROLL', AutoManeuverType.barrelRollRight),
+          label: maneuverLabel('ROLAR', AutoManeuverType.barrelRollRight),
           active: active == AutoManeuverType.barrelRollRight,
           enabled: cooldown <= 0.0 && active == null,
           onTap: () => controller.triggerAutoManeuver(
@@ -405,7 +405,7 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
         _radioActionButton(
           key: const Key('btn_radio_power_flip'),
           icon: Icons.bolt_rounded,
-          label: maneuverLabel('P-FLIP', AutoManeuverType.powerFlip),
+          label: maneuverLabel('GIRO+', AutoManeuverType.powerFlip),
           active: active == AutoManeuverType.powerFlip,
           enabled: cooldown <= 0.0 && active == null,
           onTap: () => controller.triggerAutoManeuver(
@@ -419,7 +419,7 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
         _radioActionButton(
           key: const Key('btn_radio_turbo'),
           icon: Icons.speed_rounded,
-          label: controller.dualRatesActive ? 'TURBO ON' : 'TURBO',
+          label: controller.dualRatesActive ? 'TURBO LIG.' : 'TURBO',
           active: controller.dualRatesActive,
           enabled: true,
           onTap: () => controller.toggleDualRates(),
@@ -431,7 +431,7 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
         _radioActionButton(
           key: const Key('btn_radio_hover'),
           icon: Icons.vertical_align_center_rounded,
-          label: controller.autoHoverActive ? 'HOVER ON' : 'HOVER',
+          label: controller.autoHoverActive ? 'PAIRAR LIG.' : 'PAIRAR',
           active: controller.autoHoverActive,
           enabled: true,
           onTap: () => controller.toggleAutoHover(),
@@ -618,7 +618,7 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
                   border: Border.all(color: Colors.redAccent),
                 ),
                 child: const Text(
-                  'REPLAY',
+                  'REVER',
                   style: TextStyle(
                     color: Colors.redAccent,
                     fontSize: 9.5,
@@ -813,9 +813,9 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            isTimeAttack
-                ? 'TIME ATTACK · ${controller.activeMap.name.toUpperCase()}'
+Text(
+              isTimeAttack
+                  ? 'CONTRA O TEMPO · ${controller.activeMap.name.toUpperCase()}'
                 : '${controller.raceCourse?.displayName ?? 'CORRIDA'} · '
                     '${controller.activeMap.name.toUpperCase()}',
             style: const TextStyle(
@@ -1500,9 +1500,9 @@ class _GameHudOverlayState extends State<GameHudOverlay> {
         : medalForRaceTime(controller.raceElapsedSeconds);
 
     final title = isTimeAttack
-        ? 'TIME ATTACK ENCERRADO!'
+        ? 'CONTRA O TEMPO ENCERRADO!'
         : (isFreestyle
-            ? 'FREESTYLE CONCLUÍDO!'
+            ? 'ESTILO LIVRE CONCLUÍDO!'
             : (isMission ? 'MISSÃO CONCLUÍDA!' : 'CIRCUITO CONCLUÍDO!'));
 
     return Container(

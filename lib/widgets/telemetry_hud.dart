@@ -197,7 +197,7 @@ class TelemetryHud extends StatelessWidget {
                           ),
                           _buildPill(
                             icon: Icons.home_outlined,
-                            label: 'HOME',
+                            label: 'BASE',
                             value: '${curDist.toStringAsFixed(0)} m',
                             valueColor: Colors.white,
                           ),
@@ -272,14 +272,14 @@ class TelemetryHud extends StatelessWidget {
                 key: const Key('banner_nofly'),
                 icon: Icons.block,
                 message: warningMessage ??
-                    'ALERTA: ZONA DE EXCLUSÃO AÉREA (NO-FLY ZONE)!',
+                    'ALERTA: ZONA DE EXCLUSÃO AÉREA (PROIBIDA)!',
               ),
             if (curGeofenceWarn)
               _buildWarningBanner(
                 key: const Key('banner_geofence'),
                 icon: Icons.warning_amber_rounded,
                 message: warningMessage ??
-                    'ALERTA: LIMITE MÁXIMO DE GEOFENCE (500M) PRÓXIMO!',
+                    'ALERTA: LIMITE MÁXIMO DE CERCA VIRTUAL (500M) PRÓXIMO!',
               ),
           ],
         ),
@@ -440,12 +440,12 @@ class TelemetryHud extends StatelessWidget {
           Colors.lightGreenAccent
         ),
       SimulatorMode.timeAttack => (
-          'TIME ATTACK',
+          'CONTRA O TEMPO',
           Icons.timer,
           Colors.orangeAccent
         ),
       SimulatorMode.freestyle => (
-          'FREESTYLE',
+          'ESTILO LIVRE',
           Icons.cyclone,
           Colors.purpleAccent
         ),
@@ -858,7 +858,7 @@ class FlightActionButtons extends StatelessWidget {
       _buildButton(
         key: const Key('btn_reset'),
         icon: Icons.refresh,
-        label: 'Reset',
+        label: 'Reiniciar',
         color: Colors.redAccent,
         onPressed: onReset,
       ),

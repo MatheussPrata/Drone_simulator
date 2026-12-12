@@ -361,7 +361,7 @@ class _UnifiedSettingsSheetState extends State<UnifiedSettingsSheet> {
                       ],
                     ),
                     const Divider(color: Colors.white12, height: 18),
-                    _sectionTitle('CONTROLES / MODO DE STICK', Colors.cyanAccent),
+                    _sectionTitle('CONTROLES / MODO DE ALAVANCA', Colors.cyanAccent),
                     const SizedBox(height: 6),
                     Wrap(
                       spacing: 6,
@@ -388,7 +388,7 @@ class _UnifiedSettingsSheetState extends State<UnifiedSettingsSheet> {
                     ),
                     _sliderRow(
                       sliderKey: Key(_key('stick_size_slider')),
-                      label: 'Tamanho Stick',
+                      label: 'Tamanho da Alavanca',
                       valueText:
                           '${(_controlSettings.joystickSizeScale * 100).round()}%',
                       value: _controlSettings.joystickSizeScale,
@@ -400,7 +400,7 @@ class _UnifiedSettingsSheetState extends State<UnifiedSettingsSheet> {
                     ),
                     _sliderRow(
                       sliderKey: Key(_key('stick_opacity_slider')),
-                      label: 'Opacidade Stick',
+                      label: 'Opacidade da Alavanca',
                       valueText:
                           '${(_controlSettings.joystickOpacity * 100).round()}%',
                       value: _controlSettings.joystickOpacity,
@@ -412,7 +412,7 @@ class _UnifiedSettingsSheetState extends State<UnifiedSettingsSheet> {
                     ),
                     _sliderRow(
                       sliderKey: Key(_key('stick_deadzone_slider')),
-                      label: 'Deadzone',
+                      label: 'Zona Morta',
                       valueText:
                           '${(_controlSettings.deadzone * 100).round()}%',
                       value: _controlSettings.deadzone,
@@ -428,7 +428,7 @@ class _UnifiedSettingsSheetState extends State<UnifiedSettingsSheet> {
                       children: [
                         _filterChip(
                           key: Key(_key('invert_throttle')),
-                          label: 'Inv. Throttle',
+                          label: 'Inv. Acelerador',
                           selected: _controlSettings.invertThrottle,
                           onSelected: (v) => _applyControl(
                             _controlSettings.copyWith(invertThrottle: v),
@@ -436,7 +436,7 @@ class _UnifiedSettingsSheetState extends State<UnifiedSettingsSheet> {
                         ),
                         _filterChip(
                           key: Key(_key('invert_yaw')),
-                          label: 'Inv. Yaw',
+                          label: 'Inv. Guinada',
                           selected: _controlSettings.invertYaw,
                           onSelected: (v) => _applyControl(
                             _controlSettings.copyWith(invertYaw: v),
@@ -444,7 +444,7 @@ class _UnifiedSettingsSheetState extends State<UnifiedSettingsSheet> {
                         ),
                         _filterChip(
                           key: Key(_key('invert_pitch')),
-                          label: 'Inv. Pitch',
+                          label: 'Inv. Arfagem',
                           selected: _controlSettings.invertPitch,
                           onSelected: (v) => _applyControl(
                             _controlSettings.copyWith(invertPitch: v),
@@ -452,7 +452,7 @@ class _UnifiedSettingsSheetState extends State<UnifiedSettingsSheet> {
                         ),
                         _filterChip(
                           key: Key(_key('invert_roll')),
-                          label: 'Inv. Roll',
+                          label: 'Inv. Rolagem',
                           selected: _controlSettings.invertRoll,
                           onSelected: (v) => _applyControl(
                             _controlSettings.copyWith(invertRoll: v),
@@ -543,7 +543,7 @@ class _UnifiedSettingsSheetState extends State<UnifiedSettingsSheet> {
                       ),
                     ),
                     const Divider(color: Colors.white12, height: 18),
-                    _sectionTitle('ACRO / RATES', Colors.deepPurpleAccent),
+                    _sectionTitle('ACRO / TAXAS', Colors.deepPurpleAccent),
                     const SizedBox(height: 6),
                     Wrap(
                       spacing: 6,
@@ -578,7 +578,7 @@ class _UnifiedSettingsSheetState extends State<UnifiedSettingsSheet> {
                     ),
                     _sliderRow(
                       sliderKey: Key(_key('acro_rate_slider')),
-                      label: 'Rate Máx.',
+                      label: 'Taxa Máx.',
                       valueText:
                           '${_acroSettings.maxRateDegPerSec.round()}°/s',
                       value: _acroSettings.maxRateDegPerSec.clamp(90.0, 900.0),
@@ -760,11 +760,11 @@ class _UnifiedSettingsSheetState extends State<UnifiedSettingsSheet> {
   String _acroPresetLabel(AcroRatePreset preset) {
     switch (preset) {
       case AcroRatePreset.smooth:
-        return 'Smooth';
+        return 'Suave';
       case AcroRatePreset.standard:
-        return 'Standard';
+        return 'Padrão';
       case AcroRatePreset.freestyle:
-        return 'Freestyle';
+        return 'Estilo Livre';
       case AcroRatePreset.pureAcro:
         return 'Acro Puro';
     }

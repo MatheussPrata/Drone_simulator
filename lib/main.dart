@@ -361,9 +361,9 @@ class _FlightSimulatorScreenState extends State<FlightSimulatorScreen>
   Widget build(BuildContext context) {
     final cs = _lastControlSettings;
     final (leftLabel, rightLabel, throttleOnLeft) = switch (cs.stickMode) {
-      StickMode.mode2 => ('THROTTLE / YAW', 'PITCH / ROLL', true),
-      StickMode.mode1 => ('PITCH / YAW', 'THROTTLE / ROLL', false),
-      StickMode.mode3 => ('PITCH / ROLL', 'THROTTLE / YAW', false),
+      StickMode.mode2 => ('ACELERADOR / GUINADA', 'ARFAGEM / ROLAGEM', true),
+      StickMode.mode1 => ('ARFAGEM / GUINADA', 'ACELERADOR / ROLAGEM', false),
+      StickMode.mode3 => ('ARFAGEM / ROLAGEM', 'ACELERADOR / GUINADA', false),
     };
 
     return PopScope(

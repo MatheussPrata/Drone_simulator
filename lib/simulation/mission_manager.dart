@@ -436,7 +436,7 @@ class AerialMission {
             obstacles: obstacles,
             id: 'cargo_cais_1',
             name: 'Entrega Cais 1',
-            description: 'Levar suprimentos leves do Home até o Cais Principal.',
+            description: 'Levar suprimentos leves da Base até o Cais Principal.',
             pickupX: 0.0,
             pickupY: 18.0,
             dropoffX: 70.0,
@@ -1162,12 +1162,12 @@ class MissionManager {
     }
 
     if (mission.forbidNoFlyZone && inNoFlyZone) {
-      _fail('Invasão de Zona de Exclusão Aérea (No-Fly Zone).');
+      _fail('Invasão de Zona de Exclusão Aérea (Zona Proibida).');
       return;
     }
 
     if (mission.forbidNoFlyZone && geofenceBreach) {
-      _fail('Violação do perímetro autorizado (Geofence).');
+      _fail('Violação do perímetro autorizado (Cerca Virtual).');
       return;
     }
 

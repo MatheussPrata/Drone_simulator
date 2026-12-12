@@ -15,9 +15,9 @@ void main() {
       expect(StickMode.mode1.labelPt, 'Modo 1');
       expect(StickMode.mode2.labelPt, 'Modo 2');
       expect(StickMode.mode3.labelPt, 'Modo 3');
-      expect(StickMode.mode1.descriptionPt, contains('Pitch'));
-      expect(StickMode.mode2.descriptionPt, contains('Throttle'));
-      expect(StickMode.mode3.descriptionPt, contains('Roll'));
+      expect(StickMode.mode1.descriptionPt, contains('Arfagem'));
+      expect(StickMode.mode2.descriptionPt, contains('Acelerador'));
+      expect(StickMode.mode3.descriptionPt, contains('Rolagem'));
     });
 
     test('AudioMixerSettings e VisualEffectsSettings round-trip, clamp e igualdade', () {

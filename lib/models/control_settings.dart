@@ -18,11 +18,11 @@ enum StickMode {
   String get descriptionPt {
     switch (this) {
       case StickMode.mode1:
-        return 'Esq: Pitch / Yaw · Dir: Throttle / Roll';
+        return 'Esq: Arfagem / Guinada · Dir: Acelerador / Rolagem';
       case StickMode.mode2:
-        return 'Esq: Throttle / Yaw · Dir: Pitch / Roll (Padrão)';
+        return 'Esq: Acelerador / Guinada · Dir: Arfagem / Rolagem (Padrão)';
       case StickMode.mode3:
-        return 'Esq: Pitch / Roll · Dir: Throttle / Yaw';
+        return 'Esq: Arfagem / Rolagem · Dir: Acelerador / Guinada';
     }
   }
 }

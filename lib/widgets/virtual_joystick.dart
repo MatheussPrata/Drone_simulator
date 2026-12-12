@@ -315,14 +315,14 @@ class _VirtualJoystickState extends State<VirtualJoystick> {
     }
 
     final semanticsLabel =
-        widget.label == null ? 'Joystick virtual' : 'Joystick ${widget.label}';
+        widget.label == null ? 'Controle virtual' : 'Controle ${widget.label}';
     return Semantics(
       container: true,
       excludeSemantics: true,
       label: semanticsLabel,
       hint: widget.interactive
           ? 'Arraste para controlar o drone'
-          : 'Pré-visualização do joystick',
+          : 'Pré-visualização do controle',
       button: widget.interactive,
       slider: widget.interactive,
       enabled: widget.interactive,

@@ -174,28 +174,28 @@ class FlightMap {
       pois: [
         MapPoi(
             id: 'g1',
-            name: 'Gate 1 (Norte)',
+            name: 'Portal 1 (Norte)',
             position: g1,
             type: PoiType.gate,
             altitudeMeters: 15,
             label: 'G1'),
         MapPoi(
             id: 'g2',
-            name: 'Gate 2 (Leste)',
+            name: 'Portal 2 (Leste)',
             position: g2,
             type: PoiType.gate,
             altitudeMeters: 15,
             label: 'G2'),
         MapPoi(
             id: 'g3',
-            name: 'Gate 3 (Sul)',
+            name: 'Portal 3 (Sul)',
             position: g3,
             type: PoiType.gate,
             altitudeMeters: 15,
             label: 'G3'),
         MapPoi(
             id: 'g4',
-            name: 'Gate 4 (Oeste)',
+            name: 'Portal 4 (Oeste)',
             position: g4,
             type: PoiType.gate,
             altitudeMeters: 15,
@@ -220,7 +220,7 @@ class FlightMap {
           id: 'circuit_4gates',
           name: 'Circuito dos 4 Gates',
           description:
-              'Navegação sequencial pelos quatro portões de treinamento.',
+              'Navegação sequencial pelos quatro portais de treinamento.',
           waypoints: [
             Waypoint(
                 id: 1, position: g1, targetAltitude: 20.0, hoverSeconds: 2.0),
@@ -378,42 +378,42 @@ class FlightMap {
       pois: [
         MapPoi(
             id: 'g1',
-            name: 'Gate 1',
+            name: 'Portal 1',
             position: g1,
             type: PoiType.gate,
             altitudeMeters: 8,
             label: '1'),
         MapPoi(
             id: 'g2',
-            name: 'Gate 2',
+            name: 'Portal 2',
             position: g2,
             type: PoiType.gate,
             altitudeMeters: 8,
             label: '2'),
         MapPoi(
             id: 'g3',
-            name: 'Gate 3',
+            name: 'Portal 3',
             position: g3,
             type: PoiType.gate,
             altitudeMeters: 8,
             label: '3'),
         MapPoi(
             id: 'g4',
-            name: 'Gate 4',
+            name: 'Portal 4',
             position: g4,
             type: PoiType.gate,
             altitudeMeters: 8,
             label: '4'),
         MapPoi(
             id: 'g5',
-            name: 'Gate 5',
+            name: 'Portal 5',
             position: g5,
             type: PoiType.gate,
             altitudeMeters: 8,
             label: '5'),
         MapPoi(
             id: 'g6',
-            name: 'Gate 6',
+            name: 'Portal 6',
             position: g6,
             type: PoiType.gate,
             altitudeMeters: 8,
@@ -476,28 +476,28 @@ class FlightMap {
       pois: [
         MapPoi(
             id: 'g1',
-            name: 'Gate 1 (Norte)',
+            name: 'Portal 1 (Norte)',
             position: g1,
             type: PoiType.gate,
             altitudeMeters: 12,
             label: 'G1'),
         MapPoi(
             id: 'g2',
-            name: 'Gate 2 (Leste)',
+            name: 'Portal 2 (Leste)',
             position: g2,
             type: PoiType.gate,
             altitudeMeters: 12,
             label: 'G2'),
         MapPoi(
             id: 'g3',
-            name: 'Gate 3 (Sul)',
+            name: 'Portal 3 (Sul)',
             position: g3,
             type: PoiType.gate,
             altitudeMeters: 12,
             label: 'G3'),
         MapPoi(
             id: 'g4',
-            name: 'Gate 4 (Oeste)',
+            name: 'Portal 4 (Oeste)',
             position: g4,
             type: PoiType.gate,
             altitudeMeters: 12,
@@ -529,7 +529,7 @@ class FlightMap {
           id: 'industrial_slalom',
           name: 'Slalom dos Containers',
           description:
-              'Voar pelos quatro gates e cruzar os pórticos industriais em baixa altitude.',
+              'Voar pelos quatro portais e cruzar os pórticos industriais em baixa altitude.',
           waypoints: [
             Waypoint(
                 id: 1, position: g1, targetAltitude: 14.0, hoverSeconds: 1.0),
@@ -584,7 +584,7 @@ class FlightMap {
         MapCategory.missions,
         MapCategory.freeFlight,
       ],
-      badgeText: '850m · Long Range',
+      badgeText: '850m · Longo Alcance',
       pois: [
         MapPoi(
             id: 'p80',

@@ -601,8 +601,8 @@ void main() {
         find.byKey(const Key('modal_workshop_summary')),
         findsOneWidget,
       );
-      expect(find.textContaining('Li-Ion Long Range'), findsOneWidget);
-      expect(find.textContaining('RTK Dual-Band Pro'), findsOneWidget);
+      expect(find.textContaining('Li-Ion Longo Alcance'), findsOneWidget);
+      expect(find.textContaining('RTK Banda Dupla Pro'), findsOneWidget);
     });
   });
 }

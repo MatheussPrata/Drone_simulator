@@ -68,7 +68,7 @@ class TrainingExercise {
   static const List<TrainingExercise> curriculum = [
     TrainingExercise(
       id: TrainingExerciseId.stableHover,
-      title: 'Hover Estável',
+      title: 'Pairar Estável',
       instruction:
           'Decole e mantenha o drone estável próximo de 8 m de altitude por 3 segundos.',
       recommendedFlightMode: FlightControlMode.stabilized,
@@ -85,13 +85,13 @@ class TrainingExercise {
       id: TrainingExerciseId.coordinatedTurn,
       title: 'Curva Coordenada',
       instruction:
-          'Avance em velocidade constante e combine Yaw + Roll para completar uma curva de 180°.',
+          'Avance em velocidade constante e combine Guinada + Rolagem para completar uma curva de 180°.',
       recommendedFlightMode: FlightControlMode.stabilized,
       stickHint: TrainingStickHint(
         leftX: 0.45,
         rightX: 0.45,
         rightY: 0.50,
-        caption: 'Empurre Pitch para frente e incline Yaw + Roll no mesmo lado',
+        caption: 'Empurre Arfagem para frente e incline Guinada + Rolagem no mesmo lado',
       ),
       targetX: 20.0,
       targetY: 20.0,
@@ -115,9 +115,9 @@ class TrainingExercise {
     ),
     TrainingExercise(
       id: TrainingExerciseId.acroFlip,
-      title: 'Flip em Modo Acro',
+      title: 'Giro 360° em Modo Acro',
       instruction:
-          'Ative o modo Acro, ganhe altitude segura e execute um flip completo (360°) em Roll ou Pitch.',
+          'Ative o modo Acro, ganhe altitude segura e execute um giro completo (360°) em Rolagem ou Arfagem.',
       recommendedFlightMode: FlightControlMode.acro,
       stickHint: TrainingStickHint(
         leftY: 0.60,

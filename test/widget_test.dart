@@ -19,8 +19,8 @@ void main() {
       expect(find.byType(TelemetryHud), findsOneWidget);
       expect(find.byType(GimbalSlider), findsOneWidget);
       expect(find.byType(VirtualJoystick), findsNWidgets(2));
-      expect(find.text('THROTTLE / YAW'), findsOneWidget);
-      expect(find.text('PITCH / ROLL'), findsOneWidget);
+      expect(find.text('ACELERADOR / GUINADA'), findsOneWidget);
+      expect(find.text('ARFAGEM / ROLAGEM'), findsOneWidget);
 
       // 3D World e OSD ocupando tela cheia por padrão
       expect(find.byType(World3dView), findsOneWidget);

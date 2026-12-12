@@ -45,7 +45,7 @@ void main() {
       expect(FlightMap.bandoIndustrial.badgeText, '500m · Bando FPV');
       expect(FlightMap.portoCosteiro.recommendedModes,
           [MapCategory.missions, MapCategory.freeFlight]);
-      expect(FlightMap.portoCosteiro.badgeText, '850m · Long Range');
+      expect(FlightMap.portoCosteiro.badgeText, '850m · Longo Alcance');
       expect(FlightMap.valeAlpino.recommendedModes,
           [MapCategory.freeFlight, MapCategory.missions]);
       expect(FlightMap.valeAlpino.badgeText, '800m · Panorâmico');

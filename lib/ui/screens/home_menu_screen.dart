@@ -817,7 +817,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                           ),
                           _sliderRow(
                             sliderKey: const Key('home_stick_size_slider'),
-                            label: 'Tamanho Stick',
+                            label: 'Tamanho da Alavanca',
                             valueText:
                                 '${(_controlSettings.joystickSizeScale * 100).round()}%',
                             value: _controlSettings.joystickSizeScale,
@@ -829,7 +829,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                           ),
                           _sliderRow(
                             sliderKey: const Key('home_stick_opacity_slider'),
-                            label: 'Opacidade Stick',
+                            label: 'Opacidade da Alavanca',
                             valueText:
                                 '${(_controlSettings.joystickOpacity * 100).round()}%',
                             value: _controlSettings.joystickOpacity,
@@ -841,7 +841,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                           ),
                           _sliderRow(
                             sliderKey: const Key('home_stick_deadzone_slider'),
-                            label: 'Deadzone',
+                            label: 'Zona Morta',
                             valueText:
                                 '${(_controlSettings.deadzone * 100).round()}%',
                             value: _controlSettings.deadzone,
@@ -856,7 +856,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                             runSpacing: 4,
                             children: [
                               FilterChip(
-                                label: const Text('Inv. Throttle',
+                                label: const Text('Inv. Acelerador',
                                     style: TextStyle(fontSize: 10.5)),
                                 selected: _controlSettings.invertThrottle,
                                 onSelected: (v) => applyControls(
@@ -864,7 +864,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                                 ),
                               ),
                               FilterChip(
-                                label: const Text('Inv. Yaw',
+                                label: const Text('Inv. Guinada',
                                     style: TextStyle(fontSize: 10.5)),
                                 selected: _controlSettings.invertYaw,
                                 onSelected: (v) => applyControls(
@@ -872,7 +872,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                                 ),
                               ),
                               FilterChip(
-                                label: const Text('Inv. Pitch',
+                                label: const Text('Inv. Arfagem',
                                     style: TextStyle(fontSize: 10.5)),
                                 selected: _controlSettings.invertPitch,
                                 onSelected: (v) => applyControls(
@@ -880,7 +880,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                                 ),
                               ),
                               FilterChip(
-                                label: const Text('Inv. Roll',
+                                label: const Text('Inv. Rolagem',
                                     style: TextStyle(fontSize: 10.5)),
                                 selected: _controlSettings.invertRoll,
                                 onSelected: (v) => applyControls(
@@ -1171,7 +1171,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                               ),
                               _presetChip(
                                 key: const Key('acro_preset_freestyle'),
-                                label: 'Freestyle (310°/s)',
+                                label: 'Estilo Livre (310°/s)',
                                 selected: _acroSettings.preset ==
                                     AcroRatePreset.freestyle,
                                 onTap: () => applyAcro(
@@ -1207,7 +1207,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                           const SizedBox(height: 8),
                           _sliderRow(
                             sliderKey: const Key('acro_expo_slider'),
-                            label: 'Expo do Stick',
+                            label: 'Exponencial da Alavanca',
                             valueText: '${(_acroSettings.expo * 100).round()}%',
                             value: _acroSettings.expo,
                             min: 0.0,
@@ -1217,7 +1217,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                           ),
                           _sliderRow(
                             sliderKey: const Key('acro_uptilt_slider'),
-                            label: 'Uptilt Câmera FPV',
+                            label: 'Inclinação da Câmera FPV',
                             valueText: '${_acroSettings.fpvUptiltDeg.round()}°',
                             value: _acroSettings.fpvUptiltDeg,
                             min: 0.0,
@@ -1229,11 +1229,11 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                             key: const Key('acro_horizon_switch'),
                             dense: true,
                             contentPadding: EdgeInsets.zero,
-                            title: const Text(
-                              'Assistência de Horizonte (estabiliza ao soltar o stick)',
-                              style:
-                                  TextStyle(color: Colors.white, fontSize: 12),
-                            ),
+title: const Text(
+                      'Assistência de Horizonte (estabiliza ao soltar a alavanca)',
+                      style:
+                          TextStyle(color: Colors.white, fontSize: 12),
+                    ),
                             value: _acroSettings.horizonAssist > 0.05,
                             activeColor: Colors.amberAccent,
                             onChanged: (enabled) => applyAcro(
@@ -1246,11 +1246,11 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                             key: const Key('acro_coordinated_switch'),
                             dense: true,
                             contentPadding: EdgeInsets.zero,
-                            title: const Text(
-                              'Curva Coordenada (Auto-Yaw em curvas)',
-                              style:
-                                  TextStyle(color: Colors.white, fontSize: 12),
-                            ),
+title: const Text(
+                      'Curva Coordenada (Guinada automática em curvas)',
+                      style:
+                          TextStyle(color: Colors.white, fontSize: 12),
+                    ),
                             value: _acroSettings.coordinatedTurn,
                             activeColor: Colors.amberAccent,
                             onChanged: (enabled) => applyAcro(
@@ -1261,11 +1261,11 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                             key: const Key('acro_floating_sticks_switch'),
                             dense: true,
                             contentPadding: EdgeInsets.zero,
-                            title: const Text(
-                              'Joystick Flutuante (toque livre nas laterais)',
-                              style:
-                                  TextStyle(color: Colors.white, fontSize: 12),
-                            ),
+title: const Text(
+                      'Alavanca Flutuante (toque livre nas laterais)',
+                      style:
+                          TextStyle(color: Colors.white, fontSize: 12),
+                    ),
                             value: _acroSettings.floatingJoysticks,
                             activeColor: Colors.amberAccent,
                             onChanged: (enabled) => applyAcro(
@@ -1278,11 +1278,11 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                             key: const Key('acro_manual_throttle_switch'),
                             dense: true,
                             contentPadding: EdgeInsets.zero,
-                            title: const Text(
-                              'Throttle Livre no Acro (sem auto-centro)',
-                              style:
-                                  TextStyle(color: Colors.white, fontSize: 12),
-                            ),
+title: const Text(
+                      'Acelerador Livre no Acro (sem auto-centro)',
+                      style:
+                          TextStyle(color: Colors.white, fontSize: 12),
+                    ),
                             value: _acroSettings.manualAcroThrottle,
                             activeColor: Colors.amberAccent,
                             onChanged: (enabled) => applyAcro(
@@ -1839,13 +1839,14 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
       (
         mode: SimulatorMode.gateRace,
         title: 'Corrida de Portais',
-        subtitle: '10 portais cronometrados, Ghost do recorde e medalhas.',
+subtitle:
+            '10 portais cronometrados, Fantasma do recorde e medalhas.',
         icon: Icons.flag,
         color: Colors.lightGreenAccent,
       ),
       (
         mode: SimulatorMode.timeAttack,
-        title: 'Time Attack',
+        title: 'Contra o Tempo',
         subtitle:
             'Contra o relógio infinito: cada portal adiciona segundos extras.',
         icon: Icons.timer,
@@ -1853,8 +1854,8 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
       ),
       (
         mode: SimulatorMode.freestyle,
-        title: 'Freestyle Acro',
-        subtitle: '90s para Power Loops, Split-S, Gaps, Under Bridge e Flips.',
+        title: 'Estilo Livre Acro',
+        subtitle: '90s para Loops, Split-S, Vãos, Sob a Ponte e Giros 360°.',
         icon: Icons.cyclone,
         color: Colors.purpleAccent,
       ),
@@ -1869,7 +1870,7 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
         mode: SimulatorMode.training,
         title: 'Escola de Voo',
         subtitle:
-            '5 exercícios guiados: Hover, Curva, Portal, Flip Acro e Telhado.',
+            '5 exercícios guiados: Pairar, Curva, Portal, Giro Acro e Telhado.',
         icon: Icons.school_rounded,
         color: Colors.lightBlueAccent,
       ),
@@ -2135,15 +2136,15 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                       _buildControlModeChip(
                           FlightControlMode.stabilized, 'NORMAL', 'Auto-nível'),
                       const SizedBox(width: 6),
-                      _buildControlModeChip(
-                          FlightControlMode.sport, 'SPORT', 'Rápido 45°'),
+                       _buildControlModeChip(
+                           FlightControlMode.sport, 'ESPORTE', 'Rápido 45°'),
                       const SizedBox(width: 6),
                       _buildControlModeChip(
                           FlightControlMode.acro, 'ACRO', 'FPV Livre'),
                       const SizedBox(width: 8),
                       if (_selectedMode == SimulatorMode.gateRace)
                         FilterChip(
-                          label: const Text('Ghost',
+                          label: const Text('Fantasma',
                               style: TextStyle(fontSize: 10.5)),
                           selected: _ghostEnabled,
                           selectedColor: Colors.cyanAccent.withOpacity(0.22),

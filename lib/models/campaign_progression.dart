@@ -989,7 +989,7 @@ class CampaignCatalog {
     CampaignContentUnlock(
       contentId: 'motor_stock_2207',
       kind: CampaignContentKind.part,
-      name: 'Motor Stock 2207',
+      name: 'Motor Original 2207',
       requirement: UnlockRequirement.always(),
       ownedByDefault: true,
       chapterId: 'cap1_distrito_urbano',
@@ -1021,7 +1021,7 @@ class CampaignCatalog {
     CampaignContentUnlock(
       contentId: 'prop_3blade_std',
       kind: CampaignContentKind.part,
-      name: 'Hélice 3 pás Standard',
+      name: 'Hélice 3 pás Padrão',
       requirement: UnlockRequirement.always(),
       ownedByDefault: true,
       chapterId: 'cap1_distrito_urbano',
@@ -1053,7 +1053,7 @@ class CampaignCatalog {
     CampaignContentUnlock(
       contentId: 'cam_analog_std',
       kind: CampaignContentKind.part,
-      name: 'Câmera Analog Standard',
+      name: 'Câmera Analógica Padrão',
       requirement: UnlockRequirement.always(),
       ownedByDefault: true,
       chapterId: 'cap1_distrito_urbano',
@@ -1093,7 +1093,7 @@ class CampaignCatalog {
     CampaignContentUnlock(
       contentId: 'battery_lipo_4s_race',
       kind: CampaignContentKind.part,
-      name: 'LiPo 4S Racing HV',
+      name: 'LiPo 4S Corrida HV',
       priceCoins: 180,
       requirement: UnlockRequirement.mission('perimeter_scan'),
       chapterId: 'cap2_porto_costeiro',
@@ -1101,7 +1101,7 @@ class CampaignCatalog {
     CampaignContentUnlock(
       contentId: 'battery_lipo_6s_pro',
       kind: CampaignContentKind.part,
-      name: 'LiPo 6S Heavy Pro',
+      name: 'LiPo 6S Pesada Pro',
       priceCoins: 360,
       requirement: UnlockRequirement.stars(4),
       chapterId: 'cap3_bando_industrial',
@@ -1109,7 +1109,7 @@ class CampaignCatalog {
     CampaignContentUnlock(
       contentId: 'battery_liion_lr',
       kind: CampaignContentKind.part,
-      name: 'Li-Ion Long Range',
+      name: 'Li-Ion Longo Alcance',
       priceCoins: 520,
       requirement: UnlockRequirement.level(5),
       chapterId: 'cap4_canyon_represa',
@@ -1141,7 +1141,7 @@ class CampaignCatalog {
     CampaignContentUnlock(
       contentId: 'gps_rtk_dual',
       kind: CampaignContentKind.part,
-      name: 'RTK Dual-Band Pro',
+      name: 'RTK Banda Dupla Pro',
       priceCoins: 640,
       requirement: UnlockRequirement.level(6),
       chapterId: 'cap5_vale_alpino',

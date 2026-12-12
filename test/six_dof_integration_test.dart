@@ -15,7 +15,7 @@ void main() {
 
       controller.cycleFlightMode();
       expect(controller.flightMode, FlightControlMode.sport);
-      expect(controller.flightModeLabel, 'SPORT');
+      expect(controller.flightModeLabel, 'ESPORTE');
 
       controller.cycleFlightMode();
       expect(controller.flightMode, FlightControlMode.acro);
@@ -105,7 +105,7 @@ void main() {
       await tester.tap(find.byKey(const Key('btn_flight_mode')));
       await tester.pump();
 
-      expect(find.text('SPORT'), findsOneWidget);
+      expect(find.text('ESPORTE'), findsOneWidget);
     });
 
     test('HUD exibe badge VRS quando o motor entra em vortex ring state', () {

@@ -81,7 +81,7 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
       DroneFrameType.cinewhoop => '4 Motores · Dutos Protetores',
       DroneFrameType.cinema => '4 Motores · Gimbal Pro',
       DroneFrameType.racer => '4 Motores · X-Frame FPV',
-      DroneFrameType.freestyle => '4 Motores · Bus Freestyle',
+      DroneFrameType.freestyle => '4 Motores · Chassi Estilo Livre',
       DroneFrameType.longrange => '4 Motores · Braços 7" + GPS',
       DroneFrameType.hexacopter => '6 Motores · Hexacóptero',
       DroneFrameType.xclass => '4 Motores · X-Class Duplo',
@@ -805,7 +805,7 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
           const SizedBox(width: 2),
           buildTab(
             key: const Key('workshop_tab_tuning'),
-            label: 'TUNING',
+            label: 'AJUSTES',
             icon: Icons.tune_rounded,
             tab: _WorkshopTab.tuning,
           ),
@@ -1862,11 +1862,10 @@ class _WorkshopScreenState extends State<WorkshopScreen> {
     final capabilities = <(RadioCapability, String)>[
       (RadioCapability.cameraControl, 'Câmera'),
       (RadioCapability.returnToHome, 'RTH'),
-      (RadioCapability.flip360, 'Flip 360°'),
-      (RadioCapability.barrelRoll, 'Barrel Roll'),
-      (RadioCapability.powerFlip, 'Power-Flip'),
-      (RadioCapability.dualRates, 'Turbo'),
-      (RadioCapability.autoHover, 'Auto-Hover'),
+(RadioCapability.flip360, 'Giro 360°'),
+      (RadioCapability.barrelRoll, 'Rolamento 360°'),
+      (RadioCapability.powerFlip, 'Giro Potente'),
+      (RadioCapability.autoHover, 'Pairar Automático'),
     ];
     final unlocked = [
       for (final entry in capabilities)

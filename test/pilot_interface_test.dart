@@ -138,7 +138,7 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.byKey(const Key('banner_geofence')), findsOneWidget);
       expect(find.byKey(const Key('banner_nofly')), findsOneWidget);
-      expect(find.textContaining('LIMITE MÁXIMO DE GEOFENCE'), findsOneWidget);
+      expect(find.textContaining('LIMITE MÁXIMO DE CERCA VIRTUAL'), findsOneWidget);
       expect(find.textContaining('ZONA DE EXCLUSÃO AÉREA'), findsOneWidget);
     });
 

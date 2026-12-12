@@ -79,22 +79,22 @@ class BlackboxChartWidget extends StatelessWidget {
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: const [
-              Text(
-                'BLACKBOX',
-                style: TextStyle(
-                  color: Colors.white70,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.0,
-                ),
-              ),
+               Text(
+                 'CAIXA PRETA',
+                 style: TextStyle(
+                   color: Colors.white70,
+                   fontSize: 10,
+                   fontWeight: FontWeight.w700,
+                   letterSpacing: 1.0,
+                 ),
+               ),
               Wrap(
                 spacing: 8,
                 runSpacing: 4,
                 children: [
                   _LegendDot(label: 'Vel', color: _speedColor),
                   _LegendDot(label: 'Alt', color: _altitudeColor),
-                  _LegendDot(label: 'Thr', color: _throttleColor),
+                  _LegendDot(label: 'Acel', color: _throttleColor),
                   _LegendDot(label: 'Bat', color: _batteryColor),
                 ],
               ),
@@ -133,7 +133,7 @@ class BlackboxChartWidget extends StatelessWidget {
                 color: _altitudeColor,
               ),
               _StatChip(
-                label: 'Thr méd',
+                label: 'Acel méd',
                 value: '${throttlePct.toStringAsFixed(0)}%',
                 color: _throttleColor,
               ),

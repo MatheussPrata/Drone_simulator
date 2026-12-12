@@ -110,7 +110,7 @@
     {
       "id": "freestyle_apex",
       "name": "Apex 5\" Freestyle",
-      "category": "Freestyle",
+      "category": "Estilo Livre",
       "description": "Acrobacias e manobras com empuxo extra e resposta rápida nos comandos.",
       "profileType": "fpvRacer",
       "frameType": "freestyle",
@@ -129,7 +129,7 @@
     {
       "id": "long_range_7",
       "name": "Nomad 7\" LR",
-      "category": "Long Range",
+      "category": "Longo Alcance",
       "description": "Autonomia estendida para travessias longas e missões de exploração.",
       "profileType": "proCine900g",
       "frameType": "longrange",
@@ -187,7 +187,7 @@
   "motors": [
     {
       "id": "motor_stock_2207",
-      "name": "Motor Stock 2207",
+      "name": "Motor Original 2207",
       "description": "Motor equilibrado que acompanha o drone de fábrica.",
       "priceCoins": 0,
       "thrustMultiplier": 1.0,
@@ -233,7 +233,7 @@
   "propellers": [
     {
       "id": "prop_3blade_std",
-      "name": "Hélice 3 pás Standard",
+      "name": "Hélice 3 pás Padrão",
       "description": "Configuração padrão equilibrada para voo geral.",
       "priceCoins": 0,
       "bladeCount": 3,
@@ -283,7 +283,7 @@
   "cameras": [
     {
       "id": "cam_analog_std",
-      "name": "Câmera Analog Standard",
+      "name": "Câmera Analógica Padrão",
       "description": "Câmera analógica básica com latência previsível.",
       "priceCoins": 0,
       "lensType": "analog",
@@ -342,7 +342,7 @@
     },
     {
       "id": "battery_lipo_4s_race",
-      "name": "LiPo 4S Racing HV",
+      "name": "LiPo 4S Corrida HV",
       "description": "Descarga agressiva e resposta rápida para corridas.",
       "priceCoins": 180,
       "capacityMultiplier": 1.12,
@@ -355,7 +355,7 @@
     },
     {
       "id": "battery_lipo_6s_pro",
-      "name": "LiPo 6S Heavy Pro",
+      "name": "LiPo 6S Pesada Pro",
       "description": "Pacote robusto com alta capacidade para voos exigentes.",
       "priceCoins": 360,
       "capacityMultiplier": 1.38,
@@ -368,7 +368,7 @@
     },
     {
       "id": "battery_liion_lr",
-      "name": "Li-Ion Long Range",
+      "name": "Li-Ion Longo Alcance",
       "description": "Células de alta autonomia para travessias longas.",
       "priceCoins": 520,
       "capacityMultiplier": 1.72,
@@ -428,7 +428,7 @@
     },
     {
       "id": "gps_rtk_dual",
-      "name": "RTK Dual-Band Pro",
+      "name": "RTK Banda Dupla Pro",
       "description": "Precisão centimétrica com dupla banda e RTH confiável.",
       "priceCoins": 640,
       "positionAccuracyM": 0.35,

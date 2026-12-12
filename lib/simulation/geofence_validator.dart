@@ -69,7 +69,7 @@ class GeofenceValidator {
     if (dist >= maxRadiusMeters) {
       isBreach = true;
       isWarning = true;
-      message = 'Limite máximo de geofence (${maxRadiusMeters.toStringAsFixed(0)}m) atingido!';
+      message = 'Limite máximo de cerca virtual (${maxRadiusMeters.toStringAsFixed(0)}m) atingido!';
 
       if (dist > 0) {
         final ux = x / dist;
@@ -91,7 +91,7 @@ class GeofenceValidator {
       }
     } else if (dist >= warningRadiusMeters) {
       isWarning = true;
-      message = 'Aviso de aproximação do limite de geofence (${dist.toStringAsFixed(0)}m).';
+      message = 'Aviso de aproximação do limite de cerca virtual (${dist.toStringAsFixed(0)}m).';
     }
 
     final double finalDistance = sqrt(clampedX * clampedX + clampedY * clampedY);
