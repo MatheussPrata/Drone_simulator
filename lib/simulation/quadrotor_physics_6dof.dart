@@ -1110,19 +1110,18 @@ class QuadrotorPhysicsEngine {
         targetYawRate = -stickYaw * 1.8;
 
         // Altitude Hold: throttle comanda razão de subida (neutro = manter).
-        // Coletivo com feedforward igual ao do Acro: compensa inclinação,
-        // densidade do ar, efeito solo e queda de tensão da bateria, para
-        // não afundar em curva nem depender só do integrador do PID de Vz.
+        // Coletivo com feedforward: compensa inclinação, densidade do ar e
+        // queda de tensão da bateria, para não afundar em curva nem depender
+        // só do integrador do PID de Vz. O efeito solo fica de fora de
+        // propósito: o empuxo extra perto do chão é o colchão de decolagem
+        // e pouso que o piloto espera sentir.
         final targetVz = stickThrottle * 2.6;
         final vzCmd = _vzPid.update(targetVz - _velocity.z, dt);
         final upBodyZ =
             _orientation.rotateBodyToWorld(const Vec3(0.0, 0.0, 1.0)).z;
         final voltageSag = 0.86 + 0.14 * (_batteryPercent / 100.0);
-        final effectiveMaxThrust = params.maxTotalThrustN *
-            voltageSag *
-            voltageSag *
-            densityRatio *
-            _lastGroundEffect;
+        final effectiveMaxThrust =
+            params.maxTotalThrustN * voltageSag * voltageSag * densityRatio;
         final hoverCmd =
             (params.massKg * params.gravity / math.max(1.0, effectiveMaxThrust))
                 .clamp(0.10, 0.80);
