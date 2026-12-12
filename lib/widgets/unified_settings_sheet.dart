@@ -555,13 +555,22 @@ class _UnifiedSettingsSheetState extends State<UnifiedSettingsSheet> {
                             label: _acroPresetLabel(preset),
                             selected: _acroSettings.preset == preset,
                             onTap: () => _applyAcro(
+                              // Acro Puro: padrões do preset vencem as
+                              // preferências atuais (sem assistência).
                               AcroSettings.forPreset(
                                 preset,
-                                fpvUptiltDeg: _acroSettings.fpvUptiltDeg,
-                                coordinatedTurn: _acroSettings.coordinatedTurn,
+                                fpvUptiltDeg: preset == AcroRatePreset.pureAcro
+                                    ? null
+                                    : _acroSettings.fpvUptiltDeg,
+                                coordinatedTurn:
+                                    preset == AcroRatePreset.pureAcro
+                                        ? null
+                                        : _acroSettings.coordinatedTurn,
                                 floatingJoysticks: _acroSettings.floatingJoysticks,
                                 manualAcroThrottle:
-                                    _acroSettings.manualAcroThrottle,
+                                    preset == AcroRatePreset.pureAcro
+                                        ? null
+                                        : _acroSettings.manualAcroThrottle,
                               ),
                             ),
                           ),
@@ -572,9 +581,9 @@ class _UnifiedSettingsSheetState extends State<UnifiedSettingsSheet> {
                       label: 'Rate Máx.',
                       valueText:
                           '${_acroSettings.maxRateDegPerSec.round()}°/s',
-                      value: _acroSettings.maxRateDegPerSec.clamp(90.0, 360.0),
+                      value: _acroSettings.maxRateDegPerSec.clamp(90.0, 900.0),
                       min: 90.0,
-                      max: 360.0,
+                      max: 900.0,
                       onChanged: (v) => _applyAcro(
                         _acroSettings.copyWith(maxRateDegPerSec: v),
                       ),
@@ -756,6 +765,8 @@ class _UnifiedSettingsSheetState extends State<UnifiedSettingsSheet> {
         return 'Standard';
       case AcroRatePreset.freestyle:
         return 'Freestyle';
+      case AcroRatePreset.pureAcro:
+        return 'Acro Puro';
     }
   }
 }

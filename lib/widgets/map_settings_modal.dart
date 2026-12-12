@@ -543,6 +543,7 @@ class MapSettingsModal extends StatelessWidget {
                       _acroChip('Suave', AcroRatePreset.smooth),
                       _acroChip('Padrão', AcroRatePreset.standard),
                       _acroChip('Freestyle', AcroRatePreset.freestyle),
+                      _acroChip('Acro Puro', AcroRatePreset.pureAcro),
                     ],
                   ),
                   const SizedBox(height: 6),

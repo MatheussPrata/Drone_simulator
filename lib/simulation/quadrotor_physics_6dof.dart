@@ -17,7 +17,7 @@ enum FlightControlMode {
 }
 
 /// Presets de sensibilidade/agilidade para o modo Acro.
-enum AcroRatePreset { smooth, standard, freestyle }
+enum AcroRatePreset { smooth, standard, freestyle, pureAcro }
 
 /// Configuração ajustável do modo Acro para pilotagem confortável em touch/FPV.
 class AcroSettings {
@@ -54,26 +54,38 @@ class AcroSettings {
       AcroRatePreset.smooth => 135.0,
       AcroRatePreset.standard => 175.0,
       AcroRatePreset.freestyle => 310.0,
+      // Acro Puro: rates estilo Betaflight, sem assistência de horizonte.
+      AcroRatePreset.pureAcro => 750.0,
     };
     final defaultAssist = switch (preset) {
       AcroRatePreset.smooth => 0.58,
       AcroRatePreset.standard => 0.48,
       AcroRatePreset.freestyle => 0.42,
+      AcroRatePreset.pureAcro => 0.0,
     };
     final defaultUptilt = switch (preset) {
       AcroRatePreset.smooth => 8.0,
       AcroRatePreset.standard => 10.0,
       AcroRatePreset.freestyle => 14.0,
+      AcroRatePreset.pureAcro => 25.0,
     };
     return AcroSettings(
       preset: preset,
       maxRateDegPerSec: defaultRate,
-      expo: expo ?? (preset == AcroRatePreset.freestyle ? 0.55 : 0.50),
+      // Expo 0.73 no Acro Puro: sensibilidade no centro ~200°/s
+      // (750 * (1 - 0.73)), como nas Actual Rates do Betaflight.
+      expo: expo ??
+          switch (preset) {
+            AcroRatePreset.pureAcro => 0.73,
+            AcroRatePreset.freestyle => 0.55,
+            _ => 0.50,
+          },
       horizonAssist: horizonAssist ?? defaultAssist,
       fpvUptiltDeg: fpvUptiltDeg ?? defaultUptilt,
-      coordinatedTurn: coordinatedTurn ?? true,
+      coordinatedTurn: coordinatedTurn ?? preset != AcroRatePreset.pureAcro,
       floatingJoysticks: floatingJoysticks ?? false,
-      manualAcroThrottle: manualAcroThrottle ?? false,
+      manualAcroThrottle:
+          manualAcroThrottle ?? preset == AcroRatePreset.pureAcro,
     );
   }
 
@@ -119,7 +131,7 @@ class AcroSettings {
     return AcroSettings(
       preset: preset,
       maxRateDegPerSec:
-          (json['maxRateDegPerSec'] as num?)?.toDouble().clamp(60.0, 600.0) ??
+          (json['maxRateDegPerSec'] as num?)?.toDouble().clamp(60.0, 1000.0) ??
               175.0,
       expo: (json['expo'] as num?)?.toDouble().clamp(0.0, 0.90) ?? 0.50,
       horizonAssist:
@@ -339,7 +351,8 @@ class DronePhysicsParams {
     this.torqueToThrustRatio = 0.018,
     this.motorTimeConstantSec = 0.030,
     this.dragAreaCdA = const Vec3(0.055, 0.055, 0.125),
-    this.bladeFlappingDrag = 0.00022,
+    // Calibrado p/ vmax ~40 km/h a 30° e ~54 km/h a 45° (antes 27/38).
+    this.bladeFlappingDrag = 0.00006,
     this.angularDamping = 0.012,
     this.airDensitySeaLevel = 1.225,
     this.batteryCapacityWh = 45.0,
@@ -601,20 +614,28 @@ class QuadrotorPhysicsEngine {
       case DroneProfileType.proCine900g:
         base = const DronePhysicsParams(
           massKg: 1.65,
+          armLengthM: 0.26,
+          rotorRadiusM: 0.13,
           maxTotalThrustN: 42.0,
           motorTimeConstantSec: 0.038,
           inertia: Vec3(0.022, 0.022, 0.038),
           dragAreaCdA: Vec3(0.065, 0.065, 0.145),
+          bladeFlappingDrag: 0.000075,
+          angularDamping: 0.018,
           batteryCapacityWh: 62.0,
         );
         break;
       case DroneProfileType.fpvRacer:
         base = const DronePhysicsParams(
           massKg: 0.85,
+          armLengthM: 0.13,
+          rotorRadiusM: 0.075,
           maxTotalThrustN: 44.0,
           motorTimeConstantSec: 0.018,
           inertia: Vec3(0.009, 0.009, 0.016),
           dragAreaCdA: Vec3(0.038, 0.038, 0.090),
+          bladeFlappingDrag: 0.000045,
+          angularDamping: 0.006,
           batteryCapacityWh: 28.0,
         );
         break;
@@ -1015,14 +1036,23 @@ class QuadrotorPhysicsEngine {
       _isGrounded = false;
     }
 
-    // 10. Descarga realista de bateria (Potência ~ soma(omega^3) + aviônica).
+    // 10. Descarga de bateria pela teoria do momento: P = T^1.5/sqrt(2*rho*A)
+    // por rotor, dividido pela eficiência (figura de mérito + motor/ESC).
+    // Escala sozinha com massa, empuxo, tamanho do disco e payload, em vez
+    // de um coeficiente fixo igual para mini, cine e racer.
     if (_armed) {
+      final diskArea = math.pi * params.rotorRadiusM * params.rotorRadiusM;
+      final momentumDenom = math.sqrt(2.0 * airDensity * diskArea);
+      const propEfficiency = 0.55;
       double mechPowerW = 0.0;
-      for (int i = 0; i < 4; i++) {
-        final norm = _motorOmega[i] / params.maxMotorRadPerSec;
-        mechPowerW += 165.0 * norm * norm * norm;
+      for (final t in <double>[t0, t1, t2, t3]) {
+        // Efeito solo reduz a potência induzida; desconta o ganho de empuxo.
+        final tFree = math.max(0.0, t / _lastGroundEffect);
+        mechPowerW +=
+            math.pow(tFree, 1.5).toDouble() / momentumDenom / propEfficiency;
       }
-      const avionicsW = 12.0;
+      final avionicsW =
+          (12.0 * math.sqrt(params.massKg / 1.2)).clamp(4.0, 14.0);
       final totalPowerW = mechPowerW + avionicsW;
       final whUsed = totalPowerW * (dt / 3600.0);
       _batteryPercent =
@@ -1080,11 +1110,25 @@ class QuadrotorPhysicsEngine {
         targetYawRate = -stickYaw * 1.8;
 
         // Altitude Hold: throttle comanda razão de subida (neutro = manter).
+        // Coletivo com feedforward igual ao do Acro: compensa inclinação,
+        // densidade do ar, efeito solo e queda de tensão da bateria, para
+        // não afundar em curva nem depender só do integrador do PID de Vz.
         final targetVz = stickThrottle * 2.6;
         final vzCmd = _vzPid.update(targetVz - _velocity.z, dt);
+        final upBodyZ =
+            _orientation.rotateBodyToWorld(const Vec3(0.0, 0.0, 1.0)).z;
+        final voltageSag = 0.86 + 0.14 * (_batteryPercent / 100.0);
+        final effectiveMaxThrust = params.maxTotalThrustN *
+            voltageSag *
+            voltageSag *
+            densityRatio *
+            _lastGroundEffect;
+        final hoverCmd =
+            (params.massKg * params.gravity / math.max(1.0, effectiveMaxThrust))
+                .clamp(0.10, 0.80);
+        final tiltComp = (1.0 / upBodyZ.clamp(0.50, 1.0)).clamp(1.0, 1.65);
         collectiveNormalized =
-            (params.massKg * params.gravity / params.maxTotalThrustN) *
-                (1.0 + vzCmd);
+            (hoverCmd * (1.0 + vzCmd) * tiltComp).clamp(0.05, 0.95);
         break;
 
       case FlightControlMode.acro:
@@ -1237,9 +1281,11 @@ class QuadrotorPhysicsEngine {
       -pitchCmd - rollCmd + yawCmd, // RR
     ];
 
-    // AirMode no Acro: preserva autoridade diferencial de pitch/roll mesmo em
-    // throttle reduzido (exceto em cut completo stickThrottle <= -0.85).
-    if (mode == FlightControlMode.acro && stickThrottle > -0.85) {
+    // Desaturação do mixer em todos os modos: escala os deltas diferenciais
+    // sem distorcer a direção do torque e baixa o coletivo se estourar o teto.
+    // AirMode (levantar o coletivo p/ preservar autoridade em throttle baixo)
+    // continua só no Acro, exceto em cut completo (stickThrottle <= -0.85).
+    {
       var minDelta = deltas[0];
       var maxDelta = deltas[0];
       for (int i = 1; i < 4; i++) {
@@ -1258,7 +1304,9 @@ class QuadrotorPhysicsEngine {
       if (base + maxDelta > 1.0) {
         base = (1.0 - maxDelta).clamp(0.0, 1.0);
       }
-      if (base + minDelta < 0.02) {
+      if (mode == FlightControlMode.acro &&
+          stickThrottle > -0.85 &&
+          base + minDelta < 0.02) {
         base = (0.02 - minDelta).clamp(0.0, 1.0);
       }
     }

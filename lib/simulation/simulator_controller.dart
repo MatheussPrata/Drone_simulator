@@ -1988,14 +1988,19 @@ class SimulatorController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Aplica um preset rápido de agilidade Acro (Suave, Padrão ou Freestyle).
+  /// Aplica um preset rápido de agilidade Acro (Suave, Padrão, Freestyle
+  /// ou Acro Puro). No Acro Puro os padrões do preset vencem as preferências
+  /// atuais (sem assistência, sem curva coordenada, throttle manual); nos
+  /// demais, as preferências do piloto são preservadas.
   void setAcroPreset(AcroRatePreset preset, {bool persist = true}) {
+    final isPure = preset == AcroRatePreset.pureAcro;
     final updated = AcroSettings.forPreset(
       preset,
-      fpvUptiltDeg: sixDof.acroSettings.fpvUptiltDeg,
-      coordinatedTurn: sixDof.acroSettings.coordinatedTurn,
+      fpvUptiltDeg: isPure ? null : sixDof.acroSettings.fpvUptiltDeg,
+      coordinatedTurn: isPure ? null : sixDof.acroSettings.coordinatedTurn,
       floatingJoysticks: sixDof.acroSettings.floatingJoysticks,
-      manualAcroThrottle: sixDof.acroSettings.manualAcroThrottle,
+      manualAcroThrottle:
+          isPure ? null : sixDof.acroSettings.manualAcroThrottle,
     );
     setAcroSettings(updated, persist: persist);
   }

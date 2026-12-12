@@ -256,7 +256,7 @@ void main() {
         'coordinatedTurn': false,
       });
       expect(clamped.preset, AcroRatePreset.standard);
-      expect(clamped.maxRateDegPerSec, 600.0);
+      expect(clamped.maxRateDegPerSec, 1000.0); // teto do Acro Puro
       expect(clamped.expo, 0.0);
       expect(clamped.horizonAssist, 0.75);
       expect(clamped.fpvUptiltDeg, 30.0);

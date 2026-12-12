@@ -1187,6 +1187,21 @@ class _HomeMenuScreenState extends State<HomeMenuScreen> {
                                   ),
                                 ),
                               ),
+                              _presetChip(
+                                key: const Key('acro_preset_pureAcro'),
+                                label: 'Acro Puro (750°/s)',
+                                selected: _acroSettings.preset ==
+                                    AcroRatePreset.pureAcro,
+                                // Sem assistência: padrões do preset vencem
+                                // as preferências atuais de voo assistido.
+                                onTap: () => applyAcro(
+                                  AcroSettings.forPreset(
+                                    AcroRatePreset.pureAcro,
+                                    floatingJoysticks:
+                                        _acroSettings.floatingJoysticks,
+                                  ),
+                                ),
+                              ),
                             ],
                           ),
                           const SizedBox(height: 8),

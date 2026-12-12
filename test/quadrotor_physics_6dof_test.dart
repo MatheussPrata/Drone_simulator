@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:drone_simulator/models/drone_profile.dart';
 import 'package:drone_simulator/services/records_repository.dart';
 import 'package:drone_simulator/simulation/quadrotor_physics_6dof.dart';
 import 'package:drone_simulator/simulation/simulator_controller.dart';
@@ -179,6 +180,87 @@ void main() {
       expect(snap.position.z, 3.0);
       expect(snap.batteryPercent, 80.0);
       expect(snap.motorNormalizedRpm.every((m) => m < 0.2), true);
+    });
+  });
+
+  group('Acro Puro e calibragem', () {
+    test('Preset Acro Puro: sem assistência, throttle manual, rates reais', () {
+      final pure = AcroSettings.forPreset(AcroRatePreset.pureAcro);
+      expect(pure.maxRateDegPerSec, 750.0);
+      expect(pure.horizonAssist, 0.0);
+      expect(pure.coordinatedTurn, false);
+      expect(pure.manualAcroThrottle, true);
+      expect(pure.fpvUptiltDeg, 25.0);
+      // Sensibilidade no centro ~200°/s, como nas Actual Rates.
+      expect(pure.maxRateDegPerSec * (1 - pure.expo), closeTo(200, 5));
+
+      final restored = AcroSettings.fromJson(pure.toJson());
+      expect(restored.preset, AcroRatePreset.pureAcro);
+      expect(restored.maxRateDegPerSec, 750.0,
+          reason: 'JSON não pode clampar a rate do Acro Puro');
+    });
+
+    test('Acro Puro gira 360° em menos de 1s com roll total', () {
+      final engine = QuadrotorPhysicsEngine(
+        acroSettings: AcroSettings.forPreset(AcroRatePreset.pureAcro),
+        baseWindWorld: Vec3.zero,
+        turbulenceIntensity: 0.0,
+      );
+      engine.reset(position: const Vec3(0, 0, 40));
+      engine.setArmed(true);
+
+      var angleDeg = 0.0;
+      var maxRateDeg = 0.0;
+      var t360 = -1.0;
+      for (var i = 0; i < 180; i++) {
+        engine.step(
+          input: const PilotStickInput(roll: 1.0),
+          dt: dt,
+          mode: FlightControlMode.acro,
+        );
+        final rateDeg =
+            engine.snapshot.angularVelocityBody.y.abs() * 180 / math.pi;
+        if (rateDeg > maxRateDeg) maxRateDeg = rateDeg;
+        angleDeg += rateDeg * dt;
+        if (t360 < 0 && angleDeg >= 360) t360 = (i + 1) * dt;
+      }
+      expect(maxRateDeg, greaterThan(600),
+          reason: 'Rate real de FPV, não os 310°/s do Freestyle assistido');
+      expect(t360, greaterThan(0));
+      expect(t360, lessThan(1.0));
+    });
+
+    test('Calibragem de arrasto: vmax estabilizado ~40 km/h mantendo altura',
+        () {
+      final engine = engineAt(30.0);
+      for (var i = 0; i < 600; i++) {
+        engine.step(input: const PilotStickInput(pitch: 1.0), dt: dt);
+      }
+      final snap = engine.snapshot;
+      expect(snap.speedKmh, greaterThan(32),
+          reason: 'Antes da calibragem o teto era ~27 km/h');
+      expect(snap.speedKmh, lessThan(50));
+      expect(snap.position.z, closeTo(30.0, 3.0),
+          reason: 'Compensação de inclinação não deixa afundar em voo reto');
+    });
+
+    test('Bateria do racer escala com o disco: hover não dura 25 min', () {
+      final params =
+          QuadrotorPhysicsEngine.paramsForProfile(DroneProfile.fpvRacer);
+      final engine = QuadrotorPhysicsEngine(
+        params: params,
+        baseWindWorld: Vec3.zero,
+        turbulenceIntensity: 0.0,
+      );
+      engine.reset(position: const Vec3(0, 0, 20));
+      engine.setArmed(true);
+      for (var i = 0; i < 3600; i++) {
+        engine.step(input: PilotStickInput.neutral, dt: dt);
+      }
+      final dropPerMin = 100 - engine.snapshot.batteryPercent;
+      expect(dropPerMin, greaterThan(4.0),
+          reason: 'Hover do racer tem que drenar bem mais que o modelo fixo');
+      expect(dropPerMin, lessThan(12.0));
     });
   });
 
